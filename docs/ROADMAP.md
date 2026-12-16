@@ -1,0 +1,159 @@
+# Memora – Roadmap
+
+The order in which Memora is built. Each milestone ends with something usable and builds on the previous ones.
+Details of each feature are in [SPEC.md](SPEC.md); technical choices are in [ARCHITECTURE.md](ARCHITECTURE.md).
+
+Tick tasks (`- [x]`) as they are completed.
+
+## Overview
+
+| # | Milestone | Result |
+| --- | --- | --- |
+| 0 | Foundations | Empty app that starts, with settings, translations, database and CI |
+| 1 | Library & import | Pictures imported into an organized library and shown in a gallery |
+| 2 | Metadata in files | Date, location, description and keywords edited and written into the files |
+| 3 | Viewer & versions | Full picture viewer, versions and side-by-side comparison with zoom |
+| 4 | People & faces | Face recognition, tagging, people list and person profiles |
+| 5 | Map | Map of pictures with filters, manual geotagging, map in profiles |
+| 6 | Search, albums & home | Global search, albums, smart albums, full home screen |
+| 7 | Genealogy | Family tree, "me", relationships, "who is in this picture?" |
+| 8 | Sharing with family | Shared pictures recognized, family packages exported/imported |
+| 9 | Linux & release | Linux build, installers, performance at full library size |
+
+## Milestone 0 – Foundations
+
+- [ ] Cargo workspace with `memora-core` crate and Tauri app (`src-tauri`)
+- [ ] React + TypeScript UI with Vite (`ui/`)
+- [ ] Tooling: `rustfmt`, `clippy`, ESLint, Prettier, TypeScript strict mode
+- [ ] CI on Windows and Linux: format check, lint, tests, build
+- [ ] Logging with `tracing` (levels as defined in ARCHITECTURE)
+- [ ] Translations with Fluent: `locales/` with en, fr, es, it; language follows the system, changeable in settings
+- [ ] Settings persistence; light/dark theme (dark by default, choice remembered)
+- [ ] App layout: left sidebar navigation and empty sections
+- [ ] First launch: choose the library folder; create `<Library>/.memora/`
+- [ ] SQLite database with migrations
+- [ ] Library lock (only one Memora instance per library)
+- [ ] User profiles: create the first profile at first launch, profile picker at launch, switch from the header, create/rename/delete
+- [ ] Language and theme stored per user profile
+
+**Done when**: the app starts on Windows (and builds on Linux in CI), asks for a library folder and a first profile on first launch, and each profile remembers its own language and theme.
+
+## Milestone 1 – Library & import
+
+- [ ] Import from folders, drag & drop, individual files (JPEG, PNG, TIFF, HEIC, WebP)
+- [ ] Copy files into the library and verify each copy against its source
+- [ ] Image data hash; skip exact duplicates
+- [ ] Read EXIF / IPTC / XMP metadata (date, GPS, description, keywords, camera, orientation)
+- [ ] Approximate dates (day / month / year / decade / unknown)
+- [ ] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
+- [ ] Events and the library folder layout (year / event folders, `Undated`, decades)
+- [ ] Background job queue with progress shown in the UI
+- [ ] Thumbnail generation and cache
+- [ ] Gallery grid grouped by event, with fast scrolling over tens of thousands of pictures
+- [ ] Basic home screen (recent imports)
+
+**Done when**: an existing photo folder can be imported and appears correctly organized both on disk and in the gallery.
+
+## Milestone 2 – Metadata in files
+
+- [ ] Exiv2 integration: write date, GPS, place name, description, keywords
+- [ ] Partial dates written to XMP; EXIF date only when exact
+- [ ] Sidecar `.xmp` fallback (and "sidecar only" setting)
+- [ ] Edit date, location (coordinates / place name), description and keywords from the details panel
+- [ ] Changing an event's date or label renames/moves its folder
+- [ ] "Rescan library": rebuild the database from the files and reconcile outside changes
+- [ ] Detect changes made outside Memora at startup
+
+**Done when**: information edited in Memora is visible in Windows Explorer / other software, and survives deleting and rebuilding the database.
+
+## Milestone 3 – Viewer & versions
+
+- [ ] Full-screen viewer with keyboard navigation and details panel
+- [ ] Picture groups and versions: add version, version types, primary version
+- [ ] Version files named with suffixes next to their original
+- [ ] Picture group id written into each version's file
+- [ ] Offer to link near-duplicates as versions on import
+- [ ] Comparison modes: side by side, slider, fade, toggle
+- [ ] Synchronized and independent zoom/pan, magnifier
+
+**Done when**: a scanned picture and its colorized version can be compared side by side with linked zoom.
+
+## Milestone 4 – People & faces
+
+- [ ] Choose face detection and recognition models (check licenses)
+- [ ] Face detection on import and on demand, as a background job
+- [ ] Face embeddings, matching against known people, confidence threshold setting
+- [ ] Suggestions (confirm / reject), remembered rejections
+- [ ] Clustering of unknown faces (configurable seed), naming a whole cluster
+- [ ] Manual face boxes
+- [ ] Tagging UI in the viewer; change/remove tags at any time
+- [ ] Batch review screen
+- [ ] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
+- [ ] Read existing face regions from imported files
+- [ ] People list and person profile: information, pictures (face crops by default, toggle to full images)
+- [ ] Home screen "needs attention": unidentified faces, pending suggestions
+
+**Done when**: new imports get face suggestions, and tagged names are visible in other software that reads face regions.
+
+## Milestone 5 – Map
+
+- [ ] Map view with OpenStreetMap tiles and pin clustering
+- [ ] Thumbnail strip on pin click, open in viewer
+- [ ] Scopes: whole library, album/selection, search results, single person
+- [ ] Filters: date range, people, albums, tags
+- [ ] Manual geotagging: drag onto the map, place name search, approximate precision
+- [ ] Offline reverse geocoding
+- [ ] Map of a person's pictures in their profile
+
+**Done when**: every geotagged picture appears on the map, and pictures without location can be placed by dragging them.
+
+## Milestone 6 – Search, albums & home
+
+- [ ] Global search with suggestions (people, places, dates, tags, text, version type, status)
+- [ ] Combinable filter chips; results as grid or on the map
+- [ ] Manual albums, tags/keywords management
+- [ ] Smart albums (saved searches)
+- [ ] Full home screen: recent activity, needs attention, quick access, featured people
+
+**Done when**: questions like "pictures of Rose and Paul in the 1960s in Italy" can be answered in a few clicks.
+
+## Milestone 7 – Genealogy
+
+- [ ] Relationships: parent/child, partners (with dates), siblings, half/step/adoptive
+- [ ] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
+- [ ] "Me": set / change / remove at any time, stored per user profile
+- [ ] "Relationship to me" labels in all four languages
+- [ ] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
+- [ ] Cropped tree in person profiles
+- [ ] "Who is in this picture?" view
+- [ ] Relationship calculator between any two people
+- [ ] GEDCOM export
+
+**Done when**: from any picture, you can see how everyone in it is related to you.
+
+## Milestone 8 – Sharing with family
+
+- [ ] Importing shared pictures: match people by Memora person id, or offer to create/match
+- [ ] Family package export (people, profiles, relationships, optionally pictures)
+- [ ] Family package import with merge and conflict review
+
+**Done when**: a family member can import pictures and tree data from another Memora install without retagging anything.
+
+## Milestone 9 – Linux & release
+
+- [ ] Linux build tested on WebKitGTK
+- [ ] Installers for Windows and Linux
+- [ ] Performance check with a library of ~50,000 pictures
+- [ ] Database backup / export
+- [ ] User documentation
+
+**Done when**: family members can install Memora on Windows or Linux and use it on their full libraries.
+
+## Later / ideas
+
+- Map heatmap and timeline playback
+- Life timeline in person profiles
+- GEDCOM import
+- RAW support
+- Integration with AI colorization/restoration tools
+- macOS support
