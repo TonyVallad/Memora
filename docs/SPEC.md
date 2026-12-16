@@ -9,6 +9,7 @@ Beyond browsing photos, it lets you:
 
 - Keep several **versions of the same image** (original scan, restored, AI‑colorized, cropped…) and compare them side by side with synchronized zoom.
 - See **where pictures were taken** on an interactive map, filtered by search, album, person or date.
+- See pictures **on a timeline** (whole library, search results, albums, a person's life).
 - **Tag people using face recognition**, with suggestions based on faces that have already been identified.
 - Open a **person profile** with their info, a cropped genealogy tree, every picture they appear in and a map of where those pictures were taken.
 - Browse a **genealogy tree** showing who is in a picture and how they are related to "me" (the current user).
@@ -178,6 +179,27 @@ Each **picture** is a group of one or more **versions** of the same image.
 - Reverse geocoding to show readable place names (city, country) from GPS coordinates.
 - Optional: heatmap view, and a "timeline playback" that animates pins by date.
 
+### Timeline view
+
+A chronological view of pictures, available wherever a set of pictures is shown.
+
+- **Where**: whole gallery, search results, albums (manual and smart), events, and person profiles.
+- **Same view switcher everywhere**: every set of pictures can be shown as **Grid**, **Map** or **Timeline**. The chosen view is remembered per place (for example "person profiles open in timeline") in the user profile's UI state.
+- **Time axis** that zooms from decades down to years, months and days. Zoomed out, it shows how many pictures each period has; zoomed in, it shows thumbnails at their date.
+- **Events** appear as labeled bands over their dates (e.g. "2023-07-01 Holidays in Italy").
+- **Approximate dates** are shown spread over their period (a picture dated "1950s" covers the whole decade, "1972" the whole year) with a distinct style, so they aren't mistaken for exact dates.
+- **Undated pictures** are kept in a separate "Undated" tray next to the timeline, from which they can be dragged onto a date to set it.
+- **Selecting a time range** filters the current set (and the map, if shown).
+- Clicking a thumbnail opens the viewer.
+
+**In a person profile**, the timeline also shows:
+
+- **Life events** as markers: birth, marriage, children's births, moves, death (from the information recorded on the person and the family tree).
+- **The person's age** at the date of each picture, when the birth date is known (e.g. "age 34").
+- The same **face crop / full image toggle** as the profile's picture grid.
+
+**With several people** (for example a search for "Rose AND Paul"), the timeline can optionally show **one lane per person**, to compare their lives side by side.
+
 ### Search functionality
 
 - **Global search bar** with suggestions as you type.
@@ -189,7 +211,7 @@ Each **picture** is a group of one or more **versions** of the same image.
   - Version type ("has colorized version").
   - Status ("untagged faces", "no location", "no date").
 - **Combinable filters** shown as removable chips.
-- Results can be shown as a **grid** or **on the map**.
+- Results can be shown as a **grid**, **on the map** or **on a timeline**.
 - Save searches as **smart albums** that update automatically.
 
 ### People & face recognition
@@ -241,7 +263,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Sort by date (oldest/newest), filter by album, other people present, place.
   - Option to see "pictures with this person AND someone else".
 - **Map of this person's pictures**: all locations where pictures they appear in were taken, with the same pin/cluster behavior as the main map.
-- Optional: **life timeline** combining life events (birth, marriage, moves) with pictures.
+- **Timeline of this person's life**: their pictures and life events on a time axis, with their age at each picture (see "Timeline view").
 
 ### Genealogy Tree
 
@@ -267,7 +289,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 
 ### Albums & organization
 
-- Manual albums and smart albums (saved searches).
+- Manual albums and smart albums (saved searches), viewable as grid, map or timeline.
 - Free-form tags/keywords.
 - Events (e.g. "Wedding of Paul & Marie, 1965") that group pictures and can be linked to people and places.
 

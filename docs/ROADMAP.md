@@ -15,7 +15,7 @@ Tick tasks (`- [x]`) as they are completed.
 | 3 | Viewer & versions | Full picture viewer, versions and side-by-side comparison with zoom |
 | 4 | People & faces | Face recognition, tagging, people list and person profiles |
 | 5 | Map | Map of pictures with filters, manual geotagging, map in profiles |
-| 6 | Search, albums & home | Global search, albums, smart albums, full home screen |
+| 6 | Search, albums, timeline & home | Global search, albums, smart albums, timeline view, full home screen |
 | 7 | Genealogy | Family tree, "me", relationships, "who is in this picture?" |
 | 8 | Sharing with family | Shared pictures recognized, family packages exported/imported |
 | 9 | Linux & release | Linux build, installers, performance at full library size |
@@ -107,10 +107,13 @@ Tick tasks (`- [x]`) as they are completed.
 
 **Done when**: every geotagged picture appears on the map, and pictures without location can be placed by dragging them.
 
-## Milestone 6 – Search, albums & home
+## Milestone 6 – Search, albums, timeline & home
 
 - [ ] Global search with suggestions (people, places, dates, tags, text, version type, status)
-- [ ] Combinable filter chips; results as grid or on the map
+- [ ] Combinable filter chips
+- [ ] Grid / Map / Timeline view switcher on every picture set (gallery, search results, albums, events, person profiles), remembered per place
+- [ ] Timeline view: zoomable time axis, event bands, approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
+- [ ] Timeline lanes per person when several people are selected
 - [ ] Manual albums, tags/keywords management
 - [ ] Smart albums (saved searches)
 - [ ] Full home screen: recent activity, needs attention, quick access, featured people
@@ -125,6 +128,7 @@ Tick tasks (`- [x]`) as they are completed.
 - [ ] "Relationship to me" labels in all four languages
 - [ ] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
 - [ ] Cropped tree in person profiles
+- [ ] Person timeline: life events (birth, marriage, children, moves, death) and age at each picture
 - [ ] "Who is in this picture?" view
 - [ ] Relationship calculator between any two people
 - [ ] GEDCOM export
@@ -152,7 +156,6 @@ Tick tasks (`- [x]`) as they are completed.
 ## Later / ideas
 
 - Map heatmap and timeline playback
-- Life timeline in person profiles
 - GEDCOM import
 - RAW support
 - Integration with AI colorization/restoration tools
