@@ -48,12 +48,19 @@ Memora/
 
 Keeping `memora-core` separate from the Tauri app means the logic can be tested without the UI and reused later (for example by a command-line tool).
 
-Planned `memora-core` modules:
+`memora-core` modules (existing and planned):
 
 | Module | Responsibility |
 | --- | --- |
-| `library` | Library folder, import (copy + verify), folder/file layout, renames/moves, reconciliation |
-| `metadata` | Reading and writing EXIF / IPTC / XMP, sidecar fallback |
+| `library` | Opening a library folder (`.memora/`, database, lock), folder inspection |
+| `import` | Import pipeline: scan sources, analyse in parallel, copy + verify, thumbnails, catalog insert |
+| `layout` | Library folder layout: event folders, dates and labels read from source folder names, file name conflicts |
+| `dates` | Partial dates (day / month / year / decade), parsing, sort keys, folder prefixes |
+| `formats` | Picture format detection from file contents |
+| `fingerprint` | File hash and metadata-independent image hash (see below) |
+| `thumbnails` | Thumbnail decoding, resizing and cache paths |
+| `catalog` | Events, pictures and versions in the database; gallery queries |
+| `metadata` | Reading (and from milestone 2, writing) EXIF / IPTC / XMP, sidecar fallback |
 | `versions` | Picture groups, version types, primary version |
 | `faces` | Face detection, embeddings, matching, clustering, suggestions |
 | `people` | Persons, person profiles, face tags |
@@ -72,8 +79,11 @@ Planned `memora-core` modules:
   - User profiles, personal settings and library settings: in the library database, so they follow the library when it's moved or opened from another OS account.
   - App-level config (library folder path, last used profile, window size): a small file in the OS app-data folder (`%APPDATA%` on Windows, `~/.config` on Linux).
 - **Library lock**: a lock file in `<Library>/.memora/` (holding the profile name, OS user and machine) prevents the library from being opened by two Memora instances at once.
-- **Metadata read/write**: Exiv2 (via Rust bindings) for full EXIF/IPTC/XMP writing support, including MWG face regions.
-- **Image decoding and thumbnails**: `image` crate; HEIC through libheif.
+- **Metadata reading**: pure Rust: `kamadak-exif` for EXIF and `quick-xml` for XMP packets. No native dependency, so builds stay simple on Windows and Linux.
+- **Metadata writing**: decided at the start of milestone 2 (Exiv2 bindings versus a pure-Rust writer). It must support MWG face regions and must not re-encode pixels.
+- **Image hash** (`fingerprint`): a BLAKE3 hash of the image data only, so writing metadata never changes it. JPEG skips APPn/COM segments; PNG skips text, `eXIf` and `tIME` chunks; WebP skips `EXIF`/`XMP ` chunks and the `VP8X` header; TIFF hashes the decoded pixels; HEIC falls back to the whole file for now. Each hash is prefixed with its method (for example `pixels-v1:`) so methods can change later.
+- **Import**: runs on a background thread. Files are analysed in parallel (at most 4 workers); files whose image hash is already in the library are not decoded. They are then placed one at a time: duplicates (same image hash) are skipped, the copy goes through a temporary file and is checked against the source hash before being renamed, and a failed database insert removes the copy. Progress is sent to the UI as `import-progress` events (throttled), and the result as an `import-finished` event.
+- **Image decoding and thumbnails**: `image` crate (JPEG, PNG, TIFF, WebP). Thumbnails are 480 px JPEGs in `<Library>/.memora/thumbnails/<first 2 chars of id>/<id>.jpg`, served to the UI through Tauri's asset protocol (only that folder is allowed). HEIC is imported with a placeholder thumbnail until libheif is added.
 - **Face detection and recognition**: ONNX models run locally through ONNX Runtime (`ort` crate). Model licenses need checking before choosing (some popular face models are non-commercial only).
 - **Map**: OpenStreetMap tiles with MapLibre GL in the UI, plus offline reverse geocoding.
 - **Translations**: Project Fluent, which handles French/Spanish/Italian grammar such as gender and plurals. `@fluent/bundle` in the UI and the `fluent` crate in Rust, sharing the same `.ftl` files.
@@ -82,7 +92,8 @@ Planned `memora-core` modules:
 
 - **Tooling**: Rust stable (minimum 1.94), pnpm workspace (root `package.json` runs the Tauri CLI, `ui/` is the frontend package), Vite, TypeScript 6 (TypeScript 7 is not yet supported by typescript-eslint), ESLint, Prettier.
 - **UI styling**: plain CSS with CSS variables for the light/dark themes (`ui/src/styles.css`); no CSS framework.
-- **Backend ↔ UI contract**: Tauri commands in `src-tauri/src/commands.rs`, mirrored by typed wrappers in `ui/src/api.ts`. Errors are sent as `{ kind, ... }` objects and translated in the UI.
+- **Backend ↔ UI contract**: Tauri commands in `src-tauri/src/` (`commands.rs`, `import_job.rs`, `gallery.rs`), mirrored by typed wrappers in `ui/src/api.ts`. Errors are sent as `{ kind, ... }` objects and translated in the UI.
+- **Large grids**: `@tanstack/react-virtual`, rendering only the visible rows of the gallery.
 
 Library choices for the UI (zoom/compare viewer, tree graph layout, state management) are made when the corresponding milestone starts, and added here.
 

@@ -1,0 +1,7 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+
+/** Must match `thumbnail_path` in `memora-core/src/thumbnails.rs`. */
+export function thumbnailUrl(thumbnailsDir: string, id: string): string {
+  const sep = thumbnailsDir.includes("\\") ? "\\" : "/";
+  return convertFileSrc([thumbnailsDir, id.slice(0, 2), `${id}.jpg`].join(sep));
+}

@@ -1,13 +1,15 @@
 use std::path::PathBuf;
 
+use memora_core::library::{self, FolderInspection};
 use memora_core::lock::LockOwner;
 use memora_core::profiles::{self, Language, Theme, UserProfile};
 use memora_core::{CoreError, Library};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
+use crate::import_job::ImportJobs;
 use crate::state::{AppState, Inner};
 
 #[derive(Debug, Serialize)]
@@ -41,14 +43,27 @@ pub struct AppStatus {
 
 /// Returns the current state, opening the configured library first if needed.
 #[tauri::command]
-pub fn get_status(state: State<'_, AppState>) -> CommandResult<AppStatus> {
+pub fn get_status(app: AppHandle, state: State<'_, AppState>) -> CommandResult<AppStatus> {
     let mut inner = state.lock();
-    let library = ensure_library_open(&mut inner);
+    let library = ensure_library_open(&app, &mut inner);
     build_status(&inner, library)
 }
 
 #[tauri::command]
-pub fn open_library(state: State<'_, AppState>, path: String) -> CommandResult<AppStatus> {
+pub fn inspect_folder(path: String) -> CommandResult<FolderInspection> {
+    Ok(library::inspect_folder(&PathBuf::from(path))?)
+}
+
+#[tauri::command]
+pub fn open_library(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    jobs: State<'_, ImportJobs>,
+    path: String,
+) -> CommandResult<AppStatus> {
+    if jobs.is_running() {
+        return Err(CommandError::ImportRunning);
+    }
     let path = PathBuf::from(path);
     let mut inner = state.lock();
 
@@ -57,6 +72,7 @@ pub fn open_library(state: State<'_, AppState>, path: String) -> CommandResult<A
     inner.active_profile = None;
 
     let library = Library::open(&path, &LockOwner::current())?;
+    allow_thumbnails(&app, &library);
     let display_path = display(library.root());
     inner.library = Some(library);
 
@@ -140,7 +156,16 @@ pub fn set_profile_theme(
     Ok(profiles::set_theme(inner.library()?.conn(), id, theme)?)
 }
 
-fn ensure_library_open(inner: &mut Inner) -> LibraryStatus {
+/// Lets the UI load thumbnails through the asset protocol. Nothing else in the library is
+/// exposed to the webview.
+fn allow_thumbnails(app: &AppHandle, library: &Library) {
+    let dir = library.thumbnails_dir();
+    if let Err(e) = app.asset_protocol_scope().allow_directory(&dir, true) {
+        tracing::error!(path = %dir.display(), error = %e, "could not allow thumbnails directory");
+    }
+}
+
+fn ensure_library_open(app: &AppHandle, inner: &mut Inner) -> LibraryStatus {
     if let Some(library) = &inner.library {
         return LibraryStatus::Open {
             path: display(library.root()),
@@ -152,6 +177,7 @@ fn ensure_library_open(inner: &mut Inner) -> LibraryStatus {
 
     match Library::open(&path, &LockOwner::current()) {
         Ok(library) => {
+            allow_thumbnails(app, &library);
             inner.library = Some(library);
             LibraryStatus::Open {
                 path: display(&path),

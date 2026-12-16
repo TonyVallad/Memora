@@ -9,6 +9,10 @@ rust-version = "1.94"
 license = "MIT"
 authors = ["Anthony Vallad"]
 
+# Image decoding is very slow unoptimized; optimize dependencies even in dev builds.
+[profile.dev.package."*"]
+opt-level = 3
+
 [workspace.dependencies]
 memora-core = { path = "crates/memora-core" }
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -19,6 +23,11 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 uuid = { version = "1", features = ["v4", "serde"] }
 tempfile = "3"
-tauri = { version = "2.13", features = [] }
+kamadak-exif = "0.6"
+quick-xml = "0.42"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+blake3 = "1"
+walkdir = "3"
+tauri = { version = "2.13", features = ["protocol-asset"] }
 tauri-build = { version = "2", features = [] }
 tauri-plugin-dialog = "2"

@@ -13,6 +13,8 @@ pub enum CommandError {
     ProfileNotFound,
     InvalidProfileName,
     ProfileNameTaken,
+    ImportRunning,
+    ImportSourceInsideLibrary { path: String },
     Internal { message: String },
 }
 
@@ -27,6 +29,9 @@ impl From<CoreError> for CommandError {
             CoreError::ProfileNotFound(_) => Self::ProfileNotFound,
             CoreError::InvalidProfileName => Self::InvalidProfileName,
             CoreError::ProfileNameTaken => Self::ProfileNameTaken,
+            CoreError::ImportSourceInsideLibrary(path) => Self::ImportSourceInsideLibrary {
+                path: path.display().to_string(),
+            },
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

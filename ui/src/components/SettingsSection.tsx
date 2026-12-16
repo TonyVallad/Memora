@@ -2,9 +2,11 @@ import { useState } from "react";
 
 import { api, LANGUAGES, type Language, type Theme, type UserProfile } from "../api";
 import { useT } from "../i18n";
+import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { Avatar } from "./Avatar";
 import { ErrorText } from "./ErrorText";
+import { LibraryChooser } from "./LibraryChooser";
 import { NameForm } from "./NameForm";
 
 // Language names are shown in their own language, whatever the UI language.
@@ -24,6 +26,7 @@ interface Props {
 
 export function SettingsSection({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
+  const importRunning = useImport().progress !== null;
 
   return (
     <div className="settings">
@@ -45,6 +48,11 @@ export function SettingsSection({ profile, profiles, libraryPath, onChanged }: P
           <span>{t("settings-library-folder")}</span>
           <code>{libraryPath}</code>
         </div>
+        <LibraryChooser
+          label={t("settings-library-change")}
+          disabled={importRunning}
+          onOpened={onChanged}
+        />
       </section>
     </div>
   );

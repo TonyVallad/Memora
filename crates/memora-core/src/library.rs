@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use crate::db;
 use crate::error::{CoreError, Result};
 use crate::lock::{LibraryLock, LockOwner};
+use crate::{db, thumbnails};
 
 pub const MEMORA_DIR: &str = ".memora";
 const DB_FILE: &str = "memora.db";
@@ -48,6 +48,32 @@ impl Library {
     pub fn conn(&self) -> &Connection {
         &self.conn
     }
+
+    pub fn thumbnails_dir(&self) -> PathBuf {
+        self.root.join(MEMORA_DIR).join(thumbnails::THUMBNAILS_DIR)
+    }
+
+    /// Opens an extra database connection, for background jobs that must not block the
+    /// main connection. Only valid while this library (and its lock) is open.
+    pub fn open_connection(&self) -> Result<Connection> {
+        db::open(&self.root.join(MEMORA_DIR).join(DB_FILE))
+    }
+}
+
+/// What a folder contains, to warn before using a non-empty folder as a new library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderInspection {
+    pub is_library: bool,
+    pub is_empty: bool,
+}
+
+pub fn inspect_folder(root: &Path) -> Result<FolderInspection> {
+    let mut entries = std::fs::read_dir(root).map_err(|e| CoreError::io(root, e))?;
+    Ok(FolderInspection {
+        is_library: is_library(root),
+        is_empty: entries.next().is_none(),
+    })
 }
 
 impl Drop for Library {

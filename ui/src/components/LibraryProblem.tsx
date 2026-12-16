@@ -1,8 +1,8 @@
-import { api, type AppStatus, type LibraryStatus } from "../api";
+import type { AppStatus, LibraryStatus } from "../api";
 import { useT, type Translate } from "../i18n";
-import { pickFolder } from "../pickFolder";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { LibraryChooser } from "./LibraryChooser";
 
 type Problem = Exclude<LibraryStatus, { state: "open" } | { state: "notConfigured" }>;
 
@@ -39,12 +39,6 @@ export function LibraryProblem({ library, onRetry, onOpened }: Props) {
   const { run, error, busy } = useAction();
   const { title, body } = describe(t, library);
 
-  const chooseAnother = () =>
-    run(async () => {
-      const path = await pickFolder();
-      if (path) onOpened(await api.openLibrary(path));
-    });
-
   return (
     <main className="centered">
       <div className="card">
@@ -54,11 +48,9 @@ export function LibraryProblem({ library, onRetry, onOpened }: Props) {
           <button className="primary" onClick={() => run(onRetry)} disabled={busy}>
             {t("retry")}
           </button>
-          <button onClick={chooseAnother} disabled={busy}>
-            {t("choose-another-folder")}
-          </button>
         </div>
         <ErrorText error={error} />
+        <LibraryChooser label={t("choose-another-folder")} disabled={busy} onOpened={onOpened} />
       </div>
     </main>
   );

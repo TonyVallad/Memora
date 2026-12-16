@@ -58,6 +58,60 @@ settings-profile-delete-confirm = Eliminare «{ $name }»? Vengono rimosse solo 
 settings-profile-delete-yes = Elimina profilo
 settings-library = Libreria
 settings-library-folder = Cartella della libreria
+settings-library-change = Scegli un'altra cartella per la libreria
+library-not-empty-title = Questa cartella non è vuota
+library-not-empty-body = Memora funziona meglio con una cartella vuota. I file già presenti non faranno parte della libreria. Per aggiungerli, importali.
+library-not-empty-continue = Usa comunque questa cartella
+
+## Pictures
+
+picture-count = { $count ->
+    [one] 1 foto
+   *[other] { $count } foto
+}
+thumbnail-unavailable = Nessuna anteprima
+date-undated = Senza data
+date-decade = Anni { $decade }
+home-empty = La tua libreria è vuota. Importa delle foto per iniziare.
+home-recent-title = Importate di recente
+gallery-empty = Ancora nessuna foto.
+
+## Import
+
+import-intro = Memora copia le foto nella cartella della libreria e le organizza per data ed evento. I file originali non vengono modificati.
+import-folder = Importa cartelle…
+import-files = Importa file…
+import-file-filter = Foto
+import-drop-hint = Puoi anche trascinare foto o cartelle sulla finestra.
+import-drop-overlay = Rilascia per importare
+import-scanning = Ricerca delle foto…
+import-progress = { $processed } di { $total } file
+import-running-indicator = Importazione… { $processed }/{ $total }
+import-cancel = Annulla importazione
+import-done-title = Importazione completata
+import-cancelled-title = Importazione annullata
+import-dismiss = OK
+import-stat-imported = { $count ->
+    [one] 1 foto importata
+   *[other] { $count } foto importate
+}
+import-stat-duplicates = { $count ->
+    [one] 1 foto era già nella libreria
+   *[other] { $count } foto erano già nella libreria
+}
+import-stat-skipped = { $count ->
+    [one] 1 file ignorato (non è una foto)
+   *[other] { $count } file ignorati (non sono foto)
+}
+import-stat-failed = { $count ->
+    [one] 1 file non è stato importato
+   *[other] { $count } file non sono stati importati
+}
+import-failure-unreadable = Impossibile leggere il file
+import-failure-unsupportedFormat = Formato immagine non supportato
+import-failure-copyFailed = Impossibile copiare nella libreria
+import-failure-copyMismatch = La copia non corrisponde all'originale
+import-failure-database = Impossibile salvare nella libreria
 
 ## Errors
 
@@ -65,3 +119,5 @@ error-invalid-profile-name = Inserisci un nome da 1 a { $max } caratteri.
 error-profile-name-taken = Esiste già un profilo con questo nome.
 error-database-too-new = Questa libreria è stata creata con una versione più recente di Memora. Aggiorna Memora per aprirla.
 error-generic = Si è verificato un errore. Riprova.
+error-import-running = È già in corso un'importazione. Attendi che finisca o annullala.
+error-import-source-inside-library = Queste foto si trovano già nella cartella della libreria. Scegli foto da un'altra posizione.

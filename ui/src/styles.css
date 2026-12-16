@@ -236,7 +236,7 @@ code {
 .layout {
   display: grid;
   grid-template-columns: 220px 1fr;
-  min-height: 100vh;
+  height: 100vh;
 }
 
 .sidebar {
@@ -269,6 +269,7 @@ code {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 
 .header {
@@ -292,8 +293,155 @@ code {
 }
 
 .content {
+  flex: 1;
+  min-height: 0;
   padding: 1.5rem;
   overflow: auto;
+}
+
+/* The gallery scrolls itself (virtualized). */
+.content.fill {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.hint {
+  margin-top: 0.75rem;
+  font-size: 0.9em;
+}
+
+.panel {
+  max-width: 640px;
+  margin-top: 1.5rem;
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.panel progress {
+  width: 100%;
+  margin-bottom: 0.5rem;
+  accent-color: var(--accent);
+}
+
+.stats {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+}
+
+.failures {
+  display: grid;
+  gap: 0.4rem;
+  max-height: 280px;
+  margin: 0 0 1rem;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.failures li {
+  display: grid;
+  gap: 0.1rem;
+  font-size: 0.9em;
+}
+
+.library-chooser {
+  margin-top: 1rem;
+}
+
+.import-indicator {
+  margin-top: auto;
+  color: var(--accent);
+  font-size: 0.9em;
+}
+
+.drop-overlay {
+  position: fixed;
+  inset: 0.75rem;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--accent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  font-size: 1.4rem;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* Pictures */
+
+.gallery {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.gallery-inner {
+  position: relative;
+  width: 100%;
+}
+
+.gallery-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.event-header {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding-top: 1.1rem;
+}
+
+.event-header h3 {
+  margin: 0;
+}
+
+.thumb-row {
+  display: flex;
+}
+
+.tile {
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+}
+
+.thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.thumb.placeholder {
+  display: grid;
+  place-items: center;
+  padding: 0.5rem;
+  color: var(--text-muted);
+  font-size: 0.85em;
+  text-align: center;
+}
+
+.recent-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.recent-grid .tile {
+  aspect-ratio: 1;
+}
+
+.empty-state {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
 }
 
 .settings {

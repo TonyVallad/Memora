@@ -19,6 +19,65 @@ const MIGRATIONS: &[&str] = &[
         created_at    INTEGER NOT NULL,
         last_used_at  INTEGER
     );",
+    // 2: events, pictures, versions, keywords
+    "CREATE TABLE event (
+        id              TEXT PRIMARY KEY NOT NULL,
+        label           TEXT,
+        date_precision  TEXT,
+        date_year       INTEGER,
+        date_month      INTEGER,
+        date_day        INTEGER,
+        sort_key        TEXT,
+        folder          TEXT NOT NULL UNIQUE,
+        created_at      INTEGER NOT NULL
+    );
+    CREATE INDEX event_sort ON event(sort_key);
+
+    CREATE TABLE picture (
+        id              TEXT PRIMARY KEY NOT NULL,
+        event_id        TEXT NOT NULL REFERENCES event(id),
+        date_precision  TEXT,
+        date_year       INTEGER,
+        date_month      INTEGER,
+        date_day        INTEGER,
+        taken_time      TEXT,
+        sort_key        TEXT,
+        description     TEXT,
+        latitude        REAL,
+        longitude       REAL,
+        altitude        REAL,
+        camera_make     TEXT,
+        camera_model    TEXT,
+        has_thumbnail   INTEGER NOT NULL DEFAULT 0,
+        imported_at     INTEGER NOT NULL
+    );
+    CREATE INDEX picture_event ON picture(event_id, sort_key);
+    CREATE INDEX picture_imported ON picture(imported_at);
+
+    CREATE TABLE version (
+        id           TEXT PRIMARY KEY NOT NULL,
+        picture_id   TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        path         TEXT NOT NULL UNIQUE,
+        kind         TEXT NOT NULL,
+        is_primary   INTEGER NOT NULL,
+        format       TEXT NOT NULL,
+        image_hash   TEXT NOT NULL,
+        file_hash    TEXT NOT NULL,
+        file_size    INTEGER NOT NULL,
+        width        INTEGER,
+        height       INTEGER,
+        orientation  INTEGER,
+        source_path  TEXT,
+        created_at   INTEGER NOT NULL
+    );
+    CREATE INDEX version_picture ON version(picture_id);
+    CREATE INDEX version_image_hash ON version(image_hash);
+
+    CREATE TABLE picture_keyword (
+        picture_id  TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        keyword     TEXT NOT NULL,
+        PRIMARY KEY (picture_id, keyword)
+    );",
 ];
 
 pub fn schema_version() -> u32 {

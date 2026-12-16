@@ -1,0 +1,139 @@
+//! Runs imports on a background thread and reports progress to the UI as events.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use memora_core::import::{self, ImportPhase, ImportProgress, LibraryPaths};
+use tauri::{AppHandle, Emitter, State};
+
+use crate::error::{CommandError, CommandResult};
+use crate::state::AppState;
+
+pub const PROGRESS_EVENT: &str = "import-progress";
+pub const FINISHED_EVENT: &str = "import-finished";
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(150);
+
+/// The running (or last finished) import.
+#[derive(Default)]
+pub struct ImportJobs {
+    current: Mutex<Option<Job>>,
+}
+
+struct Job {
+    cancel: Arc<AtomicBool>,
+    progress: Arc<Mutex<ImportProgress>>,
+}
+
+impl ImportJobs {
+    pub fn is_running(&self) -> bool {
+        self.lock().as_ref().is_some_and(|job| {
+            let phase = job
+                .progress
+                .lock()
+                .map(|p| p.phase)
+                .unwrap_or(ImportPhase::Done);
+            matches!(phase, ImportPhase::Scanning | ImportPhase::Importing)
+        })
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Job>> {
+        self.current.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+#[tauri::command]
+pub fn start_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    jobs: State<'_, ImportJobs>,
+    sources: Vec<String>,
+) -> CommandResult<()> {
+    if jobs.is_running() {
+        return Err(CommandError::ImportRunning);
+    }
+    let (root, thumbnails_dir, mut conn) = {
+        let inner = state.lock();
+        let library = inner.library()?;
+        (
+            library.root().to_path_buf(),
+            library.thumbnails_dir(),
+            library.open_connection()?,
+        )
+    };
+    let sources: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = Arc::new(Mutex::new(initial_progress()));
+    *jobs.lock() = Some(Job {
+        cancel: cancel.clone(),
+        progress: progress.clone(),
+    });
+
+    std::thread::Builder::new()
+        .name("import".into())
+        .spawn(move || {
+            let paths = LibraryPaths {
+                root: &root,
+                thumbnails_dir: &thumbnails_dir,
+            };
+            let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
+            let mut last_phase = None;
+            let mut report = |p: &ImportProgress| {
+                if let Ok(mut shared) = progress.lock() {
+                    *shared = p.clone();
+                }
+                let phase_changed = last_phase != Some(p.phase);
+                if phase_changed || last_emit.elapsed() >= PROGRESS_INTERVAL {
+                    let _ = app.emit(PROGRESS_EVENT, p);
+                    last_emit = Instant::now();
+                    last_phase = Some(p.phase);
+                }
+            };
+
+            let result = import::run_import(&paths, &mut conn, &sources, &cancel, &mut report)
+                .map_err(CommandError::from);
+            if let Err(error) = &result {
+                if let Ok(mut shared) = progress.lock() {
+                    shared.phase = ImportPhase::Done;
+                }
+                tracing::error!(?error, "import failed");
+            }
+            let _ = app.emit(FINISHED_EVENT, &result);
+        })
+        .map_err(|e| CommandError::Internal {
+            message: e.to_string(),
+        })?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_import(jobs: State<'_, ImportJobs>) {
+    if let Some(job) = jobs.lock().as_ref() {
+        job.cancel.store(true, Ordering::Relaxed);
+        tracing::info!("import cancellation requested");
+    }
+}
+
+/// Progress of the running import, so the UI can show it again after navigating away.
+#[tauri::command]
+pub fn get_import_progress(jobs: State<'_, ImportJobs>) -> Option<ImportProgress> {
+    if !jobs.is_running() {
+        return None;
+    }
+    let guard = jobs.lock();
+    let job = guard.as_ref()?;
+    job.progress.lock().ok().map(|p| p.clone())
+}
+
+fn initial_progress() -> ImportProgress {
+    ImportProgress {
+        phase: ImportPhase::Scanning,
+        total: 0,
+        processed: 0,
+        imported: 0,
+        duplicates: 0,
+        failed: 0,
+        skipped: 0,
+    }
+}

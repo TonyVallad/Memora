@@ -1,6 +1,6 @@
 import { FluentBundle, FluentResource, type FluentVariable } from "@fluent/bundle";
 import { LocalizationProvider, ReactLocalization, useLocalization } from "@fluent/react";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
 
 import { LANGUAGES, type Language } from "./api";
 
@@ -50,7 +50,18 @@ export function I18nProvider({ language, children }: { language: Language; child
     return new ReactLocalization(bundles);
   }, [language]);
 
-  return <LocalizationProvider l10n={l10n}>{children}</LocalizationProvider>;
+  return (
+    <LanguageContext value={language}>
+      <LocalizationProvider l10n={l10n}>{children}</LocalizationProvider>
+    </LanguageContext>
+  );
+}
+
+const LanguageContext = createContext<Language>(FALLBACK);
+
+/** The resolved UI language, for `Intl` formatting. */
+export function useLanguage(): Language {
+  return useContext(LanguageContext);
 }
 
 export type Translate = (id: string, args?: Record<string, FluentVariable>) => string;

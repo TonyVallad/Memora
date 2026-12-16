@@ -40,6 +40,9 @@ pub enum CoreError {
 
     #[error("a profile with this name already exists")]
     ProfileNameTaken,
+
+    #[error("cannot import from inside the library folder: {0}")]
+    ImportSourceInsideLibrary(PathBuf),
 }
 
 impl CoreError {

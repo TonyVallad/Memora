@@ -25,7 +25,7 @@ Tick tasks (`- [x]`) as they are completed.
 - [x] Cargo workspace with `memora-core` crate and Tauri app (`src-tauri`)
 - [x] React + TypeScript UI with Vite (`ui/`)
 - [x] Tooling: `rustfmt`, `clippy`, ESLint, Prettier, TypeScript strict mode
-- [ ] CI on Windows and Linux: format check, lint, tests, build (workflow written; tick once it passes on GitHub)
+- [x] CI on Windows and Linux: format check, lint, tests, build
 - [x] Logging with `tracing` (levels as defined in ARCHITECTURE)
 - [x] Translations with Fluent: `locales/` with en, fr, es, it; language follows the system, changeable in settings
 - [x] Settings persistence; light/dark theme (dark by default, choice remembered)
@@ -41,23 +41,26 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 1 – Library & import
 
-- [ ] Import from folders, drag & drop, individual files (JPEG, PNG, TIFF, HEIC, WebP)
-- [ ] Copy files into the library and verify each copy against its source
-- [ ] Image data hash; skip exact duplicates
-- [ ] Read EXIF / IPTC / XMP metadata (date, GPS, description, keywords, camera, orientation)
-- [ ] Approximate dates (day / month / year / decade / unknown)
-- [ ] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
-- [ ] Events and the library folder layout (year / event folders, `Undated`, decades)
-- [ ] Background job queue with progress shown in the UI
-- [ ] Thumbnail generation and cache
-- [ ] Gallery grid grouped by event, with fast scrolling over tens of thousands of pictures
-- [ ] Basic home screen (recent imports)
+- [x] Import from folders, drag & drop, individual files (JPEG, PNG, TIFF, HEIC, WebP)
+- [x] Copy files into the library and verify each copy against its source
+- [x] Image data hash; skip exact duplicates
+- [x] Read EXIF / XMP metadata (date, GPS, description, keywords, camera, orientation)
+- [ ] Read legacy IPTC-IIM metadata (only if real files need it; most tools also write XMP)
+- [x] Approximate dates (day / month / year / decade / unknown)
+- [x] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
+- [x] Events and the library folder layout (year / event folders, `Undated`, decades)
+- [x] Background import with progress shown in the UI (a general job queue comes with face analysis)
+- [x] Thumbnail generation and cache
+- [ ] HEIC thumbnails (libheif); HEIC files currently get a placeholder
+- [x] Gallery grid grouped by event, with fast scrolling over tens of thousands of pictures
+- [x] Basic home screen (recent imports)
+- [x] Choose another library folder from Settings; warn when the chosen folder isn't empty
 
 **Done when**: an existing photo folder can be imported and appears correctly organized both on disk and in the gallery.
 
 ## Milestone 2 – Metadata in files
 
-- [ ] Exiv2 integration: write date, GPS, place name, description, keywords
+- [ ] Choose the metadata writer (Exiv2 bindings or pure Rust), then write date, GPS, place name, description, keywords
 - [ ] Partial dates written to XMP; EXIF date only when exact
 - [ ] Sidecar `.xmp` fallback (and "sidecar only" setting)
 - [ ] Edit date, location (coordinates / place name), description and keywords from the details panel

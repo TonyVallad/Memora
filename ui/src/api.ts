@@ -45,7 +45,83 @@ export type CommandError =
   | { kind: "profileNotFound" }
   | { kind: "invalidProfileName" }
   | { kind: "profileNameTaken" }
+  | { kind: "importRunning" }
+  | { kind: "importSourceInsideLibrary"; path: string }
   | { kind: "internal"; message: string };
+
+export interface FolderInspection {
+  isLibrary: boolean;
+  isEmpty: boolean;
+}
+
+export type PartialDate =
+  | { precision: "day"; year: number; month: number; day: number }
+  | { precision: "month"; year: number; month: number }
+  | { precision: "year"; year: number }
+  | { precision: "decade"; decade: number };
+
+export interface PictureThumb {
+  id: string;
+  hasThumbnail: boolean;
+}
+
+export interface GalleryEvent {
+  id: string;
+  label: string | null;
+  date: PartialDate | null;
+  pictures: PictureThumb[];
+}
+
+export interface GalleryView {
+  thumbnailsDir: string;
+  total: number;
+  events: GalleryEvent[];
+}
+
+export interface RecentView {
+  thumbnailsDir: string;
+  total: number;
+  pictures: PictureThumb[];
+}
+
+export type ImportPhase = "scanning" | "importing" | "done" | "cancelled";
+
+export interface ImportProgress {
+  phase: ImportPhase;
+  total: number;
+  processed: number;
+  imported: number;
+  duplicates: number;
+  failed: number;
+  skipped: number;
+}
+
+export type FailureReason =
+  "unreadable" | "unsupportedFormat" | "copyFailed" | "copyMismatch" | "database";
+
+export interface ImportSummary {
+  progress: ImportProgress;
+  failures: { path: string; reason: FailureReason }[];
+}
+
+/** Payload of the `import-finished` event (a serialized Rust `Result`). */
+export type ImportFinished = { Ok: ImportSummary } | { Err: CommandError };
+
+export const IMPORT_PROGRESS_EVENT = "import-progress";
+export const IMPORT_FINISHED_EVENT = "import-finished";
+
+/** Must match `EXTENSIONS` in `memora-core/src/formats.rs`. */
+export const PICTURE_EXTENSIONS = [
+  "jpg",
+  "jpeg",
+  "jpe",
+  "png",
+  "tif",
+  "tiff",
+  "webp",
+  "heic",
+  "heif",
+];
 
 export function asCommandError(error: unknown): CommandError {
   if (typeof error === "object" && error !== null && "kind" in error) {
@@ -56,7 +132,13 @@ export function asCommandError(error: unknown): CommandError {
 
 export const api = {
   getStatus: () => invoke<AppStatus>("get_status"),
+  inspectFolder: (path: string) => invoke<FolderInspection>("inspect_folder", { path }),
   openLibrary: (path: string) => invoke<AppStatus>("open_library", { path }),
+  startImport: (sources: string[]) => invoke<void>("start_import", { sources }),
+  cancelImport: () => invoke<void>("cancel_import"),
+  getImportProgress: () => invoke<ImportProgress | null>("get_import_progress"),
+  getGallery: () => invoke<GalleryView>("get_gallery"),
+  getRecentPictures: () => invoke<RecentView>("get_recent_pictures"),
   createProfile: (name: string) => invoke<UserProfile>("create_profile", { name }),
   renameProfile: (id: string, name: string) => invoke<UserProfile>("rename_profile", { id, name }),
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),

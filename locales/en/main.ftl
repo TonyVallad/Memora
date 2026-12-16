@@ -58,6 +58,60 @@ settings-profile-delete-confirm = Delete "{ $name }"? Only its personal settings
 settings-profile-delete-yes = Delete profile
 settings-library = Library
 settings-library-folder = Library folder
+settings-library-change = Choose another library folder
+library-not-empty-title = This folder isn't empty
+library-not-empty-body = Memora works best with an empty folder. The files already in it won't be part of your library. To add them, import them instead.
+library-not-empty-continue = Use this folder anyway
+
+## Pictures
+
+picture-count = { $count ->
+    [one] 1 picture
+   *[other] { $count } pictures
+}
+thumbnail-unavailable = No preview
+date-undated = Undated
+date-decade = { $decade }s
+home-empty = Your library is empty. Import pictures to get started.
+home-recent-title = Recently imported
+gallery-empty = No pictures yet.
+
+## Import
+
+import-intro = Memora copies the pictures into your library folder and organizes them by date and event. Your original files are not changed.
+import-folder = Import folders…
+import-files = Import files…
+import-file-filter = Pictures
+import-drop-hint = You can also drag pictures or folders onto the window.
+import-drop-overlay = Drop to import
+import-scanning = Looking for pictures…
+import-progress = { $processed } of { $total } files
+import-running-indicator = Importing… { $processed }/{ $total }
+import-cancel = Cancel import
+import-done-title = Import finished
+import-cancelled-title = Import cancelled
+import-dismiss = OK
+import-stat-imported = { $count ->
+    [one] 1 picture imported
+   *[other] { $count } pictures imported
+}
+import-stat-duplicates = { $count ->
+    [one] 1 picture already in the library
+   *[other] { $count } pictures already in the library
+}
+import-stat-skipped = { $count ->
+    [one] 1 file ignored (not a picture)
+   *[other] { $count } files ignored (not pictures)
+}
+import-stat-failed = { $count ->
+    [one] 1 file could not be imported
+   *[other] { $count } files could not be imported
+}
+import-failure-unreadable = Could not be read
+import-failure-unsupportedFormat = Not a supported picture format
+import-failure-copyFailed = Could not be copied to the library
+import-failure-copyMismatch = The copy didn't match the original
+import-failure-database = Could not be saved in the library
 
 ## Errors
 
@@ -65,3 +119,5 @@ error-invalid-profile-name = Enter a name between 1 and { $max } characters.
 error-profile-name-taken = A profile with this name already exists.
 error-database-too-new = This library was created by a newer version of Memora. Update Memora to open it.
 error-generic = Something went wrong. Please try again.
+error-import-running = An import is already in progress. Wait for it to finish or cancel it.
+error-import-source-inside-library = These pictures are already inside the library folder. Choose pictures from somewhere else.

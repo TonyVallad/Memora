@@ -10,6 +10,10 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-profile-name-taken");
     case "databaseTooNew":
       return l10n.getString("error-database-too-new");
+    case "importRunning":
+      return l10n.getString("error-import-running");
+    case "importSourceInsideLibrary":
+      return l10n.getString("error-import-source-inside-library");
     case "libraryFolderMissing":
       return l10n.getString("library-missing-body", { path: error.path });
     case "libraryLocked":

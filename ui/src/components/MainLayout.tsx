@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useCallback, useEffect, useState } from "react";
 
 import { api, type UserProfile } from "../api";
 import { useT } from "../i18n";
+import { ImportProvider, useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { Avatar } from "./Avatar";
+import { GallerySection } from "./GallerySection";
+import { HomeSection } from "./HomeSection";
+import { ImportSection } from "./ImportSection";
 import { SettingsSection } from "./SettingsSection";
 
 const SECTIONS = [
@@ -25,16 +30,80 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
-export function MainLayout({ profile, profiles, libraryPath, onChanged }: Props) {
+export function MainLayout(props: Props) {
+  return (
+    <ImportProvider>
+      <Shell {...props} />
+    </ImportProvider>
+  );
+}
+
+/** Imports whatever is dropped on the window. Returns whether something is being dragged over it. */
+function useDropImport(onDrop: () => void): boolean {
+  const { start } = useImport();
+  const [dragging, setDragging] = useState(false);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") return setDragging(true);
+        setDragging(false);
+        if (payload.type === "drop" && payload.paths.length > 0) {
+          onDrop();
+          void start(payload.paths);
+        }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [start, onDrop]);
+
+  return dragging;
+}
+
+function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
   const [section, setSection] = useState<Section>("home");
   const { run, busy } = useAction();
+  const { progress } = useImport();
+  const showImport = useCallback(() => setSection("import"), []);
+  const dragging = useDropImport(showImport);
 
   const switchProfile = () =>
     run(async () => {
       await api.leaveProfile();
       await onChanged();
     });
+
+  const renderSection = () => {
+    switch (section) {
+      case "home":
+        return <HomeSection onImport={showImport} />;
+      case "gallery":
+        return <GallerySection />;
+      case "import":
+        return <ImportSection />;
+      case "settings":
+        return (
+          <SettingsSection
+            profile={profile}
+            profiles={profiles}
+            libraryPath={libraryPath}
+            onChanged={onChanged}
+          />
+        );
+      default:
+        return <p className="muted">{t("section-not-available")}</p>;
+    }
+  };
 
   return (
     <div className="layout">
@@ -49,6 +118,14 @@ export function MainLayout({ profile, profiles, libraryPath, onChanged }: Props)
             {t(`nav-${id}`)}
           </button>
         ))}
+        {progress && (
+          <button className="nav-item import-indicator" onClick={showImport}>
+            {t("import-running-indicator", {
+              processed: progress.processed,
+              total: progress.total,
+            })}
+          </button>
+        )}
       </nav>
 
       <div className="main">
@@ -65,19 +142,12 @@ export function MainLayout({ profile, profiles, libraryPath, onChanged }: Props)
           </button>
         </header>
 
-        <section className="content">
-          {section === "settings" ? (
-            <SettingsSection
-              profile={profile}
-              profiles={profiles}
-              libraryPath={libraryPath}
-              onChanged={onChanged}
-            />
-          ) : (
-            <p className="muted">{t("section-not-available")}</p>
-          )}
+        <section className={section === "gallery" ? "content fill" : "content"}>
+          {renderSection()}
         </section>
       </div>
+
+      {dragging && <div className="drop-overlay">{t("import-drop-overlay")}</div>}
     </div>
   );
 }
