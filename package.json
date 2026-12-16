@@ -1,0 +1,17 @@
+{
+  "name": "memora-workspace",
+  "private": true,
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "lint": "pnpm -C ui lint",
+    "typecheck": "pnpm -C ui typecheck",
+    "format": "pnpm -C ui format",
+    "format:check": "pnpm -C ui format:check"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

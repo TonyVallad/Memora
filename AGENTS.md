@@ -63,4 +63,26 @@ ML / data operations (face detection, clustering):
 
 ## Commands
 
-To be filled in during Milestone 0 (build, run, test, lint).
+Run from the repository root. Prerequisites: Rust (stable, 1.94+), Node 24+, pnpm 10.
+
+| Task | Command |
+| --- | --- |
+| Install UI dependencies | `pnpm install` |
+| Run the app (dev, hot reload) | `pnpm dev` |
+| Build the installer | `pnpm build` |
+| Rust tests | `cargo test --workspace` |
+| Rust lint | `cargo clippy --workspace --all-targets -- -D warnings` |
+| Rust format | `cargo fmt --all` |
+| UI typecheck | `pnpm typecheck` |
+| UI lint | `pnpm lint` |
+| UI format | `pnpm format` |
+
+CI (`.github/workflows/ci.yml`) runs all checks on Windows and Linux; run them locally before finishing a task.
+
+## Project layout
+
+- `crates/memora-core/`: domain logic (library, database, profiles…), with unit tests next to the code and integration tests in `tests/`.
+- `src-tauri/`: Tauri app; `commands.rs` exposes core functions to the UI, `error.rs` converts errors into kinds the UI translates.
+- `ui/src/`: React app; `api.ts` mirrors the Rust commands and types, `components/` holds screens and widgets.
+- `locales/<lang>/main.ftl`: translations. A test fails if a locale is missing a message.
+- Database migrations: append to `MIGRATIONS` in `crates/memora-core/src/db.rs`; never edit a released one.

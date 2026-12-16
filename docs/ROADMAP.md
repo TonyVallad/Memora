@@ -22,19 +22,20 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 0 – Foundations
 
-- [ ] Cargo workspace with `memora-core` crate and Tauri app (`src-tauri`)
-- [ ] React + TypeScript UI with Vite (`ui/`)
-- [ ] Tooling: `rustfmt`, `clippy`, ESLint, Prettier, TypeScript strict mode
-- [ ] CI on Windows and Linux: format check, lint, tests, build
-- [ ] Logging with `tracing` (levels as defined in ARCHITECTURE)
-- [ ] Translations with Fluent: `locales/` with en, fr, es, it; language follows the system, changeable in settings
-- [ ] Settings persistence; light/dark theme (dark by default, choice remembered)
-- [ ] App layout: left sidebar navigation and empty sections
-- [ ] First launch: choose the library folder; create `<Library>/.memora/`
-- [ ] SQLite database with migrations
-- [ ] Library lock (only one Memora instance per library)
-- [ ] User profiles: create the first profile at first launch, profile picker at launch, switch from the header, create/rename/delete
-- [ ] Language and theme stored per user profile
+- [x] Cargo workspace with `memora-core` crate and Tauri app (`src-tauri`)
+- [x] React + TypeScript UI with Vite (`ui/`)
+- [x] Tooling: `rustfmt`, `clippy`, ESLint, Prettier, TypeScript strict mode
+- [ ] CI on Windows and Linux: format check, lint, tests, build (workflow written; tick once it passes on GitHub)
+- [x] Logging with `tracing` (levels as defined in ARCHITECTURE)
+- [x] Translations with Fluent: `locales/` with en, fr, es, it; language follows the system, changeable in settings
+- [x] Settings persistence; light/dark theme (dark by default, choice remembered)
+- [x] App layout: left sidebar navigation and empty sections
+- [x] First launch: choose the library folder; create `<Library>/.memora/`
+- [x] SQLite database with migrations
+- [x] Library lock (only one Memora instance per library)
+- [x] User profiles: create the first profile at first launch, profile picker at launch, switch from the header, create/rename/delete
+- [x] Language and theme stored per user profile
+- [ ] Log to a file in release builds (no console window there)
 
 **Done when**: the app starts on Windows (and builds on Linux in CI), asks for a library folder and a first profile on first launch, and each profile remembers its own language and theme.
 

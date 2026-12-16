@@ -1,0 +1,203 @@
+use std::path::PathBuf;
+
+use memora_core::lock::LockOwner;
+use memora_core::profiles::{self, Language, Theme, UserProfile};
+use memora_core::{CoreError, Library};
+use serde::Serialize;
+use tauri::State;
+use uuid::Uuid;
+
+use crate::error::CommandResult;
+use crate::state::{AppState, Inner};
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum LibraryStatus {
+    NotConfigured,
+    Open {
+        path: String,
+    },
+    Missing {
+        path: String,
+    },
+    Locked {
+        path: String,
+        owner: Option<LockOwner>,
+    },
+    Failed {
+        path: String,
+        message: String,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppStatus {
+    library: LibraryStatus,
+    profiles: Vec<UserProfile>,
+    last_profile_id: Option<Uuid>,
+    active_profile_id: Option<Uuid>,
+}
+
+/// Returns the current state, opening the configured library first if needed.
+#[tauri::command]
+pub fn get_status(state: State<'_, AppState>) -> CommandResult<AppStatus> {
+    let mut inner = state.lock();
+    let library = ensure_library_open(&mut inner);
+    build_status(&inner, library)
+}
+
+#[tauri::command]
+pub fn open_library(state: State<'_, AppState>, path: String) -> CommandResult<AppStatus> {
+    let path = PathBuf::from(path);
+    let mut inner = state.lock();
+
+    // Release the current library (and its lock) before opening another one.
+    inner.library = None;
+    inner.active_profile = None;
+
+    let library = Library::open(&path, &LockOwner::current())?;
+    let display_path = display(library.root());
+    inner.library = Some(library);
+
+    if inner.config.library_path.as_deref() != Some(path.as_path()) {
+        inner.config.library_path = Some(path);
+        inner.config.last_profile_id = None;
+        state.save_config(&inner.config)?;
+    }
+    build_status(&inner, LibraryStatus::Open { path: display_path })
+}
+
+#[tauri::command]
+pub fn create_profile(state: State<'_, AppState>, name: String) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::create(inner.library()?.conn(), &name)?)
+}
+
+#[tauri::command]
+pub fn rename_profile(
+    state: State<'_, AppState>,
+    id: Uuid,
+    name: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::rename(inner.library()?.conn(), id, &name)?)
+}
+
+#[tauri::command]
+pub fn delete_profile(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
+    let mut inner = state.lock();
+    profiles::delete(inner.library()?.conn(), id)?;
+
+    if inner.active_profile == Some(id) {
+        inner.active_profile = None;
+    }
+    if inner.config.last_profile_id == Some(id) {
+        inner.config.last_profile_id = None;
+        state.save_config(&inner.config)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn select_profile(state: State<'_, AppState>, id: Uuid) -> CommandResult<UserProfile> {
+    let mut inner = state.lock();
+    let profile = profiles::mark_used(inner.library()?.conn(), id)?;
+    inner.active_profile = Some(id);
+    inner.config.last_profile_id = Some(id);
+    state.save_config(&inner.config)?;
+    tracing::info!(%id, "user profile selected");
+    Ok(profile)
+}
+
+/// Goes back to the profile picker.
+#[tauri::command]
+pub fn leave_profile(state: State<'_, AppState>) {
+    state.lock().active_profile = None;
+}
+
+#[tauri::command]
+pub fn set_profile_language(
+    state: State<'_, AppState>,
+    id: Uuid,
+    language: Option<Language>,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_language(
+        inner.library()?.conn(),
+        id,
+        language,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_profile_theme(
+    state: State<'_, AppState>,
+    id: Uuid,
+    theme: Theme,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_theme(inner.library()?.conn(), id, theme)?)
+}
+
+fn ensure_library_open(inner: &mut Inner) -> LibraryStatus {
+    if let Some(library) = &inner.library {
+        return LibraryStatus::Open {
+            path: display(library.root()),
+        };
+    }
+    let Some(path) = inner.config.library_path.clone() else {
+        return LibraryStatus::NotConfigured;
+    };
+
+    match Library::open(&path, &LockOwner::current()) {
+        Ok(library) => {
+            inner.library = Some(library);
+            LibraryStatus::Open {
+                path: display(&path),
+            }
+        }
+        Err(CoreError::LibraryFolderMissing(_)) => {
+            tracing::warn!(path = %path.display(), "configured library folder is missing");
+            LibraryStatus::Missing {
+                path: display(&path),
+            }
+        }
+        Err(CoreError::LibraryLocked(owner)) => {
+            tracing::warn!(path = %path.display(), ?owner, "library is open in another instance");
+            LibraryStatus::Locked {
+                path: display(&path),
+                owner,
+            }
+        }
+        Err(e) => {
+            tracing::error!(path = %path.display(), error = %e, "could not open library");
+            LibraryStatus::Failed {
+                path: display(&path),
+                message: e.to_string(),
+            }
+        }
+    }
+}
+
+fn build_status(inner: &Inner, library: LibraryStatus) -> CommandResult<AppStatus> {
+    let profiles = match &inner.library {
+        Some(lib) => profiles::list(lib.conn())?,
+        None => Vec::new(),
+    };
+    let last_profile_id = inner
+        .config
+        .last_profile_id
+        .filter(|id| profiles.iter().any(|p| p.id == *id));
+
+    Ok(AppStatus {
+        library,
+        profiles,
+        last_profile_id,
+        active_profile_id: inner.active_profile,
+    })
+}
+
+fn display(path: &std::path::Path) -> String {
+    path.display().to_string()
+}

@@ -33,7 +33,7 @@ When a new decision is made, add it to this table.
 - **All logic lives in Rust.** The UI displays data and sends commands; it holds no business rules.
 - **Long operations run as background jobs** (import, face analysis, metadata writing, rescans) and report progress to the UI.
 
-## Code layout (proposed, created during Milestone 0)
+## Code layout
 
 ```
 Memora/
@@ -79,6 +79,10 @@ Planned `memora-core` modules:
 - **Translations**: Project Fluent, which handles French/Spanish/Italian grammar such as gender and plurals. `@fluent/bundle` in the UI and the `fluent` crate in Rust, sharing the same `.ftl` files.
 - **Logging**: `tracing` crate. INFO for lifecycle events, DEBUG for shapes/counts/paths/timings, WARNING for fallbacks, ERROR for failures.
 - **Reproducibility**: operations with randomness (for example face clustering) take a configurable seed, and the effective configuration of each face analysis run is logged.
+
+- **Tooling**: Rust stable (minimum 1.94), pnpm workspace (root `package.json` runs the Tauri CLI, `ui/` is the frontend package), Vite, TypeScript 6 (TypeScript 7 is not yet supported by typescript-eslint), ESLint, Prettier.
+- **UI styling**: plain CSS with CSS variables for the light/dark themes (`ui/src/styles.css`); no CSS framework.
+- **Backend ↔ UI contract**: Tauri commands in `src-tauri/src/commands.rs`, mirrored by typed wrappers in `ui/src/api.ts`. Errors are sent as `{ kind, ... }` objects and translated in the UI.
 
 Library choices for the UI (zoom/compare viewer, tree graph layout, state management) are made when the corresponding milestone starts, and added here.
 

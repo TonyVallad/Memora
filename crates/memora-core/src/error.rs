@@ -1,0 +1,54 @@
+use std::path::PathBuf;
+
+use uuid::Uuid;
+
+use crate::lock::LockOwner;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoreError {
+    #[error("I/O error at {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("database error: {0}")]
+    Database(#[from] rusqlite::Error),
+
+    #[error("invalid JSON in {path}: {source}")]
+    Json {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+
+    #[error("library folder does not exist: {0}")]
+    LibraryFolderMissing(PathBuf),
+
+    #[error("library is already open in another Memora instance")]
+    LibraryLocked(Option<LockOwner>),
+
+    #[error("library database version {found} is newer than this app supports ({supported})")]
+    DatabaseTooNew { found: u32, supported: u32 },
+
+    #[error("profile not found: {0}")]
+    ProfileNotFound(Uuid),
+
+    #[error("invalid profile name")]
+    InvalidProfileName,
+
+    #[error("a profile with this name already exists")]
+    ProfileNameTaken,
+}
+
+impl CoreError {
+    pub(crate) fn io(path: impl Into<PathBuf>, source: std::io::Error) -> Self {
+        Self::Io {
+            path: path.into(),
+            source,
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, CoreError>;

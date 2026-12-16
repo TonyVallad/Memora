@@ -1,0 +1,320 @@
+//! User profiles: several people using the same library, each with personal settings.
+//! Profiles never own library data.
+
+use std::str::FromStr;
+
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::error::{CoreError, Result};
+use crate::time::now_unix;
+
+pub const MAX_NAME_LEN: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
+impl FromStr for Theme {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, ()> {
+        match s {
+            "light" => Ok(Self::Light),
+            "dark" => Ok(Self::Dark),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    En,
+    Fr,
+    Es,
+    It,
+}
+
+impl Language {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Fr => "fr",
+            Self::Es => "es",
+            Self::It => "it",
+        }
+    }
+}
+
+impl FromStr for Language {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, ()> {
+        match s {
+            "en" => Ok(Self::En),
+            "fr" => Ok(Self::Fr),
+            "es" => Ok(Self::Es),
+            "it" => Ok(Self::It),
+            _ => Err(()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserProfile {
+    pub id: Uuid,
+    pub name: String,
+    /// `None` means "follow the system language".
+    pub language: Option<Language>,
+    pub theme: Theme,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+const SELECT_COLUMNS: &str = "id, name, language, theme, created_at, last_used_at";
+
+/// Trims the name and checks it is non-empty and not too long.
+pub fn normalize_name(name: &str) -> Result<String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > MAX_NAME_LEN {
+        return Err(CoreError::InvalidProfileName);
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Most recently used first, then never-used profiles by name.
+pub fn list(conn: &Connection) -> Result<Vec<UserProfile>> {
+    let sql = format!(
+        "SELECT {SELECT_COLUMNS} FROM user_profile
+         ORDER BY last_used_at IS NULL, last_used_at DESC, name COLLATE NOCASE"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let profiles = stmt
+        .query_map([], from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(profiles)
+}
+
+pub fn get(conn: &Connection, id: Uuid) -> Result<UserProfile> {
+    let sql = format!("SELECT {SELECT_COLUMNS} FROM user_profile WHERE id = ?1");
+    conn.query_row(&sql, params![id.to_string()], from_row)
+        .optional()?
+        .ok_or(CoreError::ProfileNotFound(id))
+}
+
+pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
+    let name = normalize_name(name)?;
+    let profile = UserProfile {
+        id: Uuid::new_v4(),
+        name,
+        language: None,
+        theme: Theme::Dark,
+        created_at: now_unix(),
+        last_used_at: None,
+    };
+    conn.execute(
+        "INSERT INTO user_profile (id, name, language, theme, created_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+        params![
+            profile.id.to_string(),
+            profile.name,
+            profile.theme.as_str(),
+            profile.created_at
+        ],
+    )
+    .map_err(map_name_conflict)?;
+    tracing::info!(id = %profile.id, "user profile created");
+    Ok(profile)
+}
+
+pub fn rename(conn: &Connection, id: Uuid, name: &str) -> Result<UserProfile> {
+    let name = normalize_name(name)?;
+    let changed = conn
+        .execute(
+            "UPDATE user_profile SET name = ?1 WHERE id = ?2",
+            params![name, id.to_string()],
+        )
+        .map_err(map_name_conflict)?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, "user profile renamed");
+    get(conn, id)
+}
+
+/// Removes the profile's personal settings only; library data is untouched.
+pub fn delete(conn: &Connection, id: Uuid) -> Result<()> {
+    let changed = conn.execute(
+        "DELETE FROM user_profile WHERE id = ?1",
+        params![id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, "user profile deleted");
+    Ok(())
+}
+
+pub fn set_language(
+    conn: &Connection,
+    id: Uuid,
+    language: Option<Language>,
+) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET language = ?1 WHERE id = ?2",
+        params![language.map(Language::as_str), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    get(conn, id)
+}
+
+pub fn set_theme(conn: &Connection, id: Uuid, theme: Theme) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET theme = ?1 WHERE id = ?2",
+        params![theme.as_str(), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    get(conn, id)
+}
+
+pub fn mark_used(conn: &Connection, id: Uuid) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET last_used_at = ?1 WHERE id = ?2",
+        params![now_unix(), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    get(conn, id)
+}
+
+fn ensure_found(changed_rows: usize, id: Uuid) -> Result<()> {
+    if changed_rows == 0 {
+        return Err(CoreError::ProfileNotFound(id));
+    }
+    Ok(())
+}
+
+fn map_name_conflict(error: rusqlite::Error) -> CoreError {
+    match error.sqlite_error_code() {
+        Some(ErrorCode::ConstraintViolation) => CoreError::ProfileNameTaken,
+        _ => CoreError::Database(error),
+    }
+}
+
+fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
+    let id: String = row.get(0)?;
+    let language: Option<String> = row.get(2)?;
+    let theme: String = row.get(3)?;
+    Ok(UserProfile {
+        id: Uuid::parse_str(&id).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
+        })?,
+        name: row.get(1)?,
+        language: language.and_then(|l| l.parse().ok()),
+        theme: theme.parse().unwrap_or(Theme::Dark),
+        created_at: row.get(4)?,
+        last_used_at: row.get(5)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    #[test]
+    fn normalize_name_trims_and_validates() {
+        assert_eq!(normalize_name("  Tony ").unwrap(), "Tony");
+        assert!(matches!(
+            normalize_name("   "),
+            Err(CoreError::InvalidProfileName)
+        ));
+        let too_long = "a".repeat(MAX_NAME_LEN + 1);
+        assert!(matches!(
+            normalize_name(&too_long),
+            Err(CoreError::InvalidProfileName)
+        ));
+    }
+
+    #[test]
+    fn new_profile_defaults_to_dark_theme_and_system_language() {
+        let conn = open_in_memory().unwrap();
+        let profile = create(&conn, "Tony").unwrap();
+        assert_eq!(profile.theme, Theme::Dark);
+        assert_eq!(profile.language, None);
+        assert_eq!(get(&conn, profile.id).unwrap(), profile);
+    }
+
+    #[test]
+    fn duplicate_names_are_rejected_case_insensitively() {
+        let conn = open_in_memory().unwrap();
+        create(&conn, "Tony").unwrap();
+        assert!(matches!(
+            create(&conn, "tony"),
+            Err(CoreError::ProfileNameTaken)
+        ));
+    }
+
+    #[test]
+    fn rename_to_existing_name_is_rejected() {
+        let conn = open_in_memory().unwrap();
+        create(&conn, "Tony").unwrap();
+        let marie = create(&conn, "Marie").unwrap();
+        assert!(matches!(
+            rename(&conn, marie.id, "TONY"),
+            Err(CoreError::ProfileNameTaken)
+        ));
+    }
+
+    #[test]
+    fn settings_are_updated_per_profile() {
+        let conn = open_in_memory().unwrap();
+        let tony = create(&conn, "Tony").unwrap();
+        let marie = create(&conn, "Marie").unwrap();
+
+        set_theme(&conn, tony.id, Theme::Light).unwrap();
+        set_language(&conn, tony.id, Some(Language::Fr)).unwrap();
+
+        let tony = get(&conn, tony.id).unwrap();
+        let marie = get(&conn, marie.id).unwrap();
+        assert_eq!(
+            (tony.theme, tony.language),
+            (Theme::Light, Some(Language::Fr))
+        );
+        assert_eq!((marie.theme, marie.language), (Theme::Dark, None));
+    }
+
+    #[test]
+    fn list_puts_most_recently_used_first() {
+        let conn = open_in_memory().unwrap();
+        create(&conn, "Anna").unwrap();
+        let zoe = create(&conn, "Zoe").unwrap();
+        mark_used(&conn, zoe.id).unwrap();
+
+        let names: Vec<_> = list(&conn).unwrap().into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["Zoe", "Anna"]);
+    }
+
+    #[test]
+    fn operations_on_missing_profile_fail() {
+        let conn = open_in_memory().unwrap();
+        let id = Uuid::new_v4();
+        assert!(matches!(
+            delete(&conn, id),
+            Err(CoreError::ProfileNotFound(_))
+        ));
+        assert!(matches!(
+            set_theme(&conn, id, Theme::Light),
+            Err(CoreError::ProfileNotFound(_))
+        ));
+    }
+}

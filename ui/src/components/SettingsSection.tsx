@@ -1,0 +1,181 @@
+import { useState } from "react";
+
+import { api, LANGUAGES, type Language, type Theme, type UserProfile } from "../api";
+import { useT } from "../i18n";
+import { useAction } from "../useAction";
+import { Avatar } from "./Avatar";
+import { ErrorText } from "./ErrorText";
+import { NameForm } from "./NameForm";
+
+// Language names are shown in their own language, whatever the UI language.
+const LANGUAGE_NAMES: Record<Language, string> = {
+  en: "English",
+  fr: "Français",
+  es: "Español",
+  it: "Italiano",
+};
+
+interface Props {
+  profile: UserProfile;
+  profiles: UserProfile[];
+  libraryPath: string;
+  onChanged: () => Promise<void>;
+}
+
+export function SettingsSection({ profile, profiles, libraryPath, onChanged }: Props) {
+  const t = useT();
+
+  return (
+    <div className="settings">
+      <section>
+        <h3>{t("settings-personal")}</h3>
+        <p className="muted">{t("settings-personal-hint")}</p>
+        <PersonalSettings profile={profile} onChanged={onChanged} />
+      </section>
+
+      <section>
+        <h3>{t("settings-profiles")}</h3>
+        <p className="muted">{t("settings-profiles-hint")}</p>
+        <ProfileList currentId={profile.id} profiles={profiles} onChanged={onChanged} />
+      </section>
+
+      <section>
+        <h3>{t("settings-library")}</h3>
+        <div className="field">
+          <span>{t("settings-library-folder")}</span>
+          <code>{libraryPath}</code>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function PersonalSettings({
+  profile,
+  onChanged,
+}: {
+  profile: UserProfile;
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const { run, error, busy } = useAction();
+
+  const setLanguage = (value: string) =>
+    run(async () => {
+      const language = value === "" ? null : (value as Language);
+      await api.setProfileLanguage(profile.id, language);
+      await onChanged();
+    });
+
+  const setTheme = (theme: Theme) =>
+    run(async () => {
+      await api.setProfileTheme(profile.id, theme);
+      await onChanged();
+    });
+
+  const rename = async (name: string) => {
+    await api.renameProfile(profile.id, name);
+    await onChanged();
+  };
+
+  return (
+    <>
+      <label className="field">
+        <span>{t("settings-language")}</span>
+        <select
+          value={profile.language ?? ""}
+          onChange={(e) => setLanguage(e.target.value)}
+          disabled={busy}
+        >
+          <option value="">{t("settings-language-system")}</option>
+          {LANGUAGES.map((lang) => (
+            <option key={lang} value={lang}>
+              {LANGUAGE_NAMES[lang]}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label className="field">
+        <span>{t("settings-theme")}</span>
+        <select
+          value={profile.theme}
+          onChange={(e) => setTheme(e.target.value as Theme)}
+          disabled={busy}
+        >
+          <option value="dark">{t("settings-theme-dark")}</option>
+          <option value="light">{t("settings-theme-light")}</option>
+        </select>
+      </label>
+      <ErrorText error={error} />
+
+      <NameForm
+        key={profile.id}
+        label={t("settings-profile-name")}
+        submitLabel={t("settings-save")}
+        initialName={profile.name}
+        onSubmit={rename}
+      />
+    </>
+  );
+}
+
+function ProfileList({
+  currentId,
+  profiles,
+  onChanged,
+}: {
+  currentId: string;
+  profiles: UserProfile[];
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const { run, error, busy } = useAction();
+
+  const remove = (id: string) =>
+    run(async () => {
+      await api.deleteProfile(id);
+      setConfirmingId(null);
+      await onChanged();
+    });
+
+  return (
+    <>
+      <ul className="profile-list">
+        {profiles.map((p) => (
+          <li key={p.id}>
+            <div className="row">
+              <Avatar name={p.name} size={28} />
+              <span className="grow">
+                {p.name}
+                {p.id === currentId && (
+                  <span className="muted"> ({t("settings-profile-current")})</span>
+                )}
+              </span>
+              {confirmingId !== p.id && (
+                <button onClick={() => setConfirmingId(p.id)} disabled={busy}>
+                  {t("settings-profile-delete")}
+                </button>
+              )}
+            </div>
+            {confirmingId === p.id && (
+              <div className="confirm">
+                <p>{t("settings-profile-delete-confirm", { name: p.name })}</p>
+                <div className="row">
+                  <button className="danger" onClick={() => remove(p.id)} disabled={busy}>
+                    {t("settings-profile-delete-yes")}
+                  </button>
+                  <button onClick={() => setConfirmingId(null)} disabled={busy}>
+                    {t("cancel")}
+                  </button>
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      <ErrorText error={error} />
+    </>
+  );
+}

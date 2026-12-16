@@ -1,0 +1,107 @@
+//! SQLite connection setup and schema migrations.
+//!
+//! Migrations are applied in order and tracked with `PRAGMA user_version`. Never edit a
+//! migration that has been released; add a new one instead.
+
+use std::path::Path;
+
+use rusqlite::Connection;
+
+use crate::error::{CoreError, Result};
+
+const MIGRATIONS: &[&str] = &[
+    // 1: user profiles
+    "CREATE TABLE user_profile (
+        id            TEXT PRIMARY KEY NOT NULL,
+        name          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        language      TEXT,
+        theme         TEXT NOT NULL DEFAULT 'dark',
+        created_at    INTEGER NOT NULL,
+        last_used_at  INTEGER
+    );",
+];
+
+pub fn schema_version() -> u32 {
+    MIGRATIONS.len() as u32
+}
+
+pub fn open(path: &Path) -> Result<Connection> {
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+#[cfg(test)]
+pub(crate) fn open_in_memory() -> Result<Connection> {
+    let mut conn = Connection::open_in_memory()?;
+    configure(&conn)?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+fn configure(conn: &Connection) -> Result<()> {
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    Ok(())
+}
+
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let current: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    let target = schema_version();
+
+    if current > target {
+        return Err(CoreError::DatabaseTooNew {
+            found: current,
+            supported: target,
+        });
+    }
+    if current == target {
+        tracing::debug!(version = current, "database schema up to date");
+        return Ok(());
+    }
+
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let version = index as u32 + 1;
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", version)?;
+        tx.commit()?;
+        tracing::info!(version, "applied database migration");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_bring_schema_to_latest_version() {
+        let conn = open_in_memory().unwrap();
+        let version: u32 = conn
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, schema_version());
+    }
+
+    #[test]
+    fn reopening_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        drop(open(&path).unwrap());
+        assert!(open(&path).is_ok());
+    }
+
+    #[test]
+    fn newer_database_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", schema_version() + 1)
+            .unwrap();
+        drop(conn);
+
+        assert!(matches!(open(&path), Err(CoreError::DatabaseTooNew { .. })));
+    }
+}

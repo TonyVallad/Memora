@@ -1,0 +1,40 @@
+use memora_core::CoreError;
+use memora_core::lock::LockOwner;
+use serde::Serialize;
+
+/// Error sent to the UI. The UI translates it from `kind`; `message` is only for logs.
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum CommandError {
+    NoLibrary,
+    LibraryFolderMissing { path: String },
+    LibraryLocked { owner: Option<LockOwner> },
+    DatabaseTooNew,
+    ProfileNotFound,
+    InvalidProfileName,
+    ProfileNameTaken,
+    Internal { message: String },
+}
+
+impl From<CoreError> for CommandError {
+    fn from(error: CoreError) -> Self {
+        match error {
+            CoreError::LibraryFolderMissing(path) => Self::LibraryFolderMissing {
+                path: path.display().to_string(),
+            },
+            CoreError::LibraryLocked(owner) => Self::LibraryLocked { owner },
+            CoreError::DatabaseTooNew { .. } => Self::DatabaseTooNew,
+            CoreError::ProfileNotFound(_) => Self::ProfileNotFound,
+            CoreError::InvalidProfileName => Self::InvalidProfileName,
+            CoreError::ProfileNameTaken => Self::ProfileNameTaken,
+            other => {
+                tracing::error!(error = %other, "command failed");
+                Self::Internal {
+                    message: other.to_string(),
+                }
+            }
+        }
+    }
+}
+
+pub type CommandResult<T> = Result<T, CommandError>;
