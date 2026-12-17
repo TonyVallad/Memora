@@ -1,5 +1,7 @@
 //! People, face tags and the review queue. Decisions are made in `memora-core`.
 
+use memora_core::align;
+use memora_core::faces;
 use memora_core::people::{
     self, Attention, FaceBox, FaceView, Person, PersonDraft, PersonSummary, PersonTogether,
 };
@@ -275,6 +277,62 @@ pub fn unscanned_faces(state: State<'_, AppState>) -> CommandResult<u32> {
 pub fn face_attention(state: State<'_, AppState>) -> CommandResult<Attention> {
     let inner = state.lock();
     Ok(people::attention(inner.library()?.conn())?)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignmentUpdate {
+    version_id: Uuid,
+    x: f64,
+    y: f64,
+    scale: f64,
+}
+
+#[tauri::command]
+pub async fn align_picture(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    picture_id: Uuid,
+    force: bool,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        align::align_picture(&a.root, &a.conn, picture_id, force)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_version_alignment(
+    state: State<'_, AppState>,
+    update: AlignmentUpdate,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(align::set_alignment(
+        inner.library()?.conn(),
+        update.version_id,
+        update.x,
+        update.y,
+        update.scale,
+    )?)
+}
+
+#[tauri::command]
+pub async fn rescan_picture_faces(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    picture_id: Uuid,
+) -> CommandResult<u32> {
+    if crate::face_job::is_face_scan_running() {
+        return Err(CommandError::FaceScanRunning);
+    }
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        faces::rescan_picture(&a.root, &a.conn, picture_id)
+    })
+    .await
 }
 
 #[tauri::command]

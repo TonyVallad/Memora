@@ -102,7 +102,7 @@ impl Engine {
         })
     }
 
-    pub fn find_faces(&self, image: &DynamicImage) -> Result<Vec<FoundFace>> {
+    pub fn find_faces(&self, image: &DynamicImage, min_score: f32) -> Result<Vec<FoundFace>> {
         let rgb = image.to_rgb8();
         let (width, height) = rgb.dimensions();
         if width == 0 || height == 0 {
@@ -115,7 +115,7 @@ impl Engine {
         let mut canvas = RgbImage::new(INPUT, INPUT);
         imageops::overlay(&mut canvas, &scaled, 0, 0);
 
-        let rows = self.detect(&canvas)?;
+        let rows = self.detect(&canvas, min_score)?;
         let mut faces = Vec::new();
         for row in rows {
             let x = row[0] / scale;
@@ -163,7 +163,7 @@ impl Engine {
         run_sface(&self.recognizer, &resized)
     }
 
-    fn detect(&self, canvas: &RgbImage) -> Result<Vec<[f32; 15]>> {
+    fn detect(&self, canvas: &RgbImage, min_score: f32) -> Result<Vec<[f32; 15]>> {
         let blob = bgr_planar(canvas);
         let input = Tensor::from_shape(&[1, 3, INPUT as usize, INPUT as usize], &blob)
             .map_err(|e| CoreError::FaceModel(e.to_string()))?;
@@ -184,7 +184,7 @@ impl Engine {
                 for col in 0..cols {
                     let cell = row * cols + col;
                     let score = (cls[cell].clamp(0.0, 1.0) * obj[cell].clamp(0.0, 1.0)).sqrt();
-                    if score < DETECT_MIN_SCORE {
+                    if score < min_score {
                         continue;
                     }
                     let cx = (col as f32 + bbox[cell * 4]) * step;
@@ -441,7 +441,10 @@ mod tests {
     fn a_blank_image_has_no_face() {
         let image =
             DynamicImage::ImageRgb8(RgbImage::from_pixel(320, 240, image::Rgb([20, 20, 20])));
-        let faces = engine().unwrap().find_faces(&image).unwrap();
+        let faces = engine()
+            .unwrap()
+            .find_faces(&image, DETECT_MIN_SCORE)
+            .unwrap();
         assert!(faces.is_empty());
     }
 

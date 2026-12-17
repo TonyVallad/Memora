@@ -1,5 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -9,11 +10,22 @@ import {
 } from "react";
 
 import {
+  facesOnVersion,
+  frameFor,
+  orientedSize,
+  placementOf,
+  referenceVersion,
+  resetPlacement,
+  type AlignmentDraft,
+  type AlignFrame,
+} from "../alignment";
+import {
   api,
   asCommandError,
   PICTURE_EXTENSIONS,
   VERSION_KINDS,
   type CommandError,
+  type FaceSettings,
   type FaceView,
   type PersonSummary,
   type PictureDetails,
@@ -26,6 +38,7 @@ import { findNamedPerson, joinedName } from "../personLabel";
 import { useImport } from "../import/ImportProvider";
 import { pictureUrl, thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { FaceCrop } from "./FaceCrop";
 import { NameField, usePeople } from "./NameField";
@@ -39,6 +52,10 @@ interface Zoom {
 }
 
 const FIT: Zoom = { scale: 1, x: 0, y: 0 };
+const LOUPE_SIZE = 280;
+const LOUPE_MAGNIFY = 3;
+const FACE_FADE_FAR = 72;
+const FACE_FADE_NEAR = 16;
 const COMPARE_MODES = ["side", "slider", "fade", "toggle"] as const;
 type CompareMode = (typeof COMPARE_MODES)[number];
 
@@ -78,12 +95,19 @@ export function Viewer({
   const [fade, setFade] = useState(50);
   const [showLeft, setShowLeft] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [draft, setDraft] = useState<AlignmentDraft | null>(null);
+  const aligning = useRef<string | null>(null);
+  const [showNames, setShowNames] = useState(true);
+  const [compareLeft, setCompareLeft] = useState<string | null>(null);
+  const [compareRight, setCompareRight] = useState<string | null>(null);
   const [addSource, setAddSource] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const [faces, setFaces] = useState<FaceView[]>([]);
   const [selectedFace, setSelectedFace] = useState<string | null>(null);
   const [drawFace, setDrawFace] = useState(false);
   const { run: runFace, busy: faceBusy, error: faceError } = useAction();
+  const { run: runAlign, busy: alignBusy, error: alignError } = useAction();
   const picture = pictures[Math.min(index, Math.max(pictures.length - 1, 0))];
   const pictureId = picture?.id ?? "";
   const [zoomPicture, setZoomPicture] = useState(pictureId);
@@ -98,6 +122,9 @@ export function Viewer({
     setFaces([]);
     setSelectedFace(null);
     setDrawFace(false);
+    setCompareLeft(null);
+    setCompareRight(null);
+    setDraft(null);
   }
 
   useEffect(() => {
@@ -142,6 +169,25 @@ export function Viewer({
     };
   }, [pictureId, libraryVersion]);
 
+  useEffect(() => {
+    if (!details || details.versions.length < 2) return;
+    const reference = referenceVersion(details.versions);
+    if (!reference) return;
+    const pending = details.versions
+      .filter(
+        (version) =>
+          version.id !== reference.id && version.alignScale <= 0 && version.width && version.height,
+      )
+      .map((version) => version.id)
+      .join();
+    if (!pending || aligning.current === pending) return;
+    aligning.current = pending;
+    void api
+      .alignPicture(details.id, false)
+      .then(() => refresh())
+      .catch((error: unknown) => console.error("[align]", error));
+  }, [details, refresh]);
+
   const zoomFor = (id: string): Zoom => (linked ? shared : (own[id] ?? FIT));
   const setZoomFor = (id: string, zoom: Zoom) => {
     if (linked) setShared(zoom);
@@ -158,7 +204,9 @@ export function Viewer({
       }
       if (event.key === "ArrowRight") setIndex((i) => Math.min(pictures.length - 1, i + 1));
       if (event.key === "ArrowLeft") setIndex((i) => Math.max(0, i - 1));
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key === "f" || event.key === "F") setShowLeft((value) => !value);
+      if (event.key === "n" || event.key === "N") setShowNames((value) => !value);
       if (event.key === "m" || event.key === "M") setMagnifier((value) => !value);
       if (event.key === "0") {
         setShared(FIT);
@@ -195,19 +243,63 @@ export function Viewer({
     return (
       <div className="viewer">
         <div className="viewer-top">
-          <button onClick={onClose}>{t("details-close")}</button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("viewer-back")}
+            onClick={onClose}
+          >
+            <BackIcon />
+          </button>
+          <button
+            type="button"
+            className="icon-button viewer-close"
+            aria-label={t("details-close")}
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
         </div>
         {loadError ? <ErrorText error={loadError} /> : <p className="muted">{t("loading")}</p>}
       </div>
     );
   }
 
-  const primary = details.versions.find((v) => v.isPrimary) ?? details.versions[0];
-  const active = details.versions.find((v) => v.id === activeId) ?? primary;
-  const other = details.versions.find((v) => v && v.id !== primary?.id) ?? primary;
-  const right = mode === "side" ? null : active?.id === primary?.id ? other : active;
-  const canCompare = details.versions.length > 1;
-  const showCompare = comparing && canCompare;
+  const versions = orderedVersions(details.versions);
+  const primary = versions.find((v) => v.isPrimary) ?? versions[0];
+  const active = versions.find((v) => v.id === activeId) ?? primary;
+  const original = versions.find((v) => v.kind === "original") ?? versions[0];
+  const leftVersion = versions.find((v) => v.id === compareLeft) ?? original;
+  const rightVersion =
+    versions.find((v) => v.id === compareRight && v.id !== leftVersion?.id) ??
+    versions.find((v) => v.id !== leftVersion?.id) ??
+    leftVersion;
+  const canCompare = versions.length > 1;
+  const showCompare = comparing && canCompare && leftVersion != null && rightVersion != null;
+  const reference = referenceVersion(versions);
+  const moving =
+    rightVersion && reference && rightVersion.id !== reference.id
+      ? rightVersion
+      : leftVersion && reference && leftVersion.id !== reference.id
+        ? leftVersion
+        : null;
+
+  const beginAdjust = () => {
+    if (!moving || !reference) return;
+    const place = placementOf(moving, reference) ?? resetPlacement(moving, reference);
+    setDraft({ versionId: moving.id, ...place });
+    setComparing(true);
+    setMode("slider");
+  };
+
+  const saveAdjust = () => {
+    if (!draft) return;
+    void runAlign(async () => {
+      await api.setVersionAlignment(draft.versionId, draft.x, draft.y, draft.scale);
+      setDraft(null);
+      refresh();
+    });
+  };
 
   const src = (version: VersionInfo | undefined) =>
     version ? pictureUrl(libraryPath, version.path) : "";
@@ -215,66 +307,186 @@ export function Viewer({
   return (
     <div className="viewer" role="dialog" aria-label={t("viewer-title")}>
       <div className="viewer-top">
-        <span className="muted">
-          {index + 1} / {pictures.length}
-        </span>
-        <div className="row">
-          <button onClick={() => setIndex((i) => Math.max(0, i - 1))} disabled={index === 0}>
-            {t("viewer-previous")}
+        <div className="viewer-leading">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("viewer-back")}
+            onClick={onClose}
+          >
+            <BackIcon />
+          </button>
+          <span className="muted">
+            {index + 1} / {pictures.length}
+          </span>
+        </div>
+        <div className="row viewer-tools">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("viewer-previous")}
+            onClick={() => setIndex((i) => Math.max(0, i - 1))}
+            disabled={index === 0}
+          >
+            <ChevronLeftIcon />
           </button>
           <button
+            type="button"
+            className="icon-button"
+            aria-label={t("viewer-next")}
             onClick={() => setIndex((i) => Math.min(pictures.length - 1, i + 1))}
             disabled={index >= pictures.length - 1}
           >
-            {t("viewer-next")}
+            <ChevronRightIcon />
           </button>
-          <button onClick={() => setComparing((value) => !value)} disabled={!canCompare}>
-            {t("viewer-compare")}
-          </button>
-          {comparing &&
+          {canCompare && (
+            <button
+              type="button"
+              className={comparing ? "primary" : ""}
+              onClick={() => {
+                setComparing((value) => !value);
+                if (!comparing && original) {
+                  const other =
+                    active && active.id !== original.id
+                      ? active
+                      : versions.find((version) => version.id !== original.id);
+                  setCompareLeft(original.id);
+                  if (other) setCompareRight(other.id);
+                }
+              }}
+            >
+              {t("viewer-compare")}
+            </button>
+          )}
+          {showCompare &&
             COMPARE_MODES.map((item) => (
               <button
                 key={item}
+                type="button"
                 className={item === mode ? "primary" : ""}
                 onClick={() => setMode(item)}
               >
                 {t(`viewer-mode-${item}`)}
               </button>
             ))}
+          {showCompare && (
+            <button
+              type="button"
+              className={linked ? "primary" : ""}
+              onClick={() => setLinked((value) => !value)}
+            >
+              {t(linked ? "viewer-zoom-linked" : "viewer-zoom-independent")}
+            </button>
+          )}
+          {canCompare && (
+            <button
+              type="button"
+              disabled={alignBusy}
+              onClick={() =>
+                void runAlign(async () => {
+                  await api.alignPicture(picture.id, true);
+                  setDraft(null);
+                  refresh();
+                })
+              }
+            >
+              {t("viewer-align")}
+            </button>
+          )}
+          {canCompare && (
+            <button
+              type="button"
+              className={draft ? "primary" : ""}
+              onClick={() => (draft ? setDraft(null) : beginAdjust())}
+            >
+              {t("viewer-align-adjust")}
+            </button>
+          )}
           <button
-            className={linked ? "primary" : ""}
-            onClick={() => setLinked((value) => !value)}
-            disabled={!comparing}
-          >
-            {t(linked ? "viewer-zoom-linked" : "viewer-zoom-independent")}
-          </button>
-          <button
-            className={magnifier ? "primary" : ""}
+            type="button"
+            className={magnifier ? "icon-button primary" : "icon-button"}
+            aria-label={t("viewer-magnifier")}
             onClick={() => setMagnifier((value) => !value)}
           >
-            {t("viewer-magnifier")}
+            <MagnifierIcon />
           </button>
-          <button onClick={() => void chooseFile().then((path) => path && setAddSource(path))}>
+          <button
+            type="button"
+            className={showNames ? "icon-button primary" : "icon-button"}
+            aria-label={t("viewer-names")}
+            onClick={() => setShowNames((value) => !value)}
+          >
+            <NamesIcon />
+          </button>
+          <button
+            type="button"
+            onClick={() => void chooseFile().then((path) => path && setAddSource(path))}
+          >
             {t("version-add")}
           </button>
           <button
+            type="button"
             className={drawFace ? "primary" : ""}
             onClick={() => setDrawFace((value) => !value)}
           >
             {t("people-add-face")}
           </button>
           <button
+            type="button"
+            className={peopleOpen ? "icon-button primary" : "icon-button"}
+            aria-label={t("viewer-people")}
+            onClick={() => {
+              setPeopleOpen((value) => !value);
+              setDetailsOpen(false);
+            }}
+          >
+            <PersonIcon />
+          </button>
+          <button
+            type="button"
             className={detailsOpen ? "primary" : ""}
-            onClick={() => setDetailsOpen((value) => !value)}
+            onClick={() => {
+              setDetailsOpen((value) => !value);
+              setPeopleOpen(false);
+            }}
           >
             {t("viewer-details")}
           </button>
-          <button onClick={onClose}>{t("details-close")}</button>
         </div>
+        <button
+          type="button"
+          className="icon-button viewer-close"
+          aria-label={t("details-close")}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
       </div>
 
       <div className="viewer-body">
         <div className="viewer-stage">
+          {draft && (
+            <div className="align-bar">
+              <span>{t("viewer-align-hint")}</span>
+              <button type="button" className="primary" disabled={alignBusy} onClick={saveAdjust}>
+                {t("viewer-align-save")}
+              </button>
+              <button
+                type="button"
+                disabled={alignBusy || !moving || !reference}
+                onClick={() => {
+                  if (!moving || !reference) return;
+                  setDraft({ versionId: moving.id, ...resetPlacement(moving, reference) });
+                }}
+              >
+                {t("viewer-align-reset")}
+              </button>
+              <button type="button" disabled={alignBusy} onClick={() => setDraft(null)}>
+                {t("cancel")}
+              </button>
+              {alignError && <ErrorText error={alignError} />}
+            </div>
+          )}
           {!showCompare && active && (
             <ZoomPane
               src={src(active)}
@@ -283,9 +495,12 @@ export function Viewer({
               magnifier={magnifier}
               fraction={fraction}
               onFraction={setFraction}
-              faces={faces.filter((face) => face.versionId === active.id)}
+              faces={facesOnVersion(faces, versions, active)}
               selectedFace={selectedFace}
               onSelectFace={setSelectedFace}
+              showNames={showNames}
+              caption={canCompare ? t(`version-kind-${active.kind}`) : null}
+              resolution={detailsOpen ? resolutionText(active) : null}
               tag={<FaceTagForm faceId={selectedFace} onChanged={refresh} />}
               draw={drawFace}
               onBox={(box) =>
@@ -297,54 +512,129 @@ export function Viewer({
               }
             />
           )}
-          {showCompare && mode === "side" && (
+          {showCompare && mode === "side" && leftVersion && rightVersion && (
             <div className="viewer-side">
-              {details.versions.map((version) => (
-                <ZoomPane
-                  key={version.id}
-                  src={src(version)}
-                  zoom={zoomFor(version.id)}
-                  onZoom={(zoom) => setZoomFor(version.id, zoom)}
-                  magnifier={magnifier}
-                  fraction={fraction}
-                  onFraction={setFraction}
-                />
+              {(
+                [
+                  [leftVersion, setCompareLeft],
+                  [rightVersion, setCompareRight],
+                ] as const
+              ).map(([version, choose], side) => (
+                <div className="compare-column" key={side === 0 ? "left" : "right"}>
+                  <ZoomPane
+                    src={src(version)}
+                    zoom={zoomFor(version.id)}
+                    onZoom={(zoom) => setZoomFor(version.id, zoom)}
+                    magnifier={magnifier}
+                    fraction={fraction}
+                    onFraction={setFraction}
+                    faces={facesOnVersion(faces, versions, version)}
+                    selectedFace={selectedFace}
+                    onSelectFace={setSelectedFace}
+                    showNames={showNames}
+                    caption={t(`version-kind-${version.kind}`)}
+                    resolution={detailsOpen ? resolutionText(version) : null}
+                  />
+                  <VersionStrip
+                    versions={versions}
+                    pictureId={details.id}
+                    thumbnailsDir={thumbnailsDir}
+                    activeId={version.id}
+                    onSelect={choose}
+                    onChanged={refresh}
+                  />
+                </div>
               ))}
             </div>
           )}
-          {showCompare && mode !== "side" && primary && right && (
-            <OverlayCompare
-              mode={mode}
-              left={src(primary)}
-              right={src(right)}
-              zoom={zoomFor(primary.id)}
-              onZoom={(zoom) => setZoomFor(primary.id, zoom)}
-              slider={slider}
-              onSlider={setSlider}
-              fade={fade}
-              onFade={setFade}
-              showLeft={showLeft}
-              magnifier={magnifier}
-              fraction={fraction}
-              onFraction={setFraction}
+          {showCompare && mode !== "side" && leftVersion && rightVersion && (
+            <div className="compare-stack">
+              <OverlayCompare
+                mode={mode}
+                left={src(leftVersion)}
+                right={src(rightVersion)}
+                leftCaption={t(`version-kind-${leftVersion.kind}`)}
+                rightCaption={t(`version-kind-${rightVersion.kind}`)}
+                leftResolution={detailsOpen ? resolutionText(leftVersion) : null}
+                rightResolution={detailsOpen ? resolutionText(rightVersion) : null}
+                zoom={zoomFor(leftVersion.id)}
+                onZoom={(zoom) => setZoomFor(leftVersion.id, zoom)}
+                slider={slider}
+                onSlider={setSlider}
+                fade={fade}
+                onFade={setFade}
+                showLeft={showLeft}
+                magnifier={magnifier}
+                fraction={fraction}
+                onFraction={setFraction}
+                leftId={leftVersion.id}
+                rightId={rightVersion.id}
+                leftFaces={facesOnVersion(faces, versions, leftVersion)}
+                rightFaces={facesOnVersion(faces, versions, rightVersion)}
+                leftFrame={reference ? frameFor(leftVersion, reference, draft) : null}
+                rightFrame={reference ? frameFor(rightVersion, reference, draft) : null}
+                showNames={showNames}
+                selectedFace={selectedFace}
+                onSelectFace={setSelectedFace}
+                adjustId={draft?.versionId ?? null}
+                onAdjustMove={(dx, dy) =>
+                  setDraft((current) =>
+                    current ? { ...current, x: current.x + dx, y: current.y + dy } : current,
+                  )
+                }
+                onAdjustScale={(factor) =>
+                  setDraft((current) => {
+                    const version = versions.find((item) => item.id === current?.versionId) ?? null;
+                    return scaleDraft(current, version, factor);
+                  })
+                }
+              />
+              <div className="compare-strips">
+                <VersionStrip
+                  versions={versions}
+                  pictureId={details.id}
+                  thumbnailsDir={thumbnailsDir}
+                  activeId={leftVersion.id}
+                  onSelect={setCompareLeft}
+                  onChanged={refresh}
+                />
+                <VersionStrip
+                  versions={versions}
+                  pictureId={details.id}
+                  thumbnailsDir={thumbnailsDir}
+                  activeId={rightVersion.id}
+                  onSelect={setCompareRight}
+                  onChanged={refresh}
+                />
+              </div>
+            </div>
+          )}
+          {!showCompare && canCompare && (
+            <VersionStrip
+              versions={versions}
+              pictureId={details.id}
+              thumbnailsDir={thumbnailsDir}
+              activeId={active?.id ?? ""}
+              onSelect={setActiveId}
+              onChanged={refresh}
             />
           )}
-          <VersionStrip
-            details={details}
-            thumbnailsDir={thumbnailsDir}
-            activeId={active?.id ?? ""}
-            onSelect={(id) => {
-              setActiveId(id);
-              if (!comparing && canCompare) setComparing(true);
-            }}
-            onChanged={refresh}
-          />
         </div>
         {detailsOpen && (
           <PictureDetailsPanel
             pictureId={picture.id}
             thumbnailsDir={thumbnailsDir}
             onClose={() => setDetailsOpen(false)}
+          />
+        )}
+        {peopleOpen && (
+          <PicturePeoplePanel
+            pictureId={picture.id}
+            faces={faces}
+            thumbnailsDir={thumbnailsDir}
+            onClose={() => setPeopleOpen(false)}
+            onChanged={refresh}
+            onOpenPerson={onOpenPerson}
           />
         )}
       </div>
@@ -375,6 +665,144 @@ export function Viewer({
   );
 }
 
+function orderedVersions(versions: VersionInfo[]): VersionInfo[] {
+  return [
+    ...versions.filter((version) => version.kind === "original"),
+    ...versions.filter((version) => version.kind !== "original"),
+  ];
+}
+
+function resolutionText(version: VersionInfo | undefined): string | null {
+  if (!version) return null;
+  const size = orientedSize(version);
+  if (!size) return null;
+  return `${size.w} × ${size.h}`;
+}
+
+function scaleDraft(
+  current: AlignmentDraft | null,
+  version: VersionInfo | null,
+  factor: number,
+): AlignmentDraft | null {
+  if (!current || !version) return current;
+  const size = orientedSize(version);
+  if (!size) return current;
+  const scale = clamp(current.scale * factor, 0.02, 40);
+  const centerX = current.x + (size.w * current.scale) / 2;
+  const centerY = current.y + (size.h * current.scale) / 2;
+  return {
+    ...current,
+    scale,
+    x: centerX - (size.w * scale) / 2,
+    y: centerY - (size.h * scale) / 2,
+  };
+}
+
+function Icon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      className="viewer-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {children}
+    </svg>
+  );
+}
+
+function BackIcon() {
+  return (
+    <Icon>
+      <line x1="19" y1="12" x2="5" y2="12" />
+      <polyline points="12 19 5 12 12 5" />
+    </Icon>
+  );
+}
+
+function ChevronLeftIcon() {
+  return (
+    <Icon>
+      <polyline points="15 18 9 12 15 6" />
+    </Icon>
+  );
+}
+
+function ChevronRightIcon() {
+  return (
+    <Icon>
+      <polyline points="9 18 15 12 9 6" />
+    </Icon>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <Icon>
+      <line x1="6" y1="6" x2="18" y2="18" />
+      <line x1="18" y1="6" x2="6" y2="18" />
+    </Icon>
+  );
+}
+
+function MagnifierIcon() {
+  return (
+    <Icon>
+      <circle cx="11" cy="11" r="6.5" />
+      <line x1="16" y1="16" x2="20.5" y2="20.5" />
+    </Icon>
+  );
+}
+
+function PersonIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="8" r="3.2" />
+      <path d="M5.5 19.2v-1.1a4.5 4.5 0 0 1 4.5-4.5h4a4.5 4.5 0 0 1 4.5 4.5v1.1" />
+    </Icon>
+  );
+}
+
+function NamesIcon() {
+  return (
+    <Icon>
+      <path d="M20 13V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h7" />
+      <path d="M8 9h8M8 13h4" />
+      <path d="M16 17.5l1.2 1.2L20 16" />
+    </Icon>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <Icon>
+      <polyline points="4 7 20 7" />
+      <path d="M9 7V5h6v2" />
+      <path d="M7 7l1 13h8l1-13" />
+      <line x1="10" y1="11" x2="10" y2="16" />
+      <line x1="14" y1="11" x2="14" y2="16" />
+    </Icon>
+  );
+}
+
+function StarIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg className="viewer-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 3.6l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16l-4.8 2.5.9-5.4L4.2 9.3l5.4-.8L12 3.6z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 async function chooseFile(): Promise<string | null> {
   const selected = await open({
     multiple: false,
@@ -393,9 +821,16 @@ function ZoomPane({
   faces = [],
   selectedFace = null,
   onSelectFace,
+  showNames = true,
+  caption = null,
+  resolution = null,
   draw = false,
   onBox,
   tag = null,
+  onFitted,
+  frame = null,
+  adjust = null,
+  freezeZoom = false,
 }: {
   src: string;
   zoom: Zoom;
@@ -406,21 +841,39 @@ function ZoomPane({
   faces?: FaceView[];
   selectedFace?: string | null;
   onSelectFace?: (id: string) => void;
+  showNames?: boolean;
+  caption?: string | null;
+  resolution?: string | null;
   draw?: boolean;
   onBox?: (box: { x: number; y: number; width: number; height: number }) => void;
   /** Name fields shown under the selected face that still needs a name. */
   tag?: ReactNode;
+  /** Reports the fitted picture size so a loupe outside this pane can match it. */
+  onFitted?: (fitted: { w: number; h: number }) => void;
+  /** Draws this version inside the original's frame so versions overlap. */
+  frame?: AlignFrame | null;
+  /** Drag moves the version; scroll changes its scale. */
+  adjust?: { onMove: (dx: number, dy: number) => void; onScale: (factor: number) => void } | null;
+  /** Wheel does not zoom, used on the version that is not being dragged. */
+  freezeZoom?: boolean;
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const [natural, setNatural] = useState({ w: 1, h: 1 });
   const [paneSize, setPaneSize] = useState({ w: 1, h: 1 });
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
   const drawStart = useRef<{ x: number; y: number } | null>(null);
   const zoomRef = useRef(zoom);
   const onZoomRef = useRef(onZoom);
+  const adjustRef = useRef(adjust);
+  const freezeRef = useRef(freezeZoom);
+  const frameRef = useRef(frame);
   useEffect(() => {
     zoomRef.current = zoom;
     onZoomRef.current = onZoom;
-  }, [onZoom, zoom]);
+    adjustRef.current = adjust;
+    freezeRef.current = freezeZoom;
+    frameRef.current = frame;
+  }, [adjust, frame, freezeZoom, onZoom, zoom]);
 
   useEffect(() => {
     const element = pane.current;
@@ -437,6 +890,12 @@ function ZoomPane({
     if (!element) return;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      const aligning = adjustRef.current;
+      if (aligning) {
+        aligning.onScale(event.deltaY < 0 ? 1.02 : 1 / 1.02);
+        return;
+      }
+      if (freezeRef.current) return;
       const current = zoomRef.current;
       const next = clamp(current.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15), 1, 20);
       const rect = element.getBoundingClientRect();
@@ -453,6 +912,19 @@ function ZoomPane({
     return () => element.removeEventListener("wheel", onWheel);
   }, []);
 
+  const pictureRect = (paneW: number, paneH: number) => {
+    if (frame && frame.canvasW > 0 && frame.canvasH > 0 && frame.imageW > 0 && frame.imageH > 0) {
+      const canvas = fittedRect(paneW, paneH, frame.canvasW, frame.canvasH);
+      return {
+        x: canvas.x + (frame.imageX / frame.canvasW) * canvas.w,
+        y: canvas.y + (frame.imageY / frame.canvasH) * canvas.h,
+        w: (frame.imageW / frame.canvasW) * canvas.w,
+        h: (frame.imageH / frame.canvasH) * canvas.h,
+      };
+    }
+    return fittedRect(paneW, paneH, natural.w, natural.h);
+  };
+
   const imageFraction = (event: {
     clientX: number;
     clientY: number;
@@ -461,7 +933,7 @@ function ZoomPane({
     const rect = event.currentTarget.getBoundingClientRect();
     const localX = event.clientX - rect.left;
     const localY = event.clientY - rect.top;
-    const fitted = fittedRect(rect.width, rect.height, natural.w, natural.h);
+    const fitted = pictureRect(rect.width, rect.height);
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
     const px = (localX - zoom.x - centerX) / zoom.scale + centerX;
@@ -476,6 +948,35 @@ function ZoomPane({
         drawStart.current = { x: point.x, y: point.y };
         event.currentTarget.setPointerCapture(event.pointerId);
       }
+      return;
+    }
+    if (adjust && frame) {
+      const start = { x: event.clientX, y: event.clientY };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      const move = (ev: PointerEvent) => {
+        const rect = pane.current?.getBoundingClientRect();
+        const current = frameRef.current;
+        if (!rect || !current || rect.width <= 0 || current.canvasW <= 0 || current.canvasH <= 0) {
+          return;
+        }
+        const canvas = fittedRect(rect.width, rect.height, current.canvasW, current.canvasH);
+        if (canvas.w <= 0 || canvas.h <= 0) return;
+        const zoomNow = zoomRef.current;
+        const dx = ev.clientX - start.x;
+        const dy = ev.clientY - start.y;
+        start.x = ev.clientX;
+        start.y = ev.clientY;
+        adjustRef.current?.onMove(
+          (dx / zoomNow.scale) * (current.canvasW / canvas.w),
+          (dy / zoomNow.scale) * (current.canvasH / canvas.h),
+        );
+      };
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
       return;
     }
     const startX = event.clientX;
@@ -509,14 +1010,7 @@ function ZoomPane({
     const rect = event.currentTarget.getBoundingClientRect();
     const localX = event.clientX - rect.left;
     const localY = event.clientY - rect.top;
-    const image = event.currentTarget.querySelector("img");
-    if (!image) return;
-    const fitted = fittedRect(
-      rect.width,
-      rect.height,
-      image.naturalWidth || 1,
-      image.naturalHeight || 1,
-    );
+    const fitted = pictureRect(rect.width, rect.height);
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
     const px = (localX - zoom.x - centerX) / zoom.scale + centerX;
@@ -524,6 +1018,7 @@ function ZoomPane({
     const x = (px - fitted.x) / fitted.w;
     const y = (py - fitted.y) / fitted.h;
     onFraction(x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : null);
+    setPointer({ x: localX, y: localY });
   };
 
   const tagging = faces.find((face) => face.id === selectedFace && face.status !== "confirmed");
@@ -542,36 +1037,64 @@ function ZoomPane({
     return () => observer.disconnect();
   }, [tagging?.id]);
   const place = tagging ? placeTag(paneSize, natural, tagging, zoom, cardSize) : null;
+  const fitted = pictureRect(paneSize.w, paneSize.h);
+  const framed = frame != null && frame.imageW > 0 && frame.imageH > 0;
+  const fittedW = fitted.w;
+  const fittedH = fitted.h;
+  useEffect(() => {
+    onFitted?.({ w: fittedW, h: fittedH });
+  }, [fittedH, fittedW, onFitted]);
 
   return (
     <div
-      className="zoom-pane"
+      className={adjust ? "zoom-pane adjusting" : "zoom-pane"}
       ref={pane}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerLeave={() => onFraction(null)}
+      onPointerLeave={() => {
+        onFraction(null);
+        setPointer(null);
+      }}
     >
-      <img
-        src={src}
-        alt=""
-        draggable={false}
-        onLoad={(event) =>
-          setNatural({
-            w: event.currentTarget.naturalWidth || 1,
-            h: event.currentTarget.naturalHeight || 1,
-          })
-        }
+      <div
+        className="zoom-stage"
         style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
-      />
-      <FaceLayer
-        faces={faces}
-        selectedFace={selectedFace}
-        pane={paneSize}
-        natural={natural}
-        zoom={zoom}
-        onSelectFace={onSelectFace}
-      />
+      >
+        <img
+          src={src}
+          alt=""
+          draggable={false}
+          onLoad={(event) =>
+            setNatural({
+              w: event.currentTarget.naturalWidth || 1,
+              h: event.currentTarget.naturalHeight || 1,
+            })
+          }
+          className={framed ? undefined : "fit-contain"}
+          style={
+            framed
+              ? {
+                  left: fitted.x,
+                  top: fitted.y,
+                  width: fitted.w,
+                  height: fitted.h,
+                  objectFit: "fill",
+                }
+              : undefined
+          }
+        />
+        <FaceLayer
+          faces={faces}
+          selectedFace={selectedFace ?? null}
+          pane={paneSize}
+          fitted={fitted}
+          zoom={zoom}
+          pointer={pointer}
+          showNames={showNames}
+          onSelectFace={onSelectFace}
+        />
+      </div>
       {tag && place && (
         <div
           ref={cardRef}
@@ -582,7 +1105,9 @@ function ZoomPane({
           {tag}
         </div>
       )}
-      {magnifier && fraction && <Loupe src={src} fraction={fraction} />}
+      {caption && <span className="version-caption">{caption}</span>}
+      {resolution && <span className="version-resolution">{resolution}</span>}
+      {magnifier && fraction && <Loupe src={src} fraction={fraction} fitted={fitted} zoom={zoom} />}
     </div>
   );
 }
@@ -591,54 +1116,197 @@ function FaceLayer({
   faces,
   selectedFace,
   pane,
-  natural,
+  fitted,
   zoom,
+  pointer,
+  showNames,
   onSelectFace,
 }: {
   faces: FaceView[];
   selectedFace: string | null;
   pane: { w: number; h: number };
-  natural: { w: number; h: number };
+  fitted: { x: number; y: number; w: number; h: number };
   zoom: Zoom;
+  pointer: { x: number; y: number } | null;
+  showNames: boolean;
   onSelectFace?: (id: string) => void;
 }) {
   const { people } = usePeople();
-  if (faces.length === 0 || pane.w < 2) return null;
-  const fitted = fittedRect(pane.w, pane.h, natural.w, natural.h);
+  if (faces.length === 0 || pane.w < 2 || fitted.w < 2) return null;
+  const originX = pane.w / 2;
+  const originY = pane.h / 2;
+  const mapX = (x: number) => originX + (x - originX) * zoom.scale + zoom.x;
+  const mapY = (y: number) => originY + (y - originY) * zoom.scale + zoom.y;
   return (
-    <div
-      className="face-layer"
-      style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
-    >
-      {faces.map((face) => (
-        <button
-          key={face.id}
-          type="button"
-          className={face.id === selectedFace ? "face-box selected" : `face-box ${face.status}`}
-          style={{
-            left: fitted.x + face.x * fitted.w,
-            top: fitted.y + face.y * fitted.h,
-            width: Math.max(face.width * fitted.w, 12),
-            height: Math.max(face.height * fitted.h, 12),
-          }}
-          title={face.personName ?? undefined}
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => onSelectFace?.(face.id)}
-        >
-          {face.personName && !(face.id === selectedFace && face.status !== "confirmed") && (
-            <span className="face-label">
-              <PersonName
-                person={
-                  people.find((person) => person.id === face.personId) ?? {
-                    displayName: face.personName,
-                  }
-                }
-              />
-            </span>
-          )}
-        </button>
-      ))}
+    <div className="face-layer">
+      {faces.map((face) => {
+        const left = fitted.x + face.x * fitted.w;
+        const top = fitted.y + face.y * fitted.h;
+        const width = Math.max(face.width * fitted.w, 12);
+        const height = Math.max(face.height * fitted.h, 12);
+        const selected = face.id === selectedFace;
+        const near = pointer
+          ? distanceToRect(
+              pointer.x,
+              pointer.y,
+              mapX(left),
+              mapY(top),
+              mapX(left + width),
+              mapY(top + height),
+            )
+          : FACE_FADE_FAR;
+        const opacity = selected ? 1 : faceOpacity(near);
+        const named = people.find((person) => person.id === face.personId);
+        const showLabel =
+          showNames && face.personName && !(selected && face.status !== "confirmed");
+        return (
+          <div key={face.id}>
+            <button
+              type="button"
+              className={selected ? "face-box selected" : `face-box ${face.status}`}
+              style={{ left, top, width, height, opacity }}
+              title={face.personName ?? undefined}
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => onSelectFace?.(face.id)}
+            />
+            {showLabel && (
+              <span
+                className="face-label"
+                style={{ left: left + width / 2, top: top + height, transform: "translateX(-50%)" }}
+              >
+                <PersonName person={named ?? { displayName: face.personName ?? "" }} />
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+function faceOpacity(distance: number): number {
+  if (distance >= FACE_FADE_FAR) return 0;
+  if (distance <= FACE_FADE_NEAR) return 1;
+  return (FACE_FADE_FAR - distance) / (FACE_FADE_FAR - FACE_FADE_NEAR);
+}
+
+function distanceToRect(
+  x: number,
+  y: number,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number,
+): number {
+  const dx = Math.max(left - x, 0, x - right);
+  const dy = Math.max(top - y, 0, y - bottom);
+  return Math.hypot(dx, dy);
+}
+
+function PicturePeoplePanel({
+  pictureId,
+  faces,
+  thumbnailsDir,
+  onClose,
+  onChanged,
+  onOpenPerson,
+}: {
+  pictureId: string;
+  faces: FaceView[];
+  thumbnailsDir: string;
+  onClose: () => void;
+  onChanged: () => void;
+  onOpenPerson: (id: string) => void;
+}) {
+  const t = useT();
+  const { people } = usePeople();
+  const { run, busy, error } = useAction();
+  const [settings, setSettings] = useState<FaceSettings | null>(null);
+  const [detect, setDetect] = useState("0.8");
+
+  useEffect(() => {
+    void run(async () => {
+      const value = await api.getFaceSettings();
+      setSettings(value);
+      setDetect(String(value.detectMinScore));
+    });
+  }, [run]);
+
+  const seen = new Set<string>();
+  const tagged = faces.flatMap((face) => {
+    if (!face.personId || seen.has(face.personId)) return [];
+    seen.add(face.personId);
+    const person = people.find((item) => item.id === face.personId);
+    return [{ face, person }];
+  });
+
+  return (
+    <aside className="side-panel">
+      <div className="side-panel-header">
+        <h3>{t("viewer-people")}</h3>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("details-close")}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      {tagged.length === 0 ? (
+        <p className="muted">{t("viewer-people-empty")}</p>
+      ) : (
+        tagged.map(({ face, person }) => {
+          const crop = person?.avatar ?? face;
+          return (
+            <button
+              key={face.personId}
+              type="button"
+              className="review-row"
+              onClick={() => person && onOpenPerson(person.id)}
+            >
+              <FaceCrop
+                pictureId={crop.pictureId}
+                thumbnailsDir={thumbnailsDir}
+                x={crop.x}
+                y={crop.y}
+                width={crop.width}
+                height={crop.height}
+                alt=""
+              />
+              <PersonName person={person ?? { displayName: face.personName ?? "" }} />
+            </button>
+          );
+        })
+      )}
+      <label className="field">
+        <span>{t("viewer-people-detect")}</span>
+        <input
+          type="number"
+          min={0.3}
+          max={0.95}
+          step={0.05}
+          value={detect}
+          onChange={(event) => setDetect(event.target.value)}
+        />
+        <span className="muted">{t("viewer-people-detect-hint")}</span>
+      </label>
+      <button
+        type="button"
+        disabled={busy || settings === null}
+        onClick={() => {
+          if (!settings) return;
+          void run(async () => {
+            await api.setFaceSettings({ ...settings, detectMinScore: Number(detect) });
+            await api.rescanPictureFaces(pictureId);
+            onChanged();
+          });
+        }}
+      >
+        {t("viewer-people-rescan")}
+      </button>
+      {error && <ErrorText error={error} />}
+    </aside>
   );
 }
 
@@ -830,18 +1498,29 @@ function FaceTagForm({ faceId, onChanged }: { faceId: string | null; onChanged: 
   );
 }
 
-function Loupe({ src, fraction }: { src: string; fraction: { x: number; y: number } }) {
-  const scale = 4;
+function Loupe({
+  src,
+  fraction,
+  fitted,
+  zoom,
+}: {
+  src: string;
+  fraction: { x: number; y: number };
+  fitted: { w: number; h: number };
+  zoom: Zoom;
+}) {
+  const width = Math.max(fitted.w * zoom.scale * LOUPE_MAGNIFY, 1);
+  const height = Math.max(fitted.h * zoom.scale * LOUPE_MAGNIFY, 1);
   return (
     <div className="loupe">
       <img
         src={src}
         alt=""
         style={{
-          width: `${scale * 100}%`,
-          height: `${scale * 100}%`,
-          left: `${(0.5 - scale * fraction.x) * 100}%`,
-          top: `${(0.5 - scale * fraction.y) * 100}%`,
+          width,
+          height,
+          left: LOUPE_SIZE / 2 - fraction.x * width,
+          top: LOUPE_SIZE / 2 - fraction.y * height,
         }}
       />
     </div>
@@ -901,10 +1580,60 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
+function SplitLine({
+  value,
+  label,
+  onChange,
+}: {
+  value: number;
+  label: string;
+  onChange: (value: number) => void;
+}) {
+  const line = useRef<HTMLDivElement>(null);
+  const place = (clientX: number) => {
+    const bounds = line.current?.parentElement?.getBoundingClientRect();
+    if (!bounds || bounds.width <= 0) return;
+    onChange(clamp(((clientX - bounds.left) / bounds.width) * 100, 0, 100));
+  };
+  return (
+    <div
+      ref={line}
+      className="compare-split"
+      role="slider"
+      tabIndex={0}
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(value)}
+      style={{ left: `${value}%` }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        place(event.clientX);
+      }}
+      onPointerMove={(event) => {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        place(event.clientX);
+      }}
+      onKeyDown={(event) => {
+        const step = event.shiftKey ? 10 : 1;
+        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+        event.preventDefault();
+        event.stopPropagation();
+        onChange(clamp(value + (event.key === "ArrowRight" ? step : -step), 0, 100));
+      }}
+    />
+  );
+}
+
 function OverlayCompare({
   mode,
   left,
   right,
+  leftCaption,
+  rightCaption,
+  leftResolution,
+  rightResolution,
   zoom,
   onZoom,
   slider,
@@ -915,10 +1644,26 @@ function OverlayCompare({
   magnifier,
   fraction,
   onFraction,
+  leftId,
+  rightId,
+  leftFaces,
+  rightFaces,
+  leftFrame,
+  rightFrame,
+  showNames,
+  selectedFace,
+  onSelectFace,
+  adjustId,
+  onAdjustMove,
+  onAdjustScale,
 }: {
   mode: Exclude<CompareMode, "side">;
   left: string;
   right: string;
+  leftCaption: string;
+  rightCaption: string;
+  leftResolution: string | null;
+  rightResolution: string | null;
   zoom: Zoom;
   onZoom: (zoom: Zoom) => void;
   slider: number;
@@ -929,9 +1674,35 @@ function OverlayCompare({
   magnifier: boolean;
   fraction: { x: number; y: number } | null;
   onFraction: (fraction: { x: number; y: number } | null) => void;
+  leftId: string;
+  rightId: string;
+  leftFaces: FaceView[];
+  rightFaces: FaceView[];
+  leftFrame: AlignFrame | null;
+  rightFrame: AlignFrame | null;
+  showNames: boolean;
+  selectedFace: string | null;
+  onSelectFace: (id: string) => void;
+  adjustId: string | null;
+  onAdjustMove: (dx: number, dy: number) => void;
+  onAdjustScale: (factor: number) => void;
 }) {
   const t = useT();
+  const [fitted, setFitted] = useState({ w: 1, h: 1 });
+  const rememberFitted = useCallback((next: { w: number; h: number }) => {
+    setFitted((current) => (current.w === next.w && current.h === next.h ? current : next));
+  }, []);
+  const aligned = (id: string, faces: FaceView[], versionFrame: AlignFrame | null) => ({
+    faces,
+    frame: versionFrame,
+    showNames,
+    selectedFace,
+    onSelectFace,
+    freezeZoom: adjustId !== null,
+    adjust: adjustId === id ? { onMove: onAdjustMove, onScale: onAdjustScale } : null,
+  });
   if (mode === "toggle") {
+    const shownId = showLeft ? leftId : rightId;
     return (
       <ZoomPane
         src={showLeft ? left : right}
@@ -940,6 +1711,9 @@ function OverlayCompare({
         magnifier={magnifier}
         fraction={fraction}
         onFraction={onFraction}
+        caption={showLeft ? leftCaption : rightCaption}
+        resolution={showLeft ? leftResolution : rightResolution}
+        {...aligned(shownId, showLeft ? leftFaces : rightFaces, showLeft ? leftFrame : rightFrame)}
       />
     );
   }
@@ -952,6 +1726,9 @@ function OverlayCompare({
         magnifier={false}
         fraction={fraction}
         onFraction={onFraction}
+        caption={rightCaption}
+        resolution={rightResolution}
+        {...aligned(rightId, rightFaces, rightFrame)}
       />
       <div
         className="overlay-top"
@@ -968,19 +1745,17 @@ function OverlayCompare({
           magnifier={false}
           fraction={fraction}
           onFraction={onFraction}
+          caption={leftCaption}
+          resolution={leftResolution}
+          onFitted={rememberFitted}
+          {...aligned(leftId, leftFaces, leftFrame)}
         />
       </div>
-      {magnifier && fraction && <Loupe src={left} fraction={fraction} />}
+      {magnifier && fraction && (
+        <Loupe src={left} fraction={fraction} fitted={fitted} zoom={zoom} />
+      )}
       {mode === "slider" && (
-        <input
-          className="slider"
-          type="range"
-          min={0}
-          max={100}
-          value={slider}
-          aria-label={t("viewer-mode-slider")}
-          onChange={(event) => onSlider(Number(event.target.value))}
-        />
+        <SplitLine value={slider} label={t("viewer-mode-slider")} onChange={onSlider} />
       )}
       {mode === "fade" && (
         <input
@@ -998,13 +1773,15 @@ function OverlayCompare({
 }
 
 function VersionStrip({
-  details,
+  versions,
+  pictureId,
   thumbnailsDir,
   activeId,
   onSelect,
   onChanged,
 }: {
-  details: PictureDetails;
+  versions: VersionInfo[];
+  pictureId: string;
   thumbnailsDir: string;
   activeId: string;
   onSelect: (id: string) => void;
@@ -1012,7 +1789,7 @@ function VersionStrip({
 }) {
   const t = useT();
   const { run, error, busy } = useAction();
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [pending, setPending] = useState<VersionInfo | null>(null);
 
   const makePrimary = (version: VersionInfo) =>
     run(async () => {
@@ -1023,41 +1800,74 @@ function VersionStrip({
   const remove = (version: VersionInfo) =>
     run(async () => {
       await api.removeVersion(version.id);
-      setConfirmId(null);
+      setPending(null);
       onChanged();
     });
 
   return (
-    <div className="version-strip">
-      {details.versions.map((version) => (
-        <div
-          key={version.id}
-          className={version.id === activeId ? "version-item active" : "version-item"}
-        >
-          <button className="version-thumb" onClick={() => onSelect(version.id)}>
-            <VersionThumb version={version} pictureId={details.id} thumbnailsDir={thumbnailsDir} />
-          </button>
-          <span>{t(`version-kind-${version.kind}`)}</span>
-          {version.isPrimary && <span className="muted">{t("version-primary")}</span>}
-          {!version.isPrimary && (
-            <button className="small" disabled={busy} onClick={() => void makePrimary(version)}>
-              {t("version-make-primary")}
-            </button>
-          )}
-          {version.kind !== "original" && confirmId !== version.id && (
-            <button className="small" disabled={busy} onClick={() => setConfirmId(version.id)}>
-              {t("version-remove")}
-            </button>
-          )}
-          {confirmId === version.id && (
-            <button className="small danger" disabled={busy} onClick={() => void remove(version)}>
-              {t("version-remove-yes")}
-            </button>
-          )}
-        </div>
-      ))}
+    <>
+      <div className="version-strip">
+        {versions.map((version) => (
+          <div
+            key={version.id}
+            className={version.id === activeId ? "version-item active" : "version-item"}
+          >
+            <div className="version-preview">
+              <button type="button" className="version-thumb" onClick={() => onSelect(version.id)}>
+                <VersionThumb
+                  version={version}
+                  pictureId={pictureId}
+                  thumbnailsDir={thumbnailsDir}
+                />
+              </button>
+              {version.isPrimary ? (
+                <span
+                  className="version-mark"
+                  title={t("version-primary")}
+                  aria-label={t("version-primary")}
+                >
+                  <StarIcon filled />
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  className="version-mark version-mark-set"
+                  aria-label={t("version-make-primary")}
+                  title={t("version-make-primary")}
+                  disabled={busy}
+                  onClick={() => void makePrimary(version)}
+                >
+                  <StarIcon />
+                </button>
+              )}
+              {version.kind !== "original" && (
+                <button
+                  type="button"
+                  className="version-trash"
+                  aria-label={t("version-remove")}
+                  title={t("version-remove")}
+                  disabled={busy}
+                  onClick={() => setPending(version)}
+                >
+                  <TrashIcon />
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
       <ErrorText error={error} />
-    </div>
+      {pending && (
+        <ConfirmDialog
+          title={t("version-remove")}
+          confirmLabel={t("version-remove-yes")}
+          busy={busy}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void remove(pending)}
+          body={<p>{t("version-remove-body", { kind: t(`version-kind-${pending.kind}`) })}</p>}
+        />
+      )}
+    </>
   );
 }
 

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use memora_core::faces::{self, DETECT_MIN_SCORE, NMS_THRESHOLD};
+use memora_core::faces::{self, NMS_THRESHOLD};
 use memora_core::people;
 use memora_core::settings;
 use serde::Serialize;
@@ -99,12 +99,13 @@ fn run(
 ) -> CommandResult<()> {
     let threshold = settings::face_match_threshold(conn)?;
     let seed = settings::face_cluster_seed(conn)?;
+    let detect_min = settings::face_detect_min(conn)?;
     let pending = people::pending_versions(conn)?;
     tracing::info!(
         versions = pending.len(),
         model_detector = "yunet-2023mar",
         model_recognizer = "sface-2021dec",
-        detect_min_score = DETECT_MIN_SCORE,
+        detect_min_score = detect_min,
         nms = NMS_THRESHOLD,
         match_threshold = threshold,
         cluster_seed = seed,

@@ -54,9 +54,11 @@ The home screen is the entry point to all the main areas of the app.
 
 ### Picture viewer
 
-- Full-screen view with previous/next navigation (keyboard arrows, swipe).
-- Overlay that shows face boxes with names (toggle on/off). Clicking a name opens that person's profile.
-- Version selector strip at the bottom (thumbnails of every version of the image).
+- Full-screen view with previous/next arrow buttons (keyboard arrows too). A back arrow at the top left and a close cross at the top right both leave the viewer and return to where it was opened. Escape does the same.
+- Face outlines stay hidden until the pointer is close, then fade in, and fade out again as it moves away. The outline uses the colour of a tagged face and has no fill, so the face stays visible. Names stay centred under the faces even when the pointer is elsewhere, and can be hidden with a button or the N key. The same boxes and names are drawn on every version, in the aligned position. Clicking a name opens that person's profile.
+- A people button opens a side panel of everyone tagged in the picture, with their profile picture. It can look for faces on this picture again, and the detection score can be lowered so a missed face, or one that was removed, can be found.
+- Versions of one picture can be aligned so a crop, a resize or a colourised copy lines up with the original. Memora does this when the picture is opened, and again from an Align button. The placement (a shift and one scale, in the original's pixels) is stored in the database only; the files are not changed. Adjust alignment, in the slider comparison, moves that version by dragging and changes its scale with the scroll wheel. Reset puts it back to the same framing, or centred when the shapes differ.
+- Version selector strip at the bottom, centered, only when the picture has more than one version. The original is listed first. The version shown in the gallery is marked on its preview; hovering another preview offers to use that one instead. Hovering a preview also offers to remove that version, after a confirmation, except the original. While comparing, each side has its own strip, and the left side starts on the original. The version name is shown at the bottom left of each picture. While details are open, each picture's resolution is shown at its bottom right. Comparison controls are hidden when there is only one version.
 - Info panel: date taken, location, camera/scan info, description, tags, albums.
 
 ### Visual style
@@ -164,7 +166,7 @@ Each **picture** is a group of one or more **versions** of the same image.
 **Comparison modes**
 
 - **Side by side**: 2 (or more) versions next to each other.
-- **Slider / swipe**: one version on top of another, with a draggable divider.
+- **Slider / swipe**: one version on top of another. The division is a line one pixel wide, with a short thicker grip in the middle, and that line is what you drag.
 - **Overlay / fade**: blend between two versions with an opacity slider.
 - **Toggle / flicker**: quickly switch between two versions with a key press.
 
@@ -172,7 +174,7 @@ Each **picture** is a group of one or more **versions** of the same image.
 
 - **Synchronized zoom**: zooming/panning on one version applies the same zoom and position to the other(s), so you can compare the same detail.
 - **Independent zoom**: unlock the sync to zoom on only one version.
-- Magnifier/loupe tool that shows the same spot across versions.
+- Magnifier: a large circle that enlarges the point under the pointer and keeps the picture's proportions. It shows the same spot on each version being compared.
 - Zoom up to pixel level (100%+) for checking restoration details.
 
 ### Map / Location display
@@ -233,13 +235,14 @@ A chronological view of pictures, available wherever a set of pictures is shown.
   - **Low confidence / unknown** → shown as "Unknown person", with a list of the closest matches.
 - Group similar unknown faces into **clusters** so a whole group can be named at once. Every face in the group starts selected; clearing one leaves it unnamed. The name fields are nickname, given name, then family name. Choosing a suggested person names the selected faces immediately.
 - Rejected suggestions are remembered so the same wrong suggestion doesn't come back.
-- Confidence threshold configurable in settings.
+- Confidence threshold configurable in settings. The smallest detector score kept is a separate setting (default 0.8).
 - Faces can be tagged manually by drawing a box when detection misses them (e.g. blurry, side profile, old scans).
 - People can appear at very different ages; recognition improves as more faces of the same person at different ages are confirmed.
 
 **Tagging UI**
 
-- In the viewer, faces are outlined with the name below them.
+- In the viewer, a face outline fades in as the pointer gets close and fades out as it moves away. The name stays centred under the box until names are hidden. Boxes found on one version are shown on the others once the versions are aligned.
+- The people panel lists who is tagged in the open picture and can search that picture for faces again. The detection score (default 0.8, from 0.3 to 0.95) is a library setting: a lower score keeps more detections.
 - Clicking a **name** opens the person's profile.
 - Clicking an **unnamed face** opens a white card with three fields: nickname, given name, then family name. The card sits under the face. If it would be cut off, it moves to the side of the face, then above it, and is kept fully inside the picture. There is no separate name field: the name stored in the picture is the given name and family name. Each field suggests existing people as you type and searches only that field. The suggestion list opens beside the card, so the other fields stay visible. Choosing a suggestion tags that person immediately. Save is for a name you type. A name that is still stored as one string matches its first word as the given name and its last word as the family name. Each suggestion shows that person's face crop and the name as one phrase: `Given name Family name (Nickname)`, with the nickname in bold, or `Given name Family name` when they have no nickname. The same phrase is used everywhere a person is shown.
 - Batch review screen: grid of unconfirmed suggestions to accept/reject quickly.

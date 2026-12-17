@@ -228,6 +228,9 @@ const MIGRATIONS: &[&str] = &[
         mode        TEXT NOT NULL,
         PRIMARY KEY (profile_id, place)
     );",
+    "ALTER TABLE version ADD COLUMN align_x REAL NOT NULL DEFAULT 0;
+    ALTER TABLE version ADD COLUMN align_y REAL NOT NULL DEFAULT 0;
+    ALTER TABLE version ADD COLUMN align_scale REAL NOT NULL DEFAULT 0;",
 ];
 
 pub fn schema_version() -> u32 {

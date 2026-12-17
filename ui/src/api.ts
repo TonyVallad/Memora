@@ -334,6 +334,14 @@ export interface VersionInfo {
   height: number | null;
   tool: string | null;
   notes: string | null;
+  /** Left edge of this version in the original's pixels. */
+  alignX: number;
+  /** Top edge of this version in the original's pixels. */
+  alignY: number;
+  /** Original pixels per version pixel. Zero means this version has not been aligned. */
+  alignScale: number;
+  /** EXIF orientation. Values 5–8 swap width and height. */
+  orientation: number | null;
 }
 
 export const VERSION_KINDS = [
@@ -527,6 +535,8 @@ export interface FaceSettings {
   clusterSeed: number;
   /** 1 is a tight crop. Higher shows more of the picture around the face. */
   cropMargin: number;
+  /** Smallest detector score kept. Lower finds more faces. */
+  detectMinScore: number;
 }
 
 export interface WithThumbs<T> {
@@ -634,6 +644,11 @@ export const api = {
   setMe: (profileId: string, personId: string | null) =>
     invoke<void>("set_me", { profileId, personId }),
   pictureFaces: (pictureId: string) => invoke<FaceView[]>("picture_faces", { pictureId }),
+  alignPicture: (pictureId: string, force: boolean) =>
+    invoke<void>("align_picture", { pictureId, force }),
+  setVersionAlignment: (versionId: string, x: number, y: number, scale: number) =>
+    invoke<void>("set_version_alignment", { update: { versionId, x, y, scale } }),
+  rescanPictureFaces: (pictureId: string) => invoke<number>("rescan_picture_faces", { pictureId }),
   personPictures: (personId: string) =>
     invoke<WithThumbs<FaceBox[]>>("person_pictures", { personId }),
   peopleTogether: (personId: string) =>

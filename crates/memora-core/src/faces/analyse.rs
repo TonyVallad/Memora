@@ -31,7 +31,8 @@ pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) ->
             return Ok(false);
         }
     };
-    let found = faces::engine()?.find_faces(&image)?;
+    let min_score = crate::settings::face_detect_min(conn)?;
+    let found = faces::engine()?.find_faces(&image, min_score)?;
     let (width, height) = (image.width() as f64, image.height() as f64);
     let mut used = vec![false; found.len()];
     let mut adopted = false;
@@ -122,6 +123,140 @@ pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) ->
         "version face scan finished"
     );
     Ok(adopted)
+}
+
+/// Looks again for faces on this picture. Faces already stored are kept.
+/// New detections that overlap one of them are skipped, so a deleted box can come back.
+pub fn rescan_picture(root: &Path, conn: &Connection, picture_id: Uuid) -> Result<u32> {
+    let min_score = crate::settings::face_detect_min(conn)?;
+    let versions = scan_targets(conn, picture_id)?;
+    tracing::info!(
+        %picture_id,
+        versions = versions.len(),
+        model_detector = "yunet-2023mar",
+        detect_min_score = min_score,
+        "picture face rescan started"
+    );
+    let mut added = 0u32;
+    for version in &versions {
+        if !version.scanned {
+            scan_version(root, conn, &version.pending)?;
+            continue;
+        }
+        added += add_new_faces(root, conn, &version.pending, min_score)?;
+    }
+    tracing::info!(%picture_id, added, "picture face rescan finished");
+    Ok(added)
+}
+
+struct ScanTarget {
+    pending: PendingVersion,
+    scanned: bool,
+}
+
+fn scan_targets(conn: &Connection, picture_id: Uuid) -> Result<Vec<ScanTarget>> {
+    let mut statement = conn.prepare(
+        "SELECT id, path, format, orientation, faces_scanned FROM version
+         WHERE picture_id = ?1 AND format != 'heic'",
+    )?;
+    let rows = statement.query_map(params_picture(picture_id), |row| {
+        Ok(ScanTarget {
+            pending: PendingVersion {
+                id: parse_id(row.get(0)?)?,
+                picture_id,
+                path: row.get(1)?,
+                format: row.get(2)?,
+                orientation: row
+                    .get::<_, Option<i64>>(3)?
+                    .and_then(|value| u8::try_from(value).ok()),
+            },
+            scanned: row.get::<_, i64>(4)? != 0,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn add_new_faces(
+    root: &Path,
+    conn: &Connection,
+    version: &PendingVersion,
+    min_score: f32,
+) -> Result<u32> {
+    let path = people::library_path(root, &version.path);
+    let bytes = std::fs::read(&path).map_err(|error| CoreError::io(&path, error))?;
+    let Some(format) = parse_format(&version.format) else {
+        return Ok(0);
+    };
+    let image = match people::oriented_image(&bytes, format, version.orientation) {
+        Ok(image) => image,
+        Err(error) => {
+            tracing::warn!(path = %path.display(), %error, "face rescan skipped an unreadable picture");
+            return Ok(0);
+        }
+    };
+    let found = faces::engine()?.find_faces(&image, min_score)?;
+    let (width, height) = (image.width() as f64, image.height() as f64);
+    let existing = face_boxes(conn, version.id)?;
+    let mut added = 0u32;
+    for face in &found {
+        let box_xywh = (
+            f64::from(face.x) / width,
+            f64::from(face.y) / height,
+            f64::from(face.width) / width,
+            f64::from(face.height) / height,
+        );
+        if existing
+            .iter()
+            .any(|stored| iou(*stored, box_xywh) > REGION_MATCH_IOU)
+        {
+            continue;
+        }
+        people::store_detected(
+            conn,
+            StoredFace {
+                id: Uuid::new_v4(),
+                picture_id: version.picture_id,
+                version_id: version.id,
+                x: box_xywh.0,
+                y: box_xywh.1,
+                width: box_xywh.2,
+                height: box_xywh.3,
+                score: Some(face.score),
+                embedding: Some(face.embedding.as_slice()),
+                source: "detected",
+            },
+        )?;
+        added += 1;
+    }
+    tracing::debug!(
+        version = %version.id,
+        detected = found.len(),
+        added,
+        detect_min_score = min_score,
+        "version face rescan finished"
+    );
+    Ok(added)
+}
+
+fn face_boxes(conn: &Connection, version_id: Uuid) -> Result<Vec<(f64, f64, f64, f64)>> {
+    let mut statement =
+        conn.prepare("SELECT x, y, width, height FROM face WHERE version_id = ?1")?;
+    let rows = statement.query_map(params_picture(version_id), |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn params_picture(id: Uuid) -> [String; 1] {
+    [id.to_string()]
+}
+
+fn parse_id(text: String) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(&text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
 }
 
 fn best_detection<'a>(

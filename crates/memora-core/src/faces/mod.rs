@@ -6,6 +6,6 @@ mod analyse;
 mod engine;
 pub mod group;
 
-pub use analyse::scan_version;
+pub use analyse::{rescan_picture, scan_version};
 
 pub use engine::{DETECT_MIN_SCORE, FoundFace, NMS_THRESHOLD, engine};

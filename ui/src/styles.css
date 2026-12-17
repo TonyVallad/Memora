@@ -679,6 +679,43 @@ fieldset.field legend {
   flex-wrap: wrap;
 }
 
+.viewer-leading,
+.viewer-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.viewer-tools {
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.viewer button.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+}
+
+.viewer-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.viewer-close {
+  margin-left: auto;
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.viewer-close:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 .viewer-hint {
   margin: 0;
   justify-content: center;
@@ -712,6 +749,24 @@ fieldset.field legend {
   gap: 0.5rem;
 }
 
+.compare-column,
+.compare-stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.compare-strips {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.compare-strips .version-strip {
+  flex: 1;
+}
+
 .overlay-compare {
   position: relative;
   display: flex;
@@ -719,7 +774,7 @@ fieldset.field legend {
 
 .overlay-top {
   position: absolute;
-  inset: 0 0 2rem;
+  inset: 0;
   display: flex;
 }
 
@@ -731,15 +786,39 @@ fieldset.field legend {
   cursor: grab;
 }
 
-.zoom-pane > img {
+.zoom-pane.adjusting {
+  cursor: move;
+}
+
+.zoom-stage {
   position: absolute;
+  inset: 0;
+  transform-origin: center center;
+  pointer-events: none;
+}
+
+.zoom-stage > img,
+.zoom-stage > img.fit-contain {
+  position: absolute;
+  pointer-events: none;
+}
+
+.zoom-stage > img.fit-contain {
   inset: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   object-position: center;
-  pointer-events: none;
-  transform-origin: center center;
+}
+
+.align-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.75rem;
+  background: rgb(0 0 0 / 72%);
+  color: #fff;
 }
 
 .slider {
@@ -750,29 +829,75 @@ fieldset.field legend {
   left: 1rem;
 }
 
+.compare-split {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  padding: 0;
+  border: 0;
+  background: #fff;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.compare-split::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 5px;
+  height: 1.75rem;
+  border-radius: 999px;
+  background: #fff;
+  transform: translate(-50%, -50%);
+}
+
+.compare-split::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0.9rem;
+  transform: translateX(-50%);
+}
+
+.compare-split:hover,
+.compare-split:focus-visible,
+.compare-split:hover::before,
+.compare-split:focus-visible::before {
+  background: var(--accent);
+}
+
 .loupe {
   position: absolute;
   z-index: 3;
   top: 1rem;
   right: 1rem;
-  width: 160px;
-  height: 160px;
+  width: 280px;
+  height: 280px;
   overflow: hidden;
   border: 2px solid #fff;
   border-radius: 50%;
   pointer-events: none;
+  background: #000;
 }
 
 .loupe img {
   position: absolute;
   max-width: none;
+  max-height: none;
 }
 
 .version-strip {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
+  justify-content: center;
   padding: 0.6rem 0;
-  overflow-x: auto;
 }
 
 .version-item {
@@ -801,6 +926,77 @@ fieldset.field legend {
   height: 54px;
   object-fit: cover;
   background: var(--bg);
+}
+
+.version-preview {
+  position: relative;
+  width: 88px;
+  height: 64px;
+}
+
+.version-mark,
+.version-trash {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: rgb(0 0 0 / 62%);
+  color: #fff;
+}
+
+.version-mark {
+  top: 3px;
+  left: 3px;
+  color: #f5c16c;
+}
+
+.version-mark-set,
+.version-trash {
+  opacity: 0;
+}
+
+.version-preview:hover .version-mark-set,
+.version-preview:focus-within .version-mark-set,
+.version-preview:hover .version-trash,
+.version-preview:focus-within .version-trash {
+  opacity: 1;
+}
+
+.version-trash {
+  top: 3px;
+  right: 3px;
+  color: #ff6b6b;
+}
+
+.version-trash:hover:not(:disabled),
+.version-mark:hover:not(:disabled) {
+  background: rgb(0 0 0 / 82%);
+}
+
+.version-caption,
+.version-resolution {
+  position: absolute;
+  z-index: 4;
+  bottom: 0.45rem;
+  padding: 0.05rem 0.45rem;
+  background: rgb(0 0 0 / 55%);
+  color: #fff;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.version-caption {
+  left: 0.55rem;
+}
+
+.version-resolution {
+  right: 0.55rem;
 }
 
 .add-version code {
@@ -1080,6 +1276,15 @@ fieldset.field legend {
   background: transparent;
   pointer-events: auto;
   cursor: pointer;
+  transition: opacity 70ms linear;
+}
+
+button.face-box:hover:not(:disabled),
+button.face-box:focus-visible,
+button.face-box.unknown:hover:not(:disabled),
+button.face-box.suggested:hover:not(:disabled) {
+  background: transparent;
+  border-color: #7dcea0;
 }
 
 .face-box.suggested {
@@ -1090,20 +1295,22 @@ fieldset.field legend {
   border-color: #d0d0d0;
 }
 
-.face-box.selected {
+.face-box.selected,
+button.face-box.selected:hover:not(:disabled),
+button.face-box.selected:focus-visible {
   border-color: #6cb6ff;
+  background: transparent;
   box-shadow: 0 0 0 2px #6cb6ff;
 }
 
 .face-label {
   position: absolute;
-  top: 100%;
-  left: 0;
   padding: 0 0.25rem;
   background: rgb(0 0 0 / 65%);
   color: #fff;
   font-size: 0.75rem;
   white-space: nowrap;
+  pointer-events: none;
 }
 
 .face-tag {

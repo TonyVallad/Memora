@@ -279,6 +279,14 @@ pub struct VersionInfo {
     pub height: Option<u32>,
     pub tool: Option<String>,
     pub notes: Option<String>,
+    /// Left edge of this version in the original's pixels. Zero until versions are aligned.
+    pub align_x: f64,
+    /// Top edge of this version in the original's pixels.
+    pub align_y: f64,
+    /// Original pixels per version pixel. Zero means alignment has not been stored yet.
+    pub align_scale: f64,
+    /// EXIF orientation, so a rotated picture can be placed using the size it is shown at.
+    pub orientation: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -373,7 +381,8 @@ fn keywords(conn: &Connection, picture_id: Uuid) -> Result<Vec<String>> {
 
 pub fn versions(conn: &Connection, picture_id: Uuid) -> Result<Vec<VersionInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes
+        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes,
+                align_x, align_y, align_scale, orientation
          FROM version WHERE picture_id = ?1 ORDER BY is_primary DESC, created_at",
     )?;
     let versions = stmt
@@ -801,18 +810,25 @@ fn version_from_row(row: &Row<'_>) -> rusqlite::Result<VersionInfo> {
         height: row.get(7)?,
         tool: row.get(8)?,
         notes: row.get(9)?,
+        align_x: row.get(10)?,
+        align_y: row.get(11)?,
+        align_scale: row.get(12)?,
+        orientation: row
+            .get::<_, Option<i64>>(13)?
+            .and_then(|value| u8::try_from(value).ok()),
     })
 }
 
 /// One version, with the picture it belongs to.
 pub fn find_version(conn: &Connection, id: Uuid) -> Result<(Uuid, VersionInfo)> {
     conn.query_row(
-        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes, picture_id
+        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes,
+                align_x, align_y, align_scale, orientation, picture_id
          FROM version WHERE id = ?1",
         params![id.to_string()],
         |row| {
             let info = version_from_row(row)?;
-            let picture_id = parse_uuid(&row.get::<_, String>(10)?)?;
+            let picture_id = parse_uuid(&row.get::<_, String>(14)?)?;
             Ok((picture_id, info))
         },
     )

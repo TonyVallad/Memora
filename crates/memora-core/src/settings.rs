@@ -10,12 +10,15 @@ const METADATA_WRITING: &str = "metadata_writing";
 const FACE_MATCH_THRESHOLD: &str = "face_match_threshold";
 const FACE_CLUSTER_SEED: &str = "face_cluster_seed";
 const FACE_CROP_MARGIN: &str = "face_crop_margin";
+const FACE_DETECT_MIN: &str = "face_detect_min";
 
 /// Default SFace cosine score at which a face is suggested as someone already identified.
 pub const DEFAULT_FACE_MATCH_THRESHOLD: f32 = 0.36;
 pub const DEFAULT_FACE_CLUSTER_SEED: u64 = 1;
 /// How much of the picture to show around a face. 1 is the box itself.
 pub const DEFAULT_FACE_CROP_MARGIN: f32 = 1.6;
+/// YuNet score below which a detection is dropped. Lower keeps more faces.
+pub const DEFAULT_FACE_DETECT_MIN: f32 = 0.8;
 
 /// Where edits made in Memora are written.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +99,8 @@ pub struct FaceSettings {
     pub cluster_seed: u64,
     /// Extra picture shown around a face crop. 1 is tight; higher zooms out.
     pub crop_margin: f32,
+    /// Smallest detector score kept. Lower finds more faces.
+    pub detect_min_score: f32,
 }
 
 pub fn face_settings(conn: &Connection) -> Result<FaceSettings> {
@@ -103,7 +108,30 @@ pub fn face_settings(conn: &Connection) -> Result<FaceSettings> {
         match_threshold: face_match_threshold(conn)?,
         cluster_seed: face_cluster_seed(conn)?,
         crop_margin: face_crop_margin(conn)?,
+        detect_min_score: face_detect_min(conn)?,
     })
+}
+
+pub fn face_detect_min(conn: &Connection) -> Result<f32> {
+    Ok(setting(conn, FACE_DETECT_MIN)?
+        .and_then(|text| text.parse().ok())
+        .map(clamp_detect_min)
+        .unwrap_or(DEFAULT_FACE_DETECT_MIN))
+}
+
+pub fn set_face_detect_min(conn: &Connection, value: f32) -> Result<()> {
+    let value = clamp_detect_min(value);
+    put_setting(conn, FACE_DETECT_MIN, &format!("{value:.3}"))?;
+    tracing::info!(detect_min_score = value, "face detection threshold changed");
+    Ok(())
+}
+
+fn clamp_detect_min(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.3, 0.95)
+    } else {
+        DEFAULT_FACE_DETECT_MIN
+    }
 }
 
 pub fn face_crop_margin(conn: &Connection) -> Result<f32> {
@@ -131,7 +159,8 @@ fn clamp_crop_margin(value: f32) -> f32 {
 pub fn set_face_settings(conn: &Connection, value: FaceSettings) -> Result<()> {
     set_face_match_threshold(conn, value.match_threshold)?;
     set_face_cluster_seed(conn, value.cluster_seed)?;
-    set_face_crop_margin(conn, value.crop_margin)
+    set_face_crop_margin(conn, value.crop_margin)?;
+    set_face_detect_min(conn, value.detect_min_score)
 }
 
 pub fn set_face_cluster_seed(conn: &Connection, seed: u64) -> Result<()> {
@@ -205,6 +234,7 @@ mod tests {
                 match_threshold: 0.5,
                 cluster_seed: 1,
                 crop_margin: 2.0,
+                detect_min_score: 0.5,
             },
         )
         .unwrap();

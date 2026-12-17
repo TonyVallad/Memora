@@ -1,5 +1,6 @@
 //! Domain logic for Memora. Has no dependency on the UI or on Tauri.
 
+pub mod align;
 pub mod app_config;
 pub mod catalog;
 pub mod dates;

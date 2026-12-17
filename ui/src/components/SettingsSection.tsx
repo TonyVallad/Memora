@@ -168,6 +168,7 @@ function FaceSettingsForm() {
   const [threshold, setThreshold] = useState("");
   const [seed, setSeed] = useState("");
   const [margin, setMargin] = useState("");
+  const [detect, setDetect] = useState("");
   const { run, error, busy } = useAction();
 
   useEffect(() => {
@@ -176,6 +177,7 @@ function FaceSettingsForm() {
       setThreshold(String(value.matchThreshold));
       setSeed(String(value.clusterSeed));
       setMargin(String(value.cropMargin));
+      setDetect(String(value.detectMinScore));
     });
   }, [run]);
 
@@ -194,6 +196,11 @@ function FaceSettingsForm() {
         <input value={margin} onChange={(event) => setMargin(event.target.value)} />
         <span className="muted">{t("settings-faces-margin-hint")}</span>
       </label>
+      <label className="field">
+        <span>{t("settings-faces-detect")}</span>
+        <input value={detect} onChange={(event) => setDetect(event.target.value)} />
+        <span className="muted">{t("settings-faces-detect-hint")}</span>
+      </label>
       <button
         disabled={busy}
         onClick={() =>
@@ -202,6 +209,7 @@ function FaceSettingsForm() {
               matchThreshold: Number(threshold),
               clusterSeed: Number(seed),
               cropMargin: Number(margin),
+              detectMinScore: Number(detect),
             });
           })
         }
