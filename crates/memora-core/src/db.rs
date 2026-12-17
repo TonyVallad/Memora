@@ -89,6 +89,17 @@ const MIGRATIONS: &[&str] = &[
         key    TEXT PRIMARY KEY NOT NULL,
         value  TEXT NOT NULL
     );",
+    // 4: version notes, perceptual hashes, near-duplicate suggestions
+    "ALTER TABLE version ADD COLUMN tool TEXT;
+    ALTER TABLE version ADD COLUMN notes TEXT;
+    ALTER TABLE version ADD COLUMN perceptual_hash TEXT;
+
+    CREATE TABLE near_duplicate (
+        picture_id  TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        other_id    TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        distance    INTEGER NOT NULL,
+        PRIMARY KEY (picture_id, other_id)
+    );",
 ];
 
 pub fn schema_version() -> u32 {

@@ -37,6 +37,7 @@ fn sample() -> WritableMetadata {
         },
         description: Some("Memora test".into()),
         keywords: vec!["memora".into(), "test".into()],
+        ..Default::default()
     }
 }
 

@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type UserProfile } from "../api";
 import { useT } from "../i18n";
@@ -39,7 +39,10 @@ export function MainLayout(props: Props) {
 }
 
 /** Imports whatever is dropped on the window. Returns whether something is being dragged over it. */
-function useDropImport(onDrop: () => void): boolean {
+function useDropImport(
+  onDrop: () => void,
+  versionDropRef: { current: ((path: string) => void) | null },
+): boolean {
   const { start } = useImport();
   const [dragging, setDragging] = useState(false);
 
@@ -52,8 +55,12 @@ function useDropImport(onDrop: () => void): boolean {
         if (payload.type === "enter" || payload.type === "over") return setDragging(true);
         setDragging(false);
         if (payload.type === "drop" && payload.paths.length > 0) {
-          onDrop();
-          void start(payload.paths);
+          const addVersion = versionDropRef.current;
+          if (addVersion && payload.paths[0]) addVersion(payload.paths[0]);
+          else {
+            onDrop();
+            void start(payload.paths);
+          }
         }
       })
       .then((fn) => {
@@ -64,7 +71,7 @@ function useDropImport(onDrop: () => void): boolean {
       disposed = true;
       unlisten?.();
     };
-  }, [start, onDrop]);
+  }, [start, onDrop, versionDropRef]);
 
   return dragging;
 }
@@ -75,7 +82,11 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const { run, busy } = useAction();
   const { progress } = useImport();
   const showImport = useCallback(() => setSection("import"), []);
-  const dragging = useDropImport(showImport);
+  const versionDropRef = useRef<((path: string) => void) | null>(null);
+  const registerVersionDrop = useCallback((handler: ((path: string) => void) | null) => {
+    versionDropRef.current = handler;
+  }, []);
+  const dragging = useDropImport(showImport, versionDropRef);
 
   const switchProfile = () =>
     run(async () => {
@@ -88,7 +99,9 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
       case "home":
         return <HomeSection onImport={showImport} />;
       case "gallery":
-        return <GallerySection />;
+        return (
+          <GallerySection libraryPath={libraryPath} registerVersionDrop={registerVersionDrop} />
+        );
       case "import":
         return <ImportSection />;
       case "settings":

@@ -156,12 +156,12 @@ pub fn set_profile_theme(
     Ok(profiles::set_theme(inner.library()?.conn(), id, theme)?)
 }
 
-/// Lets the UI load thumbnails through the asset protocol. Nothing else in the library is
-/// exposed to the webview.
+/// Lets the UI load thumbnails and the pictures themselves through the asset protocol.
 fn allow_thumbnails(app: &AppHandle, library: &Library) {
-    let dir = library.thumbnails_dir();
-    if let Err(e) = app.asset_protocol_scope().allow_directory(&dir, true) {
-        tracing::error!(path = %dir.display(), error = %e, "could not allow thumbnails directory");
+    for dir in [library.thumbnails_dir(), library.root().to_path_buf()] {
+        if let Err(e) = app.asset_protocol_scope().allow_directory(&dir, true) {
+            tracing::error!(path = %dir.display(), error = %e, "could not allow picture directory");
+        }
     }
 }
 

@@ -197,3 +197,47 @@ rescan-failed = { $count ->
 }
 home-changes = Des photos du dossier de la photothèque ont été modifiées en dehors de Memora ({ $changed } modifiées, { $added } nouvelles, { $missing } manquantes).
 home-changes-rescan = Mettre à jour
+
+## Viewer and versions
+
+viewer-title = Photo
+viewer-previous = Précédente
+viewer-next = Suivante
+viewer-compare = Comparer
+viewer-mode-side = Côte à côte
+viewer-mode-slider = Curseur
+viewer-mode-fade = Fondu
+viewer-mode-toggle = Bascule
+viewer-zoom-linked = Zoom lié
+viewer-zoom-independent = Zoom indépendant
+viewer-magnifier = Loupe
+viewer-details = Détails
+viewer-keys = Les flèches changent de photo. F bascule. + et − zooment. 0 ajuste. M loupe. C change de comparaison. Échap ferme.
+version-add = Ajouter une version
+version-kind-original = Original
+version-kind-restored = Restaurée
+version-kind-colorized = Colorisée
+version-kind-upscaled = Agrandie
+version-kind-cropped = Recadrée
+version-kind-edited = Modifiée
+version-kind-other = Autre
+version-primary = Affichée dans la galerie
+version-make-primary = Afficher dans la galerie
+version-remove = Retirer
+version-remove-yes = Retirer cette version
+version-add-title = Ajouter une version
+version-add-kind = Type
+version-add-tool = Outil
+version-add-notes = Notes
+version-add-primary = Afficher cette version dans la galerie
+version-add-save = Ajouter la version
+near-title = Versions possibles
+near-body = Ces photos nouvellement importées ressemblent à des photos déjà dans la photothèque. Vous pouvez en lier une comme version, ou les garder séparées.
+near-distance = Écart { $distance }
+near-link = Lier comme version
+near-dismiss = Garder séparées
+error-cannot-remove-original = La version originale reste dans la photothèque.
+error-picture-has-several-versions = Cette photo a déjà plusieurs versions, elle ne peut donc pas être liée comme une seule version d'une autre photo.
+error-image-already-in-library = Cette photo est déjà dans la photothèque.
+error-invalid-version-kind = Choisissez un type de version autre qu'original.
+error-unsupported-picture = Ce fichier n'est pas une photo prise en charge.

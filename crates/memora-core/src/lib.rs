@@ -13,10 +13,12 @@ pub mod layout;
 pub mod library;
 pub mod lock;
 pub mod metadata;
+pub mod perceptual;
 pub mod profiles;
 pub mod rescan;
 pub mod settings;
 pub mod thumbnails;
+pub mod versions;
 
 mod time;
 

@@ -5,11 +5,11 @@ import { api, type GalleryEvent, type GalleryView, type PictureThumb } from "../
 import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
+import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
 import { EventEditPanel, type EventPanelMode } from "./EventEditPanel";
-import { PictureDetailsPanel } from "./PictureDetailsPanel";
 import { Thumbnail } from "./Thumbnail";
-import { useAction } from "../useAction";
+import { Viewer } from "./Viewer";
 
 const TILE = 180;
 const GAP = 6;
@@ -49,7 +49,12 @@ function useElementWidth(ref: RefObject<HTMLElement | null>): number {
   return width;
 }
 
-export function GallerySection() {
+interface GalleryProps {
+  libraryPath: string;
+  registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+}
+
+export function GallerySection({ libraryPath, registerVersionDrop }: GalleryProps) {
   const t = useT();
   const { libraryVersion } = useImport();
   const [view, setView] = useState<GalleryView | null>(null);
@@ -62,15 +67,26 @@ export function GallerySection() {
   if (error) return <ErrorText error={error} />;
   if (!view) return <p className="muted">{t("loading")}</p>;
   if (view.total === 0) return <p className="muted">{t("gallery-empty")}</p>;
-  return <GalleryWithPanel view={view} />;
+  return (
+    <GalleryWithPanel
+      view={view}
+      libraryPath={libraryPath}
+      registerVersionDrop={registerVersionDrop}
+    />
+  );
 }
 
-type Selection =
-  { kind: "picture"; id: string } | { kind: "event"; id: string; mode: EventPanelMode } | null;
+type Selection = { kind: "event"; id: string; mode: EventPanelMode } | null;
 
-function GalleryWithPanel({ view }: { view: GalleryView }) {
+function GalleryWithPanel({
+  view,
+  libraryPath,
+  registerVersionDrop,
+}: GalleryProps & { view: GalleryView }) {
   const [selection, setSelection] = useState<Selection>(null);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const close = () => setSelection(null);
+  const pictures = view.events.flatMap((event) => event.pictures);
   const selectedEvent =
     selection?.kind === "event" ? view.events.find((e) => e.id === selection.id) : undefined;
 
@@ -79,16 +95,21 @@ function GalleryWithPanel({ view }: { view: GalleryView }) {
       <div className="gallery-main">
         <GalleryGrid
           view={view}
-          selectedPictureId={selection?.kind === "picture" ? selection.id : null}
-          onSelectPicture={(id) => setSelection({ kind: "picture", id })}
+          selectedPictureId={null}
+          onSelectPicture={(id) =>
+            setViewerIndex(pictures.findIndex((picture) => picture.id === id))
+          }
           onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
         />
       </div>
-      {selection?.kind === "picture" && (
-        <PictureDetailsPanel
-          pictureId={selection.id}
+      {viewerIndex !== null && pictures.length > 0 && (
+        <Viewer
+          pictures={pictures}
+          startIndex={viewerIndex}
           thumbnailsDir={view.thumbnailsDir}
-          onClose={close}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onClose={() => setViewerIndex(null)}
         />
       )}
       {selection?.kind === "event" && selectedEvent && (

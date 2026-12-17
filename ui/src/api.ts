@@ -52,6 +52,12 @@ export type CommandError =
   | { kind: "eventNotFound" }
   | { kind: "eventFolderTaken"; folder: string }
   | { kind: "invalidDate" }
+  | { kind: "versionNotFound" }
+  | { kind: "cannotRemoveOriginal" }
+  | { kind: "pictureHasSeveralVersions" }
+  | { kind: "imageAlreadyInLibrary" }
+  | { kind: "invalidVersionKind" }
+  | { kind: "unsupportedPicture" }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -156,6 +162,31 @@ export interface VersionInfo {
   fileSize: number;
   width: number | null;
   height: number | null;
+  tool: string | null;
+  notes: string | null;
+}
+
+export const VERSION_KINDS = [
+  "restored",
+  "colorized",
+  "upscaled",
+  "cropped",
+  "edited",
+  "other",
+] as const;
+export type VersionKind = "original" | (typeof VERSION_KINDS)[number];
+
+export interface NearDuplicate {
+  pictureId: string;
+  otherId: string;
+  distance: number;
+  pictureHasThumbnail: boolean;
+  otherHasThumbnail: boolean;
+}
+
+export interface NearDuplicateView {
+  thumbnailsDir: string;
+  items: NearDuplicate[];
 }
 
 export interface PictureDetails {
@@ -279,4 +310,26 @@ export const api = {
   startRescan: () => invoke<void>("start_rescan"),
   cancelRescan: () => invoke<void>("cancel_rescan"),
   getRescanProgress: () => invoke<RescanProgress | null>("get_rescan_progress"),
+  addVersion: (
+    pictureId: string,
+    source: string,
+    kind: VersionKind,
+    tool: string | null,
+    notes: string | null,
+    makePrimary: boolean,
+  ) =>
+    invoke<VersionInfo>("add_version", {
+      request: { pictureId, source, kind, tool, notes, makePrimary },
+    }),
+  linkNearDuplicate: (
+    pictureId: string,
+    otherId: string,
+    kind: VersionKind,
+    makePrimary: boolean,
+  ) => invoke<VersionInfo>("link_near_duplicate", { pictureId, otherId, kind, makePrimary }),
+  setPrimaryVersion: (versionId: string) => invoke<void>("set_primary_version", { versionId }),
+  removeVersion: (versionId: string) => invoke<void>("remove_version", { versionId }),
+  nearDuplicates: () => invoke<NearDuplicateView>("near_duplicates"),
+  dismissNearDuplicate: (pictureId: string, otherId: string) =>
+    invoke<void>("dismiss_near_duplicate", { pictureId, otherId }),
 };

@@ -55,6 +55,24 @@ pub enum CoreError {
 
     #[error("invalid date")]
     InvalidDate,
+
+    #[error("version not found: {0}")]
+    VersionNotFound(Uuid),
+
+    #[error("the original version is always kept")]
+    CannotRemoveOriginal,
+
+    #[error("this picture already has several versions")]
+    PictureHasSeveralVersions,
+
+    #[error("this image is already in the library")]
+    ImageAlreadyInLibrary,
+
+    #[error("a version needs a type other than original")]
+    InvalidVersionKind,
+
+    #[error("not a supported picture: {0}")]
+    UnsupportedPicture(PathBuf),
 }
 
 impl CoreError {

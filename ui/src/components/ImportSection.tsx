@@ -4,6 +4,7 @@ import { PICTURE_EXTENSIONS, type ImportProgress, type ImportSummary } from "../
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { ErrorText } from "./ErrorText";
+import { NearDuplicates } from "./NearDuplicates";
 
 function asPaths(selected: string | string[] | null): string[] {
   if (selected === null) return [];
@@ -39,6 +40,7 @@ export function ImportSection() {
 
       {progress && <ProgressPanel progress={progress} onCancel={cancel} />}
       {summary && <SummaryPanel summary={summary} onDismiss={dismiss} />}
+      <NearDuplicates />
       <ErrorText error={error} />
     </div>
   );

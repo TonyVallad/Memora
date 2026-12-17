@@ -74,13 +74,13 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 3 – Viewer & versions
 
-- [ ] Full-screen viewer with keyboard navigation and details panel
-- [ ] Picture groups and versions: add version, version types, primary version
-- [ ] Version files named with suffixes next to their original
-- [ ] Picture group id written into each version's file
-- [ ] Offer to link near-duplicates as versions on import
-- [ ] Comparison modes: side by side, slider, fade, toggle
-- [ ] Synchronized and independent zoom/pan, magnifier
+- [x] Full-screen viewer with keyboard navigation and details panel
+- [x] Picture groups and versions: add version, version types, primary version
+- [x] Version files named with suffixes next to their original
+- [x] Picture group id written into each version's file
+- [x] Offer to link near-duplicates as versions on import
+- [x] Comparison modes: side by side, slider, fade, toggle
+- [x] Synchronized and independent zoom/pan, magnifier
 
 **Done when**: a scanned picture and its colorized version can be compared side by side with linked zoom.
 

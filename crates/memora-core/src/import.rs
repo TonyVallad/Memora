@@ -95,6 +95,7 @@ struct Analyzed {
     metadata: ImageMetadata,
     dimensions: Option<(u32, u32)>,
     thumbnail: Option<DynamicImage>,
+    perceptual_hash: Option<u64>,
 }
 
 type AnalyzeResult = std::result::Result<Analyzed, (PathBuf, FailureReason)>;
@@ -131,7 +132,13 @@ pub fn run_import(
     let mut failures = Vec::new();
     let mut seen_hashes = HashSet::new();
     let known_hashes = catalog::image_hashes(conn)?;
-    tracing::debug!(known = known_hashes.len(), "library image hashes loaded");
+    crate::versions::backfill_perceptual_hashes(library.root, conn)?;
+    let mut known_perceptual = catalog::perceptual_hashes(conn)?;
+    tracing::debug!(
+        known = known_hashes.len(),
+        perceptual = known_perceptual.len(),
+        "library image hashes loaded"
+    );
     let known_hashes = &known_hashes;
     let worker_count = std::thread::available_parallelism()
         .map(|n| n.get().saturating_sub(1))
@@ -170,7 +177,15 @@ pub fn run_import(
             if cancel.load(Ordering::Relaxed) {
                 continue;
             }
-            match result.and_then(|analyzed| place(library, conn, analyzed, &mut seen_hashes)) {
+            match result.and_then(|analyzed| {
+                place(
+                    library,
+                    conn,
+                    analyzed,
+                    &mut seen_hashes,
+                    &mut known_perceptual,
+                )
+            }) {
                 Ok(Placed::Imported) => progress.imported += 1,
                 Ok(Placed::Duplicate) => progress.duplicates += 1,
                 Err((path, reason)) => {
@@ -319,6 +334,9 @@ fn analyze(candidate: Candidate, known_hashes: &HashSet<String>) -> AnalyzeResul
         bytes_len: bytes.len() as u64,
         file_hash: fingerprint::file_hash(&bytes),
         image_hash,
+        perceptual_hash: decoded
+            .as_ref()
+            .map(|img| crate::perceptual::dhash(img, metadata.orientation)),
         metadata,
         dimensions,
         thumbnail,
@@ -347,6 +365,7 @@ fn place(
     conn: &mut Connection,
     file: Analyzed,
     seen_hashes: &mut HashSet<String>,
+    known_perceptual: &mut Vec<(Uuid, u64)>,
 ) -> std::result::Result<Placed, (PathBuf, FailureReason)> {
     let source = file.candidate.path.clone();
     let fail = |reason| (source.clone(), reason);
@@ -386,6 +405,7 @@ fn place(
 
     let relative_path = format!("{folder}/{file_name}");
     let source_text = source.display().to_string();
+    let hash_text = file.perceptual_hash.map(crate::perceptual::format_hash);
     let record = catalog::find_or_create_event(conn, &event, &folder).and_then(|event_id| {
         let picture = NewPicture {
             id: picture_id,
@@ -411,6 +431,10 @@ fn place(
             orientation: file.metadata.orientation,
             source_path: Some(&source_text),
             file_modified: metadata::file_stamp(&destination),
+            kind: "original",
+            tool: None,
+            notes: None,
+            perceptual_hash: hash_text.as_deref(),
         };
         catalog::insert_picture(conn, &picture, &version)
     });
@@ -425,6 +449,14 @@ fn place(
         return Err(fail(FailureReason::Database));
     }
     tracing::debug!(path = %relative_path, "picture imported");
+    if let Some(hash) = file.perceptual_hash {
+        if let Err(error) =
+            crate::versions::suggest_near_duplicates(conn, picture_id, hash, known_perceptual)
+        {
+            tracing::warn!(%error, "could not record near-duplicates");
+        }
+        known_perceptual.push((picture_id, hash));
+    }
     Ok(Placed::Imported)
 }
 

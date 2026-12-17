@@ -61,6 +61,10 @@ pub struct WritableMetadata {
     pub place: PlaceName,
     pub description: Option<String>,
     pub keywords: Vec<String>,
+    /// Per-file version information. `None` keeps whatever the file already says.
+    pub version_kind: Option<String>,
+    pub version_tool: Option<String>,
+    pub version_notes: Option<String>,
 }
 
 impl WritableMetadata {
@@ -73,6 +77,9 @@ impl WritableMetadata {
             place: metadata.place.clone(),
             description: metadata.description.clone(),
             keywords: metadata.keywords.clone(),
+            version_kind: metadata.version_kind.clone(),
+            version_tool: metadata.version_tool.clone(),
+            version_notes: metadata.version_notes.clone(),
         }
     }
 
@@ -103,6 +110,9 @@ impl WritableMetadata {
             },
             description: clean(self.description.as_deref()),
             keywords,
+            version_kind: clean(self.version_kind.as_deref()),
+            version_tool: clean(self.version_tool.as_deref()),
+            version_notes: clean(self.version_notes.as_deref()),
         }
     }
 
@@ -115,6 +125,9 @@ impl WritableMetadata {
             && self.place == other.place
             && self.description == other.description
             && self.keywords == other.keywords
+            && self.version_kind == other.version_kind
+            && self.version_tool == other.version_tool
+            && self.version_notes == other.version_notes
     }
 }
 
@@ -160,8 +173,8 @@ pub enum EmbedError {
 }
 
 pub fn write(path: &Path, metadata: &WritableMetadata, mode: WriteMode) -> Result<WriteResult> {
-    let metadata = metadata.normalized();
     let bytes = std::fs::read(path).map_err(|e| CoreError::io(path, e))?;
+    let metadata = preserve_version_fields(&metadata.normalized(), &bytes, path);
     let values = xmp_values(&metadata, super::read_exif(&bytes).date.is_some());
 
     if mode == WriteMode::InFile {
@@ -302,6 +315,27 @@ fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// A picture edit doesn't know each file's version type, so an unset version field keeps the
+/// one already stored in that file.
+fn preserve_version_fields(
+    metadata: &WritableMetadata,
+    bytes: &[u8],
+    path: &Path,
+) -> WritableMetadata {
+    let existing = super::read_with_sidecar(bytes, super::read_sidecar(path).as_deref());
+    let mut metadata = metadata.clone();
+    if metadata.version_kind.is_none() {
+        metadata.version_kind = existing.version_kind;
+    }
+    if metadata.version_tool.is_none() {
+        metadata.version_tool = existing.version_tool;
+    }
+    if metadata.version_notes.is_none() {
+        metadata.version_notes = existing.version_notes;
+    }
+    metadata
+}
+
 /// `exif_has_date`: without a date, an explicit "undated" marker is needed to hide the EXIF
 /// date (often a scanner's scanning date) rather than removing it from the camera data.
 fn xmp_values(metadata: &WritableMetadata, exif_has_date: bool) -> XmpValues {
@@ -333,6 +367,9 @@ fn xmp_values(metadata: &WritableMetadata, exif_has_date: bool) -> XmpValues {
         city: metadata.place.city.clone(),
         region: metadata.place.region.clone(),
         country: metadata.place.country.clone(),
+        version_kind: metadata.version_kind.clone(),
+        version_tool: metadata.version_tool.clone(),
+        version_notes: metadata.version_notes.clone(),
     }
 }
 
@@ -465,6 +502,7 @@ mod tests {
             },
             description: Some("Lunch by the lake <3 & more".into()),
             keywords: vec!["lake".into(), "family".into()],
+            ..Default::default()
         }
     }
 

@@ -40,6 +40,11 @@ pub struct NewVersion<'a> {
     pub source_path: Option<&'a str>,
     /// See [`crate::metadata::file_stamp`].
     pub file_modified: Option<i64>,
+    pub kind: &'a str,
+    pub tool: Option<&'a str>,
+    pub notes: Option<&'a str>,
+    /// 16 hex digits, see [`crate::perceptual`].
+    pub perceptual_hash: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -150,12 +155,14 @@ pub fn insert_picture(
     )?;
     tx.execute(
         "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash, file_hash, file_size,
-                              width, height, orientation, source_path, created_at, file_modified)
-         VALUES (?1, ?2, ?3, 'original', 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                              width, height, orientation, source_path, created_at, file_modified, tool, notes,
+                              perceptual_hash)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
         params![
             Uuid::new_v4().to_string(),
             version.picture_id.to_string(),
             version.path,
+            version.kind,
             version.format.as_str(),
             version.image_hash,
             version.file_hash,
@@ -166,6 +173,9 @@ pub fn insert_picture(
             version.source_path,
             now,
             version.file_modified,
+            version.tool,
+            version.notes,
+            version.perceptual_hash,
         ],
     )?;
     for keyword in picture.keywords {
@@ -247,6 +257,8 @@ pub struct VersionInfo {
     pub file_size: u64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    pub tool: Option<String>,
+    pub notes: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -279,6 +291,7 @@ impl PictureDetails {
             place: self.place.clone(),
             description: self.description.clone(),
             keywords: self.keywords.clone(),
+            ..Default::default()
         }
     }
 }
@@ -340,22 +353,11 @@ fn keywords(conn: &Connection, picture_id: Uuid) -> Result<Vec<String>> {
 
 pub fn versions(conn: &Connection, picture_id: Uuid) -> Result<Vec<VersionInfo>> {
     let mut stmt = conn.prepare(
-        "SELECT id, path, kind, is_primary, format, file_size, width, height
+        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes
          FROM version WHERE picture_id = ?1 ORDER BY is_primary DESC, created_at",
     )?;
     let versions = stmt
-        .query_map(params![picture_id.to_string()], |row| {
-            Ok(VersionInfo {
-                id: parse_uuid(&row.get::<_, String>(0)?)?,
-                path: row.get(1)?,
-                kind: row.get(2)?,
-                is_primary: row.get(3)?,
-                format: row.get(4)?,
-                file_size: row.get::<_, i64>(5)? as u64,
-                width: row.get(6)?,
-                height: row.get(7)?,
-            })
-        })?
+        .query_map(params![picture_id.to_string()], version_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(versions)
 }
@@ -633,6 +635,262 @@ pub fn picture_exists(conn: &Connection, id: Uuid) -> Result<bool> {
     Ok(found.is_some())
 }
 
+fn version_from_row(row: &Row<'_>) -> rusqlite::Result<VersionInfo> {
+    Ok(VersionInfo {
+        id: parse_uuid(&row.get::<_, String>(0)?)?,
+        path: row.get(1)?,
+        kind: row.get(2)?,
+        is_primary: row.get(3)?,
+        format: row.get(4)?,
+        file_size: row.get::<_, i64>(5)? as u64,
+        width: row.get(6)?,
+        height: row.get(7)?,
+        tool: row.get(8)?,
+        notes: row.get(9)?,
+    })
+}
+
+/// One version, with the picture it belongs to.
+pub fn find_version(conn: &Connection, id: Uuid) -> Result<(Uuid, VersionInfo)> {
+    conn.query_row(
+        "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes, picture_id
+         FROM version WHERE id = ?1",
+        params![id.to_string()],
+        |row| {
+            let info = version_from_row(row)?;
+            let picture_id = parse_uuid(&row.get::<_, String>(10)?)?;
+            Ok((picture_id, info))
+        },
+    )
+    .optional()?
+    .ok_or(CoreError::VersionNotFound(id))
+}
+
+/// Inserts one more version of a picture that already exists.
+pub fn insert_version(
+    conn: &mut Connection,
+    version: &NewVersion<'_>,
+    is_primary: bool,
+) -> Result<Uuid> {
+    let id = Uuid::new_v4();
+    let tx = conn.transaction()?;
+    if is_primary {
+        tx.execute(
+            "UPDATE version SET is_primary = 0 WHERE picture_id = ?1",
+            params![version.picture_id.to_string()],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash, file_hash, file_size,
+                              width, height, orientation, source_path, created_at, file_modified, tool, notes,
+                              perceptual_hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+        params![
+            id.to_string(),
+            version.picture_id.to_string(),
+            version.path,
+            version.kind,
+            is_primary,
+            version.format.as_str(),
+            version.image_hash,
+            version.file_hash,
+            version.file_size as i64,
+            version.dimensions.map(|d| d.0),
+            version.dimensions.map(|d| d.1),
+            version.orientation,
+            version.source_path,
+            now_unix(),
+            version.file_modified,
+            version.tool,
+            version.notes,
+            version.perceptual_hash,
+        ],
+    )?;
+    tx.commit()?;
+    Ok(id)
+}
+
+pub fn set_primary_version(
+    conn: &mut Connection,
+    picture_id: Uuid,
+    version_id: Uuid,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE version SET is_primary = 0 WHERE picture_id = ?1",
+        params![picture_id.to_string()],
+    )?;
+    let changed = tx.execute(
+        "UPDATE version SET is_primary = 1 WHERE id = ?1 AND picture_id = ?2",
+        params![version_id.to_string(), picture_id.to_string()],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::VersionNotFound(version_id));
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn update_version_kind(
+    conn: &Connection,
+    version_id: Uuid,
+    kind: &str,
+    tool: Option<&str>,
+    notes: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET kind = ?2, tool = ?3, notes = ?4 WHERE id = ?1",
+        params![version_id.to_string(), kind, tool, notes],
+    )?;
+    Ok(())
+}
+
+pub fn set_perceptual_hash(conn: &Connection, version_id: Uuid, hash: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET perceptual_hash = ?2 WHERE id = ?1",
+        params![version_id.to_string(), hash],
+    )?;
+    Ok(())
+}
+
+pub fn versions_without_perceptual_hash(conn: &Connection) -> Result<Vec<(Uuid, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path FROM version WHERE perceptual_hash IS NULL AND format != 'heic'",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((parse_uuid(&row.get::<_, String>(0)?)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// `(picture id, perceptual hash)` for every version that has one.
+pub fn perceptual_hashes(conn: &Connection) -> Result<Vec<(Uuid, u64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT picture_id, perceptual_hash FROM version WHERE perceptual_hash IS NOT NULL",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, hash)| {
+            let picture_id = parse_uuid(&id)?;
+            let hash = u64::from_str_radix(&hash, 16).unwrap_or(0);
+            Ok((picture_id, hash))
+        })
+        .collect()
+}
+
+pub fn insert_near_duplicate(
+    conn: &Connection,
+    picture_id: Uuid,
+    other_id: Uuid,
+    distance: u32,
+) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO near_duplicate (picture_id, other_id, distance) VALUES (?1, ?2, ?3)",
+        params![picture_id.to_string(), other_id.to_string(), distance],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NearDuplicate {
+    pub picture_id: Uuid,
+    pub other_id: Uuid,
+    pub distance: u32,
+    pub picture_has_thumbnail: bool,
+    pub other_has_thumbnail: bool,
+}
+
+pub fn near_duplicates(conn: &Connection) -> Result<Vec<NearDuplicate>> {
+    let mut stmt = conn.prepare(
+        "SELECT n.picture_id, n.other_id, n.distance, p.has_thumbnail, o.has_thumbnail
+         FROM near_duplicate n
+         JOIN picture p ON p.id = n.picture_id
+         JOIN picture o ON o.id = n.other_id
+         ORDER BY n.distance, n.picture_id",
+    )?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok(NearDuplicate {
+                picture_id: parse_uuid(&row.get::<_, String>(0)?)?,
+                other_id: parse_uuid(&row.get::<_, String>(1)?)?,
+                distance: row.get::<_, i64>(2)? as u32,
+                picture_has_thumbnail: row.get(3)?,
+                other_has_thumbnail: row.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub fn dismiss_near_duplicate(conn: &Connection, picture_id: Uuid, other_id: Uuid) -> Result<()> {
+    conn.execute(
+        "DELETE FROM near_duplicate WHERE picture_id = ?1 AND other_id = ?2",
+        params![picture_id.to_string(), other_id.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Points a version at another picture (used when linking a near-duplicate), then removes
+/// the picture it left when that picture has no version left.
+pub fn reassign_version(
+    conn: &mut Connection,
+    version_id: Uuid,
+    from_picture: Uuid,
+    to_picture: Uuid,
+    path: &str,
+    kind: &str,
+    is_primary: bool,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    if is_primary {
+        tx.execute(
+            "UPDATE version SET is_primary = 0 WHERE picture_id = ?1",
+            params![to_picture.to_string()],
+        )?;
+    }
+    let changed = tx.execute(
+        "UPDATE version SET picture_id = ?2, path = ?3, kind = ?4, is_primary = ?5 WHERE id = ?1",
+        params![
+            version_id.to_string(),
+            to_picture.to_string(),
+            path,
+            kind,
+            is_primary
+        ],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::VersionNotFound(version_id));
+    }
+    tx.execute(
+        "DELETE FROM picture WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM version WHERE picture_id = ?1)",
+        params![from_picture.to_string()],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub fn delete_picture(conn: &Connection, id: Uuid) -> Result<()> {
+    conn.execute("DELETE FROM picture WHERE id = ?1", params![id.to_string()])?;
+    Ok(())
+}
+
+/// Removes the version row only. The picture stays, even if it has no version left.
+pub fn delete_version_row(conn: &Connection, version_id: Uuid) -> Result<()> {
+    conn.execute(
+        "DELETE FROM version WHERE id = ?1",
+        params![version_id.to_string()],
+    )?;
+    Ok(())
+}
+
 fn time_text(t: TimeOfDay) -> String {
     format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)
 }
@@ -715,6 +973,10 @@ mod tests {
             orientation: None,
             source_path: Some("src"),
             file_modified: Some(1),
+            kind: "original",
+            tool: None,
+            notes: None,
+            perceptual_hash: None,
         };
         insert_picture(conn, &picture, &version).unwrap();
         id
@@ -804,6 +1066,7 @@ mod tests {
             },
             description: Some("New year".into()),
             keywords: vec!["Party".into(), "Family".into()],
+            ..Default::default()
         };
 
         update_picture_fields(&conn, id, &fields).unwrap();

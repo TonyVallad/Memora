@@ -20,6 +20,12 @@ pub enum CommandError {
     EventNotFound,
     EventFolderTaken { folder: String },
     InvalidDate,
+    VersionNotFound,
+    CannotRemoveOriginal,
+    PictureHasSeveralVersions,
+    ImageAlreadyInLibrary,
+    InvalidVersionKind,
+    UnsupportedPicture,
     Internal { message: String },
 }
 
@@ -41,6 +47,12 @@ impl From<CoreError> for CommandError {
             CoreError::EventNotFound(_) => Self::EventNotFound,
             CoreError::EventFolderTaken(folder) => Self::EventFolderTaken { folder },
             CoreError::InvalidDate => Self::InvalidDate,
+            CoreError::VersionNotFound(_) => Self::VersionNotFound,
+            CoreError::CannotRemoveOriginal => Self::CannotRemoveOriginal,
+            CoreError::PictureHasSeveralVersions => Self::PictureHasSeveralVersions,
+            CoreError::ImageAlreadyInLibrary => Self::ImageAlreadyInLibrary,
+            CoreError::InvalidVersionKind => Self::InvalidVersionKind,
+            CoreError::UnsupportedPicture(_) => Self::UnsupportedPicture,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

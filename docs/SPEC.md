@@ -117,7 +117,7 @@ Rules:
 - Changing an event's date also changes the date of its pictures that were dated like the event (or undated); pictures with their own, different date keep it. Two events can't share a folder: choosing the name and date of an existing event is refused.
 - When the plain `Undated` folder gets a date, only its own pictures move: labelled undated events inside it (`Undated/Grandma's shoebox`) stay where they are.
 - Changes made to the library folder outside Memora are detected when the Home screen opens (from file sizes and modification dates, so nothing is read) and offered for reconciliation; "Check library folder" in Settings does the same on demand.
-- Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); new files are added to the event of their folder (reusing the picture id stored in the file if there is one); files that are gone are removed from the library, and events left empty are removed. Deleting the database and rescanning rebuilds the library from the files.
+- Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); a new file whose stored picture id already belongs to a picture is added as a version of that picture, and other new files are added to the event of their folder (reusing the picture id stored in the file when that id is free); files that are gone are removed from the library, and events left empty are removed. Deleting the database and rescanning rebuilds the library from the files.
 
 ### Metadata stored in picture files
 
@@ -144,7 +144,7 @@ Rules:
 - Marking a picture as undated doesn't delete the camera's EXIF date: Memora writes `memora:DatePrecision="unknown"` in XMP, which hides it.
 - Data that doesn't belong in a picture stays in the database only: genealogy tree, person profiles (birth date, biography…), face recognition data, albums.
 - Setting (library-wide, shared by all profiles): where edits are saved: "in the picture files" (default), "in .xmp files next to the pictures" for people who prefer never to touch their originals, or "only in Memora" (edits are then lost if the database is rebuilt).
-- The picture id is written into a file the first time the picture is edited, not on import (import copies files byte for byte).
+- The picture id is written into a file the first time the picture is edited or a version is added, not on import (import copies files byte for byte). A later edit of the picture keeps each file's own version kind, tool and notes.
 - Editing can be done on one picture (details panel) or on all pictures of an event at once: only the ticked fields change, keywords can be added and removed without replacing the others.
 
 ### Image versions & comparison
@@ -154,8 +154,9 @@ Each **picture** is a group of one or more **versions** of the same image.
 - **Version types**: Original (scan/photo), Restored, Colorized (AI), Upscaled, Cropped, Edited, Other.
 - Each version stores: file, type, creation date, source/tool used (e.g. "AI colorization – tool X"), optional notes.
 - One version is marked as the **primary version** and shown in the gallery. The original is always kept, and its image data is never overwritten.
-- The link between versions is also written into each version's file (shared picture group id), so versions can be regrouped after sharing or re-importing.
-- Add a new version by dragging a file onto an existing picture or choosing "Add version…".
+- The picture's id is the group id. It is written into every version file as `memora:PictureId`, with that file's kind, tool and notes (`memora:VersionKind`, `memora:VersionTool`, `memora:VersionNotes`), so versions can be regrouped after sharing or re-importing.
+- Add a new version by dragging a file onto the open picture or choosing "Add version". The file is copied next to the original; a file that is already in the library, or whose image is already there, is refused. The original version cannot be removed, and removing another version deletes only that library file.
+- On import, pictures that look alike (perceptual hash within a small distance) are offered as possible versions. Nothing is linked until you confirm. Linking is only offered when the new picture still has its single original file: that file moves next to the picture you keep.
 - Face tags, location, date and people are **shared across all versions**. Face boxes are mapped onto each version, even when its size or crop is different.
 
 **Comparison modes**

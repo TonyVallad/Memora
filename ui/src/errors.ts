@@ -23,6 +23,18 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-event-folder-taken", { folder: error.folder });
     case "invalidDate":
       return l10n.getString("error-invalid-date");
+    case "cannotRemoveOriginal":
+      return l10n.getString("error-cannot-remove-original");
+    case "pictureHasSeveralVersions":
+      return l10n.getString("error-picture-has-several-versions");
+    case "imageAlreadyInLibrary":
+      return l10n.getString("error-image-already-in-library");
+    case "invalidVersionKind":
+      return l10n.getString("error-invalid-version-kind");
+    case "unsupportedPicture":
+      return l10n.getString("error-unsupported-picture");
+    case "versionNotFound":
+      return l10n.getString("error-not-found");
     case "libraryFolderMissing":
       return l10n.getString("library-missing-body", { path: error.path });
     case "libraryLocked":

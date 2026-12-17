@@ -197,3 +197,47 @@ rescan-failed = { $count ->
 }
 home-changes = Pictures in the library folder were changed outside Memora ({ $changed } changed, { $added } new, { $missing } missing).
 home-changes-rescan = Update now
+
+## Viewer and versions
+
+viewer-title = Picture
+viewer-previous = Previous
+viewer-next = Next
+viewer-compare = Compare
+viewer-mode-side = Side by side
+viewer-mode-slider = Slider
+viewer-mode-fade = Fade
+viewer-mode-toggle = Toggle
+viewer-zoom-linked = Zoom linked
+viewer-zoom-independent = Zoom independent
+viewer-magnifier = Magnifier
+viewer-details = Details
+viewer-keys = Arrow keys change picture. F toggles. + and − zoom. 0 fits. M magnifier. C cycles comparison. Escape closes.
+version-add = Add version
+version-kind-original = Original
+version-kind-restored = Restored
+version-kind-colorized = Colorized
+version-kind-upscaled = Upscaled
+version-kind-cropped = Cropped
+version-kind-edited = Edited
+version-kind-other = Other
+version-primary = Shown in the gallery
+version-make-primary = Show in gallery
+version-remove = Remove
+version-remove-yes = Remove this version
+version-add-title = Add a version
+version-add-kind = Kind
+version-add-tool = Tool
+version-add-notes = Notes
+version-add-primary = Show this version in the gallery
+version-add-save = Add version
+near-title = Possible versions
+near-body = These newly imported pictures look like pictures already in the library. You can link one as a version, or keep them separate.
+near-distance = Difference { $distance }
+near-link = Link as version
+near-dismiss = Keep separate
+error-cannot-remove-original = The original version stays in the library.
+error-picture-has-several-versions = This picture already has several versions, so it can't be linked as one version of another picture.
+error-image-already-in-library = This picture is already in the library.
+error-invalid-version-kind = Choose a version kind other than original.
+error-unsupported-picture = This file isn't a supported picture.

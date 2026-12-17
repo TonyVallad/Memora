@@ -33,6 +33,9 @@ const MANAGED: &[(&str, &str)] = &[
     (EXIF, "GPSAltitudeRef"),
     (MEMORA, "PictureId"),
     (MEMORA, "DatePrecision"),
+    (MEMORA, "VersionKind"),
+    (MEMORA, "VersionTool"),
+    (MEMORA, "VersionNotes"),
 ];
 
 /// The XMP values Memora writes, already formatted as XMP text.
@@ -51,6 +54,9 @@ pub struct XmpValues {
     pub city: Option<String>,
     pub region: Option<String>,
     pub country: Option<String>,
+    pub version_kind: Option<String>,
+    pub version_tool: Option<String>,
+    pub version_notes: Option<String>,
 }
 
 /// Merges `values` into `existing`, or creates a new packet with `padding` bytes of
@@ -273,6 +279,9 @@ fn description_element(v: &XmpValues) -> Option<String> {
         }
     };
     simple("memora:PictureId", v.picture_id.as_deref());
+    simple("memora:VersionKind", v.version_kind.as_deref());
+    simple("memora:VersionTool", v.version_tool.as_deref());
+    simple("memora:VersionNotes", v.version_notes.as_deref());
     simple("photoshop:DateCreated", v.date.as_deref());
     simple("memora:DatePrecision", v.date_precision);
     simple("exif:GPSLatitude", v.latitude.as_deref());

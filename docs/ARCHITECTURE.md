@@ -58,13 +58,14 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
 | `dates` | Partial dates (day / month / year / decade), parsing, sort keys, folder prefixes |
 | `formats` | Picture format detection from file contents |
 | `fingerprint` | File hash and metadata-independent image hash (see below) |
+| `perceptual` | dHash of the oriented image, used only to suggest near-duplicate versions |
 | `thumbnails` | Thumbnail decoding, resizing and cache paths |
 | `catalog` | Events, pictures and versions in the database; gallery and details queries |
 | `metadata` | Reading and writing EXIF / XMP, sidecar fallback, file modification stamps |
 | `editing` | Picture and event edits: files first, then the index; event folder renames |
 | `rescan` | Reconciling the index with the library folder (changes, moves, new and missing files) |
 | `settings` | Library-wide settings stored in the database (metadata writing mode) |
-| `versions` | Picture groups, version types, primary version |
+| `versions` | Adding, linking, promoting and removing versions; near-duplicate suggestions |
 | `faces` | Face detection, embeddings, matching, clustering, suggestions |
 | `people` | Persons, person profiles, face tags |
 | `profiles` | User profiles and their personal settings |
@@ -89,7 +90,9 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
   - Every write goes to a temporary file that is re-read and checked before it replaces the original: the image hash must be unchanged and the metadata must read back as written. Otherwise the original is left untouched and the sidecar is used.
 - **Image hash** (`fingerprint`): a BLAKE3 hash of the image data only, so writing metadata never changes it. JPEG skips APPn/COM segments; PNG skips text, `eXIf` and `tIME` chunks; WebP skips `EXIF`/`XMP ` chunks and the `VP8X` header; TIFF hashes the decoded pixels; HEIC falls back to the whole file for now. Each hash is prefixed with its method (for example `pixels-v1:`) so methods can change later.
 - **Import**: runs on a background thread. Files are analysed in parallel (at most 4 workers); files whose image hash is already in the library are not decoded. They are then placed one at a time: duplicates (same image hash) are skipped, the copy goes through a temporary file and is checked against the source hash before being renamed, and a failed database insert removes the copy. Progress is sent to the UI as `import-progress` events (throttled), and the result as an `import-finished` event.
-- **Image decoding and thumbnails**: `image` crate (JPEG, PNG, TIFF, WebP). Thumbnails are 480 px JPEGs in `<Library>/.memora/thumbnails/<first 2 chars of id>/<id>.jpg`, served to the UI through Tauri's asset protocol (only that folder is allowed). HEIC is imported with a placeholder thumbnail until libheif is added.
+- **Image decoding and thumbnails**: `image` crate (JPEG, PNG, TIFF, WebP). Thumbnails are 480 px JPEGs in `<Library>/.memora/thumbnails/<first 2 chars of id>/<id>.jpg`. The gallery thumbnail uses the picture id (the primary version); each version also has a thumbnail under its own id. Both the thumbnails folder and the library folder are allowed on Tauri's asset protocol, so the viewer can show the full pictures. That scope includes `.memora`. HEIC is imported with a placeholder thumbnail until libheif is added.
+- **Near-duplicates**: a 64-bit dHash (9×8 luma, after applying orientation). Hamming distance ≤ 10 is offered as a possible version, up to three closest pictures, and never linked automatically. The hash is stored on the version (`perceptual_hash`, 16 hex digits). HEIC is skipped because it cannot be decoded yet. Backfill runs at the start of import and rescan; the Home screen's change check stays size and modification time only. Solid colours all hash to 0, so they match each other.
+- **Versions**: the picture id is the group id. Version files are named with `layout::version_file_name` (`scan_001.colorized.jpg`) and made unique if that name exists. Kind, tool and notes are per file. Adding a version copies the external file, rejects an image hash already in the library, and can become the primary (the gallery thumbnail is then that version's, after the previous primary's thumbnail is kept under the version id). Linking a near-duplicate moves its only file next to the target's original. Removing a version deletes that library file and its sidecars, never the original and never the last version. Database-only metadata mode skips writing the group id into the files.
 - **Face detection and recognition**: ONNX models run locally through ONNX Runtime (`ort` crate). Model licenses need checking before choosing (some popular face models are non-commercial only).
 - **Map**: OpenStreetMap tiles with MapLibre GL in the UI, plus offline reverse geocoding.
 - **Translations**: Project Fluent, which handles French/Spanish/Italian grammar such as gender and plurals. `@fluent/bundle` in the UI and the `fluent` crate in Rust, sharing the same `.ftl` files.
@@ -98,15 +101,15 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
 
 - **Tooling**: Rust stable (minimum 1.94), pnpm workspace (root `package.json` runs the Tauri CLI, `ui/` is the frontend package), Vite, TypeScript 6 (TypeScript 7 is not yet supported by typescript-eslint), ESLint, Prettier.
 - **UI styling**: plain CSS with CSS variables for the light/dark themes (`ui/src/styles.css`); no CSS framework.
-- **Backend ↔ UI contract**: Tauri commands in `src-tauri/src/` (`commands.rs`, `import_job.rs`, `gallery.rs`), mirrored by typed wrappers in `ui/src/api.ts`. Errors are sent as `{ kind, ... }` objects and translated in the UI.
+- **Backend ↔ UI contract**: Tauri commands in `src-tauri/src/` (`commands.rs`, `import_job.rs`, `gallery.rs`, `editing.rs`), mirrored by typed wrappers in `ui/src/api.ts`. Errors are sent as `{ kind, ... }` objects and translated in the UI.
 - **Large grids**: `@tanstack/react-virtual`, rendering only the visible rows of the gallery.
-
-Library choices for the UI (zoom/compare viewer, tree graph layout, state management) are made when the corresponding milestone starts, and added here.
+- **Viewer**: full images use the asset protocol. Zoom and pan are CSS transforms (no extra library), shared across versions until zoom is unlocked. The magnifier follows a 0–1 point on the fitted image so the same spot is shown on every version. Scale goes up to 20, which reaches pixel level on ordinary photos. Comparison is side by side (every version), or slider, fade and toggle between the primary and the selected other version.
 
 ## Data model (draft)
 
 - **Picture**: id (UUID, also stored in the files), date taken (exact or approximate), location, description, tags, albums, event, primary version id.
-- **Version**: id, picture id, file path, image data hash, type, source/tool, created at, width/height, notes, is original.
+- **Version**: id, picture id, file path (relative), image data hash, kind (`original`, `restored`, `colorized`, `upscaled`, `cropped`, `edited`, `other`), tool, notes, perceptual hash, width/height, is primary. The picture id is the group id written into the files.
+- **Near duplicate**: the newly imported picture, the existing picture it resembles, and the Hamming distance. Dismissing or linking removes the row.
 - **Face**: id, picture id, bounding box (relative to the original), embedding, person id (nullable), confidence, status (suggested / confirmed / rejected).
 - **Person**: id (UUID, stable across family members' libraries), names, gender, birth/death dates and places, notes, profile face id, custom fields.
 - **Relationship**: person A, person B, type (parent, partner, adoptive parent…), start/end dates.

@@ -90,6 +90,7 @@ struct Analyzed {
     dimensions: Option<(u32, u32)>,
     thumbnail: Option<image::DynamicImage>,
     stamp: Option<i64>,
+    perceptual_hash: Option<String>,
 }
 
 pub fn check_library_changes(root: &Path, conn: &Connection) -> Result<LibraryChanges> {
@@ -116,6 +117,7 @@ pub fn rescan(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(&RescanProgress),
 ) -> Result<RescanSummary> {
+    crate::versions::backfill_perceptual_hashes(library.root, conn)?;
     tracing::info!(root = %library.root.display(), "rescan started");
     let mut progress = RescanProgress {
         phase: RescanPhase::Scanning,
@@ -281,6 +283,9 @@ fn analyze(file: &LibraryFile, with_thumbnail: bool) -> Option<Analyzed> {
         thumbnail: decoded
             .as_ref()
             .map(|img| thumbnails::make_thumbnail(img, metadata.orientation)),
+        perceptual_hash: decoded.as_ref().map(|img| {
+            crate::perceptual::format_hash(crate::perceptual::dhash(img, metadata.orientation))
+        }),
         metadata,
         stamp: metadata::file_stamp(&file.path),
     })
@@ -342,6 +347,18 @@ fn reindex(
         )?;
     }
     tx.commit()?;
+    if let Some(kind) = crate::versions::kind_from_metadata(&analyzed.metadata) {
+        catalog::update_version_kind(
+            conn,
+            version.id,
+            kind.as_str(),
+            analyzed.metadata.version_tool.as_deref(),
+            analyzed.metadata.version_notes.as_deref(),
+        )?;
+    }
+    if let Some(hash) = &analyzed.perceptual_hash {
+        catalog::set_perceptual_hash(conn, version.id, hash)?;
+    }
     Ok(())
 }
 
@@ -383,8 +400,9 @@ fn adopt_new_files(
                 summary.moved += 1;
             }
             None => {
-                add_picture(library, conn, &file, analyzed)?;
-                summary.added += 1;
+                if add_picture(library, conn, &file, analyzed)? {
+                    summary.added += 1;
+                }
             }
         }
     }
@@ -410,12 +428,16 @@ fn add_picture(
     conn: &mut Connection,
     file: &LibraryFile,
     analyzed: Analyzed,
-) -> Result<()> {
+) -> Result<bool> {
+    if let Some(picture_id) = analyzed.metadata.picture_id
+        && catalog::picture_exists(conn, picture_id)?
+    {
+        return attach_version(library, conn, file, &analyzed, picture_id);
+    }
     let folder = folder_of(&file.relative);
-    let picture_id = match analyzed.metadata.picture_id {
-        Some(id) if !catalog::picture_exists(conn, id)? => id,
-        _ => Uuid::new_v4(),
-    };
+    let picture_id = analyzed.metadata.picture_id.unwrap_or_else(Uuid::new_v4);
+    let kind = crate::versions::kind_from_metadata(&analyzed.metadata)
+        .unwrap_or(crate::versions::VersionKind::Original);
     let fields = fields_from_file(&analyzed.metadata, folder, picture_id);
     let has_thumbnail = analyzed.thumbnail.as_ref().is_some_and(|thumb| {
         let path = thumbnails::thumbnail_path(library.thumbnails_dir, picture_id);
@@ -448,10 +470,56 @@ fn add_picture(
         orientation: analyzed.metadata.orientation,
         source_path: None,
         file_modified: analyzed.stamp,
+        kind: kind.as_str(),
+        tool: analyzed.metadata.version_tool.as_deref(),
+        notes: analyzed.metadata.version_notes.as_deref(),
+        perceptual_hash: analyzed.perceptual_hash.as_deref(),
     };
     catalog::insert_picture(conn, &picture, &version)?;
     tracing::debug!(path = %file.relative, "new file adopted");
-    Ok(())
+    Ok(true)
+}
+
+/// A new file that already carries a picture id joins that picture as another version.
+fn attach_version(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    file: &LibraryFile,
+    analyzed: &Analyzed,
+    picture_id: Uuid,
+) -> Result<bool> {
+    if catalog::image_hash_exists(conn, &analyzed.image_hash)? {
+        tracing::debug!(path = %file.relative, "file already indexed, left in place");
+        return Ok(false);
+    }
+    let kind = crate::versions::kind_from_metadata(&analyzed.metadata)
+        .filter(|kind| *kind != crate::versions::VersionKind::Original)
+        .unwrap_or(crate::versions::VersionKind::Other);
+    let version = NewVersion {
+        picture_id,
+        path: &file.relative,
+        format: analyzed.format,
+        image_hash: &analyzed.image_hash,
+        file_hash: &analyzed.file_hash,
+        file_size: analyzed.size,
+        dimensions: analyzed.dimensions,
+        orientation: analyzed.metadata.orientation,
+        source_path: None,
+        file_modified: analyzed.stamp,
+        kind: kind.as_str(),
+        tool: analyzed.metadata.version_tool.as_deref(),
+        notes: analyzed.metadata.version_notes.as_deref(),
+        perceptual_hash: analyzed.perceptual_hash.as_deref(),
+    };
+    let version_id = catalog::insert_version(conn, &version, false)?;
+    if let Some(thumbnail) = &analyzed.thumbnail {
+        let path = thumbnails::thumbnail_path(library.thumbnails_dir, version_id);
+        if let Err(error) = thumbnails::save(thumbnail, &path) {
+            tracing::warn!(%error, "could not save version thumbnail");
+        }
+    }
+    tracing::info!(%picture_id, path = %file.relative, kind = kind.as_str(), "file joined its picture group");
+    Ok(true)
 }
 
 fn remove_missing(

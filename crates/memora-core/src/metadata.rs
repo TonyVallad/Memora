@@ -66,6 +66,10 @@ pub struct ImageMetadata {
     pub orientation: Option<u8>,
     pub description: Option<String>,
     pub keywords: Vec<String>,
+    /// `memora:VersionKind` of this file (`original`, `colorized`…).
+    pub version_kind: Option<String>,
+    pub version_tool: Option<String>,
+    pub version_notes: Option<String>,
 }
 
 pub fn read(bytes: &[u8]) -> ImageMetadata {
@@ -132,6 +136,9 @@ fn merge(exif: ImageMetadata, xmp: XmpData) -> ImageMetadata {
         place: xmp.place,
         description: xmp.description.or(exif.description),
         keywords: xmp.keywords,
+        version_kind: xmp.version_kind,
+        version_tool: xmp.version_tool,
+        version_notes: xmp.version_notes,
         ..exif
     }
 }
@@ -238,6 +245,9 @@ struct XmpData {
     place: PlaceName,
     description: Option<String>,
     keywords: Vec<String>,
+    version_kind: Option<String>,
+    version_tool: Option<String>,
+    version_notes: Option<String>,
 }
 
 /// Raw text of the simple (non-array) XMP properties Memora reads, by qualified name.
@@ -269,6 +279,9 @@ impl XmpProperties {
             "exif:GPSAltitude" => self.altitude = owned,
             "exif:GPSAltitudeRef" => self.altitude_ref = owned,
             "memora:PictureId" => data.picture_id = Uuid::parse_str(value).ok(),
+            "memora:VersionKind" => data.version_kind = owned,
+            "memora:VersionTool" => data.version_tool = owned,
+            "memora:VersionNotes" => data.version_notes = owned,
             "Iptc4xmpCore:Location" => data.place.location = owned,
             "photoshop:City" => data.place.city = owned,
             "photoshop:State" => data.place.region = owned,

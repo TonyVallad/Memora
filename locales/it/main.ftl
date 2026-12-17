@@ -197,3 +197,47 @@ rescan-failed = { $count ->
 }
 home-changes = Alcune foto della cartella della libreria sono state modificate fuori da Memora ({ $changed } modificate, { $added } nuove, { $missing } mancanti).
 home-changes-rescan = Aggiorna ora
+
+## Viewer and versions
+
+viewer-title = Foto
+viewer-previous = Precedente
+viewer-next = Successiva
+viewer-compare = Confronta
+viewer-mode-side = Affiancate
+viewer-mode-slider = Cursore
+viewer-mode-fade = Dissolvenza
+viewer-mode-toggle = Alterna
+viewer-zoom-linked = Zoom collegato
+viewer-zoom-independent = Zoom indipendente
+viewer-magnifier = Lente
+viewer-details = Dettagli
+viewer-keys = I tasti freccia cambiano foto. F alterna. + e − ingrandiscono. 0 adatta. M lente. C cambia il confronto. Esc chiude.
+version-add = Aggiungi versione
+version-kind-original = Originale
+version-kind-restored = Restaurata
+version-kind-colorized = Colorata
+version-kind-upscaled = Ingrandita
+version-kind-cropped = Ritagliata
+version-kind-edited = Modificata
+version-kind-other = Altra
+version-primary = Mostrata nella galleria
+version-make-primary = Mostra nella galleria
+version-remove = Rimuovi
+version-remove-yes = Rimuovi questa versione
+version-add-title = Aggiungi una versione
+version-add-kind = Tipo
+version-add-tool = Strumento
+version-add-notes = Note
+version-add-primary = Mostra questa versione nella galleria
+version-add-save = Aggiungi versione
+near-title = Versioni possibili
+near-body = Queste foto appena importate somigliano a foto già nella libreria. Puoi collegarne una come versione, oppure tenerle separate.
+near-distance = Differenza { $distance }
+near-link = Collega come versione
+near-dismiss = Tieni separate
+error-cannot-remove-original = La versione originale resta nella libreria.
+error-picture-has-several-versions = Questa foto ha già più versioni, quindi non può essere collegata come unica versione di un'altra foto.
+error-image-already-in-library = Questa foto è già nella libreria.
+error-invalid-version-kind = Scegli un tipo di versione diverso da originale.
+error-unsupported-picture = Questo file non è una foto supportata.

@@ -165,6 +165,7 @@ pub fn apply(patch: &MetadataPatch, current: &WritableMetadata) -> WritableMetad
         place: changed(&patch.place, Some(current.place.clone())).unwrap_or_default(),
         description: changed(&patch.description, current.description.clone()),
         keywords: apply_keywords(&patch.keywords, &current.keywords),
+        ..current.clone()
     }
 }
 

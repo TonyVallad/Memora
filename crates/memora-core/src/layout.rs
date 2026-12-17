@@ -96,6 +96,15 @@ pub fn library_path(root: &Path, relative: &str) -> PathBuf {
         .fold(root.to_path_buf(), |path, part| path.join(part))
 }
 
+/// `scan_001.tif` with suffix `colorized` and extension `jpg` becomes `scan_001.colorized.jpg`.
+pub fn version_file_name(original_name: &str, suffix: &str, extension: &str) -> String {
+    let stem = match original_name.rsplit_once('.') {
+        Some((stem, _)) if !stem.is_empty() => stem,
+        _ => original_name,
+    };
+    format!("{stem}.{suffix}.{}", extension.trim_start_matches('.'))
+}
+
 /// Makes a name valid on both Windows and Linux.
 pub fn sanitize_file_name(name: &str) -> String {
     let replaced: String = name

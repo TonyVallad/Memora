@@ -111,6 +111,9 @@ function PictureInfo({ details, onEdit }: { details: PictureDetails; onEdit: () 
             <ul className="file-list">
               {details.versions.map((v) => (
                 <li key={v.id}>
+                  {t(`version-kind-${v.kind}`)}
+                  {v.isPrimary ? ` · ${t("version-primary")}` : ""}
+                  <br />
                   <code>{v.path}</code>
                   {v.width && v.height ? ` · ${v.width}×${v.height}` : ""}
                 </li>
