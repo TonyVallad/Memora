@@ -48,6 +48,9 @@ pub fn ensure_idle(imports: &ImportJobs, rescans: &RescanJobs) -> CommandResult<
     if rescans.is_running() {
         return Err(CommandError::RescanRunning);
     }
+    if crate::face_job::is_face_scan_running() {
+        return Err(CommandError::FaceScanRunning);
+    }
     Ok(())
 }
 

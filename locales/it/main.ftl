@@ -241,3 +241,69 @@ error-picture-has-several-versions = Questa foto ha già più versioni, quindi n
 error-image-already-in-library = Questa foto è già nella libreria.
 error-invalid-version-kind = Scegli un tipo di versione diverso da originale.
 error-unsupported-picture = Questo file non è una foto supportata.
+error-face-scan-running = Memora sta ancora cercando i volti.
+error-person-not-found = Questa persona non è più nella libreria.
+error-face-not-found = Questo volto non è più nella foto.
+error-invalid-person-name = Inserisci un nome di al massimo 80 caratteri.
+error-invalid-face-box = Disegna il riquadro dentro la foto.
+people-empty = Non c'è ancora nessuno nella libreria. I volti con un nome compaiono qui.
+people-review = Suggerimenti
+people-review-empty = Nessun suggerimento da controllare.
+people-clusters = Volti simili
+people-clusters-empty = Nessun gruppo di volti simili senza nome.
+people-pictures = { $count ->
+    [one] { $count } foto
+   *[other] { $count } foto
+}
+people-new = Nuova persona
+people-back = Tutte le persone
+people-save = Salva
+people-delete = Elimina questa persona
+people-delete-confirm = Eliminare { $name }? I volti restano nelle foto, senza nome.
+people-display-name = Nome
+people-given = Nome proprio
+people-family = Cognome
+people-maiden = Cognome da nubile
+people-nicknames = Soprannomi, separati da virgole
+people-gender = Genere
+people-gender-none = Non indicato
+people-gender-female = Donna
+people-gender-male = Uomo
+people-gender-other = Altro
+people-birth = Nascita
+people-death = Morte
+people-year = Anno
+people-month = Mese
+people-day = Giorno
+people-place = Luogo
+people-notes = Note
+people-me = Sono io
+people-me-clear = Non sono io
+people-crops = Ritagli del volto
+people-full = Foto intere
+people-profile-face = Usa come foto del profilo
+people-unknown = Senza nome
+people-confirm = Sì, questa persona
+people-reject = Non è questa persona
+people-remove = Rimuovi volto
+people-clear = Rimuovi nome
+people-open = Apri
+people-name-cluster = Nome per questi volti
+people-add-face = Disegna un volto
+people-add-face-hint = Trascina un riquadro intorno al volto.
+people-attention-unknown = { $count ->
+    [one] { $count } volto non ha un nome
+   *[other] { $count } volti non hanno un nome
+}
+people-attention-suggested = { $count ->
+    [one] { $count } suggerimento da controllare
+   *[other] { $count } suggerimenti da controllare
+}
+people-attention-open = Controlla
+settings-faces = Volti
+settings-faces-threshold = Quanto deve essere sicuro un suggerimento
+settings-faces-seed = Seme di raggruppamento
+settings-faces-hint = I volti vengono riconosciuti su questo computer. Non viene inviato nulla altrove.
+settings-faces-find = Cerca volti
+face-scan-running = Ricerca dei volti ({ $processed } / { $total })
+face-scan-cancel = Interrompi

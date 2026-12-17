@@ -9,6 +9,7 @@ import { Avatar } from "./Avatar";
 import { GallerySection } from "./GallerySection";
 import { HomeSection } from "./HomeSection";
 import { ImportSection } from "./ImportSection";
+import { PeopleSection } from "./PeopleSection";
 import { SettingsSection } from "./SettingsSection";
 
 const SECTIONS = [
@@ -79,6 +80,7 @@ function useDropImport(
 function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
   const [section, setSection] = useState<Section>("home");
+  const [personId, setPersonId] = useState<string | null>(null);
   const { run, busy } = useAction();
   const { progress } = useImport();
   const showImport = useCallback(() => setSection("import"), []);
@@ -97,11 +99,28 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const renderSection = () => {
     switch (section) {
       case "home":
-        return <HomeSection onImport={showImport} />;
+        return (
+          <HomeSection
+            onImport={showImport}
+            onPeople={() => {
+              setPersonId(null);
+              setSection("people");
+            }}
+          />
+        );
       case "gallery":
         return (
-          <GallerySection libraryPath={libraryPath} registerVersionDrop={registerVersionDrop} />
+          <GallerySection
+            libraryPath={libraryPath}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonId(id);
+              setSection("people");
+            }}
+          />
         );
+      case "people":
+        return <PeopleSection profileId={profile.id} focusId={personId} onFocus={setPersonId} />;
       case "import":
         return <ImportSection />;
       case "settings":

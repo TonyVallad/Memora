@@ -241,3 +241,69 @@ error-picture-has-several-versions = This picture already has several versions, 
 error-image-already-in-library = This picture is already in the library.
 error-invalid-version-kind = Choose a version kind other than original.
 error-unsupported-picture = This file isn't a supported picture.
+error-face-scan-running = Memora is still looking for faces.
+error-person-not-found = That person is no longer in the library.
+error-face-not-found = That face is no longer in the picture.
+error-invalid-person-name = Enter a name of at most 80 characters.
+error-invalid-face-box = Draw the box inside the picture.
+people-empty = No one is in the library yet. Named faces show up here.
+people-review = Suggestions
+people-review-empty = No suggestions to check.
+people-clusters = Similar faces
+people-clusters-empty = No group of similar unnamed faces.
+people-pictures = { $count ->
+    [one] { $count } picture
+   *[other] { $count } pictures
+}
+people-new = New person
+people-back = All people
+people-save = Save
+people-delete = Delete this person
+people-delete-confirm = Delete { $name }? Their faces stay in the pictures, without a name.
+people-display-name = Name
+people-given = Given name
+people-family = Family name
+people-maiden = Maiden name
+people-nicknames = Nicknames, separated by commas
+people-gender = Gender
+people-gender-none = Not set
+people-gender-female = Female
+people-gender-male = Male
+people-gender-other = Other
+people-birth = Birth
+people-death = Death
+people-year = Year
+people-month = Month
+people-day = Day
+people-place = Place
+people-notes = Notes
+people-me = This is me
+people-me-clear = This is not me
+people-crops = Face crops
+people-full = Whole pictures
+people-profile-face = Use as the profile picture
+people-unknown = Unnamed
+people-confirm = Yes, this person
+people-reject = Not this person
+people-remove = Remove face
+people-clear = Remove name
+people-open = Open
+people-name-cluster = Name for these faces
+people-add-face = Draw a face
+people-add-face-hint = Drag a box around the face.
+people-attention-unknown = { $count ->
+    [one] { $count } face has no name
+   *[other] { $count } faces have no name
+}
+people-attention-suggested = { $count ->
+    [one] { $count } suggestion to check
+   *[other] { $count } suggestions to check
+}
+people-attention-open = Review
+settings-faces = Faces
+settings-faces-threshold = How sure a suggestion must be
+settings-faces-seed = Grouping seed
+settings-faces-hint = Faces are recognized on this computer. Nothing about them is sent anywhere.
+settings-faces-find = Find faces
+face-scan-running = Looking for faces ({ $processed } / { $total })
+face-scan-cancel = Stop

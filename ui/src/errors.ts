@@ -16,6 +16,16 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-import-source-inside-library");
     case "rescanRunning":
       return l10n.getString("error-rescan-running");
+    case "faceScanRunning":
+      return l10n.getString("error-face-scan-running");
+    case "personNotFound":
+      return l10n.getString("error-person-not-found");
+    case "faceNotFound":
+      return l10n.getString("error-face-not-found");
+    case "invalidPersonName":
+      return l10n.getString("error-invalid-person-name");
+    case "invalidFaceBox":
+      return l10n.getString("error-invalid-face-box");
     case "pictureNotFound":
     case "eventNotFound":
       return l10n.getString("error-not-found");

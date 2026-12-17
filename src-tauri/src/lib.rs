@@ -3,14 +3,17 @@
 mod commands;
 mod editing;
 mod error;
+mod face_job;
 mod gallery;
 mod import_job;
+mod people;
 mod rescan_job;
 mod state;
 
 use tauri::Manager;
 use tracing::Level;
 
+use crate::face_job::FaceJobs;
 use crate::import_job::ImportJobs;
 use crate::rescan_job::RescanJobs;
 use crate::state::AppState;
@@ -29,6 +32,7 @@ pub fn run() {
             app.manage(AppState::load(config_path));
             app.manage(ImportJobs::default());
             app.manage(RescanJobs::default());
+            app.manage(FaceJobs::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -63,6 +67,30 @@ pub fn run() {
             rescan_job::start_rescan,
             rescan_job::cancel_rescan,
             rescan_job::get_rescan_progress,
+            face_job::start_face_scan,
+            face_job::cancel_face_scan,
+            face_job::get_face_scan_progress,
+            people::list_people,
+            people::get_person,
+            people::save_person,
+            people::delete_person,
+            people::set_profile_face,
+            people::get_me,
+            people::set_me,
+            people::picture_faces,
+            people::person_pictures,
+            people::confirm_face,
+            people::reject_face,
+            people::clear_face,
+            people::remove_face,
+            people::add_manual_face,
+            people::name_faces,
+            people::review_faces,
+            people::face_clusters,
+            people::unscanned_faces,
+            people::face_attention,
+            people::get_face_settings,
+            people::set_face_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Memora");

@@ -35,7 +35,7 @@ interface Props {
 
 export function SettingsSection({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
-  const { progress, rescan } = useImport();
+  const { progress, rescan, faces } = useImport();
   const importRunning = progress !== null;
 
   return (
@@ -77,7 +77,70 @@ export function SettingsSection({ profile, profiles, libraryPath, onChanged }: P
         </button>
         <RescanStatus />
       </section>
+
+      <section>
+        <h3>{t("settings-faces")}</h3>
+        <p className="muted">{t("settings-faces-hint")}</p>
+        <FaceSettingsForm />
+        <button
+          onClick={() => void faces.start()}
+          disabled={importRunning || rescan.progress !== null || faces.progress !== null}
+        >
+          {t("settings-faces-find")}
+        </button>
+        {faces.progress && (
+          <p className="muted">
+            {t("face-scan-running", {
+              processed: faces.progress.processed,
+              total: faces.progress.total,
+            })}
+          </p>
+        )}
+        {faces.error && <ErrorText error={faces.error} />}
+      </section>
     </div>
+  );
+}
+
+function FaceSettingsForm() {
+  const t = useT();
+  const [threshold, setThreshold] = useState("");
+  const [seed, setSeed] = useState("");
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    void run(async () => {
+      const value = await api.getFaceSettings();
+      setThreshold(String(value.matchThreshold));
+      setSeed(String(value.clusterSeed));
+    });
+  }, [run]);
+
+  return (
+    <>
+      <label className="field">
+        <span>{t("settings-faces-threshold")}</span>
+        <input value={threshold} onChange={(event) => setThreshold(event.target.value)} />
+      </label>
+      <label className="field">
+        <span>{t("settings-faces-seed")}</span>
+        <input value={seed} onChange={(event) => setSeed(event.target.value)} />
+      </label>
+      <button
+        disabled={busy}
+        onClick={() =>
+          void run(async () => {
+            await api.setFaceSettings({
+              matchThreshold: Number(threshold),
+              clusterSeed: Number(seed),
+            });
+          })
+        }
+      >
+        {t("people-save")}
+      </button>
+      {error && <ErrorText error={error} />}
+    </>
   );
 }
 

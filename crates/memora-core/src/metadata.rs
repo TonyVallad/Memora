@@ -9,6 +9,7 @@
 mod exif_write;
 mod jpeg;
 mod png;
+mod regions;
 mod tiff;
 mod webp;
 mod write;
@@ -70,6 +71,21 @@ pub struct ImageMetadata {
     pub version_kind: Option<String>,
     pub version_tool: Option<String>,
     pub version_notes: Option<String>,
+    /// Face boxes already stored in the file, top-left, normalized.
+    pub faces: Vec<FaceRegion>,
+    /// Names from `PersonInImage`, which may include people without a box.
+    pub person_names: Vec<String>,
+}
+
+/// One face box read from or written to a picture file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceRegion {
+    pub name: Option<String>,
+    pub person_id: Option<Uuid>,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 pub fn read(bytes: &[u8]) -> ImageMetadata {
@@ -139,6 +155,8 @@ fn merge(exif: ImageMetadata, xmp: XmpData) -> ImageMetadata {
         version_kind: xmp.version_kind,
         version_tool: xmp.version_tool,
         version_notes: xmp.version_notes,
+        faces: xmp.faces,
+        person_names: xmp.person_names,
         ..exif
     }
 }
@@ -248,6 +266,8 @@ struct XmpData {
     version_kind: Option<String>,
     version_tool: Option<String>,
     version_notes: Option<String>,
+    faces: Vec<FaceRegion>,
+    person_names: Vec<String>,
 }
 
 /// Raw text of the simple (non-array) XMP properties Memora reads, by qualified name.
@@ -448,6 +468,9 @@ fn parse_xmp(xml: &str) -> XmpData {
         }
     }
     properties.finish(&mut data);
+    let (faces, names) = regions::parse(xml);
+    data.faces = faces;
+    data.person_names = names;
     data
 }
 

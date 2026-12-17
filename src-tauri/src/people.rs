@@ -1,0 +1,281 @@
+//! People, face tags and the review queue. Decisions are made in `memora-core`.
+
+use memora_core::people::{self, Attention, FaceBox, FaceView, Person, PersonDraft, PersonSummary};
+use memora_core::settings::{self, FaceSettings};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+use uuid::Uuid;
+
+use crate::error::{CommandError, CommandResult};
+use crate::import_job::ImportJobs;
+use crate::rescan_job::{RescanJobs, ensure_idle};
+use crate::state::{AppState, LibraryAccess};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManualFace {
+    version_id: Uuid,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NamedFaces {
+    face_ids: Vec<Uuid>,
+    person_id: Uuid,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WithThumbs<T> {
+    thumbnails_dir: String,
+    items: T,
+}
+
+fn with_thumbs<T>(state: &crate::state::Inner, items: T) -> CommandResult<WithThumbs<T>> {
+    let library = state.library()?;
+    Ok(WithThumbs {
+        thumbnails_dir: library.thumbnails_dir().display().to_string(),
+        items,
+    })
+}
+
+#[tauri::command]
+pub fn list_people(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<PersonSummary>>> {
+    let inner = state.lock();
+    let people = people::list_people(inner.library()?.conn())?;
+    with_thumbs(&inner, people)
+}
+
+#[tauri::command]
+pub fn get_person(state: State<'_, AppState>, id: Uuid) -> CommandResult<Person> {
+    let inner = state.lock();
+    Ok(people::get_person(inner.library()?.conn(), id)?)
+}
+
+#[tauri::command]
+pub async fn save_person(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    id: Option<Uuid>,
+    draft: PersonDraft,
+) -> CommandResult<Person> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::save_person(&a.root, &mut a.conn, id, draft)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_person(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    id: Uuid,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::delete_person(&a.root, &mut a.conn, id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn set_profile_face(
+    state: State<'_, AppState>,
+    person_id: Uuid,
+    face_id: Option<Uuid>,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(people::set_profile_face(
+        inner.library()?.conn(),
+        person_id,
+        face_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn get_me(state: State<'_, AppState>, profile_id: Uuid) -> CommandResult<Option<Uuid>> {
+    let inner = state.lock();
+    Ok(people::me_person(inner.library()?.conn(), profile_id)?)
+}
+
+#[tauri::command]
+pub fn set_me(
+    state: State<'_, AppState>,
+    profile_id: Uuid,
+    person_id: Option<Uuid>,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(people::set_me(
+        inner.library()?.conn(),
+        profile_id,
+        person_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn picture_faces(state: State<'_, AppState>, picture_id: Uuid) -> CommandResult<Vec<FaceView>> {
+    let inner = state.lock();
+    Ok(people::faces_for_picture(
+        inner.library()?.conn(),
+        picture_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn person_pictures(
+    state: State<'_, AppState>,
+    person_id: Uuid,
+) -> CommandResult<WithThumbs<Vec<FaceBox>>> {
+    let inner = state.lock();
+    let pictures = people::pictures_of_person(inner.library()?.conn(), person_id)?;
+    with_thumbs(&inner, pictures)
+}
+
+#[tauri::command]
+pub async fn confirm_face(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    face_id: Uuid,
+    person_id: Uuid,
+) -> CommandResult<FaceView> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::confirm_face(&a.root, &a.conn, face_id, person_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn reject_face(state: State<'_, AppState>, face_id: Uuid) -> CommandResult<FaceView> {
+    let inner = state.lock();
+    Ok(people::reject_suggestion(inner.library()?.conn(), face_id)?)
+}
+
+#[tauri::command]
+pub async fn clear_face(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    face_id: Uuid,
+) -> CommandResult<FaceView> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::clear_face(&a.root, &a.conn, face_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_face(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    face_id: Uuid,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::remove_face(&a.root, &a.conn, face_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn add_manual_face(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    request: ManualFace,
+) -> CommandResult<FaceView> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::add_manual_face(
+            &a.root,
+            &a.conn,
+            request.version_id,
+            request.x,
+            request.y,
+            request.width,
+            request.height,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn name_faces(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    request: NamedFaces,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        people::name_faces(&a.root, &a.conn, &request.face_ids, request.person_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn review_faces(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<FaceView>>> {
+    let inner = state.lock();
+    let faces = people::review(inner.library()?.conn())?;
+    with_thumbs(&inner, faces)
+}
+
+#[tauri::command]
+pub fn face_clusters(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<Vec<FaceBox>>>> {
+    let inner = state.lock();
+    let groups = people::unknown_groups(inner.library()?.conn())?;
+    with_thumbs(&inner, groups)
+}
+
+#[tauri::command]
+pub fn unscanned_faces(state: State<'_, AppState>) -> CommandResult<u32> {
+    let inner = state.lock();
+    Ok(people::unscanned_count(inner.library()?.conn())?)
+}
+
+#[tauri::command]
+pub fn face_attention(state: State<'_, AppState>) -> CommandResult<Attention> {
+    let inner = state.lock();
+    Ok(people::attention(inner.library()?.conn())?)
+}
+
+#[tauri::command]
+pub fn get_face_settings(state: State<'_, AppState>) -> CommandResult<FaceSettings> {
+    let inner = state.lock();
+    Ok(settings::face_settings(inner.library()?.conn())?)
+}
+
+#[tauri::command]
+pub fn set_face_settings(state: State<'_, AppState>, value: FaceSettings) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(settings::set_face_settings(inner.library()?.conn(), value)?)
+}
+
+fn prepare(
+    state: &AppState,
+    imports: &ImportJobs,
+    rescans: &RescanJobs,
+) -> CommandResult<LibraryAccess> {
+    ensure_idle(imports, rescans)?;
+    state.lock().library_access()
+}
+
+async fn run_blocking<T: Send + 'static>(
+    mut access: LibraryAccess,
+    work: impl FnOnce(&mut LibraryAccess) -> memora_core::Result<T> + Send + 'static,
+) -> CommandResult<T> {
+    tauri::async_runtime::spawn_blocking(move || work(&mut access))
+        .await
+        .map_err(CommandError::internal)?
+        .map_err(CommandError::from)
+}

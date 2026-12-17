@@ -86,18 +86,18 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 4 – People & faces
 
-- [ ] Choose face detection and recognition models (check licenses)
-- [ ] Face detection on import and on demand, as a background job
-- [ ] Face embeddings, matching against known people, confidence threshold setting
-- [ ] Suggestions (confirm / reject), remembered rejections
-- [ ] Clustering of unknown faces (configurable seed), naming a whole cluster
-- [ ] Manual face boxes
-- [ ] Tagging UI in the viewer; change/remove tags at any time
-- [ ] Batch review screen
-- [ ] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
-- [ ] Read existing face regions from imported files
-- [ ] People list and person profile: information, pictures (face crops by default, toggle to full images)
-- [ ] Home screen "needs attention": unidentified faces, pending suggestions
+- [x] Choose face detection and recognition models (check licenses)
+- [x] Face detection on import and on demand, as a background job
+- [x] Face embeddings, matching against known people, confidence threshold setting
+- [x] Suggestions (confirm / reject), remembered rejections
+- [x] Clustering of unknown faces (configurable seed), naming a whole cluster
+- [x] Manual face boxes
+- [x] Tagging UI in the viewer; change/remove tags at any time
+- [x] Batch review screen
+- [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
+- [x] Read existing face regions from imported files
+- [x] People list and person profile: information, pictures (face crops by default, toggle to full images)
+- [x] Home screen "needs attention": unidentified faces, pending suggestions
 
 **Done when**: new imports get face suggestions, and tagged names are visible in other software that reads face regions.
 

@@ -73,6 +73,21 @@ pub enum CoreError {
 
     #[error("not a supported picture: {0}")]
     UnsupportedPicture(PathBuf),
+
+    #[error("face model: {0}")]
+    FaceModel(String),
+
+    #[error("person not found: {0}")]
+    PersonNotFound(Uuid),
+
+    #[error("face not found: {0}")]
+    FaceNotFound(Uuid),
+
+    #[error("invalid person name")]
+    InvalidPersonName,
+
+    #[error("that face box is outside the picture")]
+    InvalidFaceBox,
 }
 
 impl CoreError {

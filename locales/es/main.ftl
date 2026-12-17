@@ -241,3 +241,69 @@ error-picture-has-several-versions = Esta foto ya tiene varias versiones, así q
 error-image-already-in-library = Esta foto ya está en la biblioteca.
 error-invalid-version-kind = Elija un tipo de versión distinto de original.
 error-unsupported-picture = Este archivo no es una foto compatible.
+error-face-scan-running = Memora todavía está buscando caras.
+error-person-not-found = Esa persona ya no está en la biblioteca.
+error-face-not-found = Esa cara ya no está en la foto.
+error-invalid-person-name = Escriba un nombre de 80 caracteres como máximo.
+error-invalid-face-box = Dibuje el recuadro dentro de la foto.
+people-empty = Todavía no hay nadie en la biblioteca. Las caras con nombre aparecen aquí.
+people-review = Sugerencias
+people-review-empty = No hay sugerencias que revisar.
+people-clusters = Caras parecidas
+people-clusters-empty = No hay un grupo de caras parecidas sin nombre.
+people-pictures = { $count ->
+    [one] { $count } foto
+   *[other] { $count } fotos
+}
+people-new = Nueva persona
+people-back = Todas las personas
+people-save = Guardar
+people-delete = Eliminar a esta persona
+people-delete-confirm = ¿Eliminar a { $name }? Sus caras siguen en las fotos, sin nombre.
+people-display-name = Nombre
+people-given = Nombre de pila
+people-family = Apellido
+people-maiden = Apellido de soltera
+people-nicknames = Apodos, separados por comas
+people-gender = Género
+people-gender-none = Sin indicar
+people-gender-female = Mujer
+people-gender-male = Hombre
+people-gender-other = Otro
+people-birth = Nacimiento
+people-death = Fallecimiento
+people-year = Año
+people-month = Mes
+people-day = Día
+people-place = Lugar
+people-notes = Notas
+people-me = Soy yo
+people-me-clear = No soy yo
+people-crops = Recortes de cara
+people-full = Fotos completas
+people-profile-face = Usar como foto de perfil
+people-unknown = Sin nombre
+people-confirm = Sí, esta persona
+people-reject = No es esta persona
+people-remove = Quitar cara
+people-clear = Quitar nombre
+people-open = Abrir
+people-name-cluster = Nombre para estas caras
+people-add-face = Dibujar una cara
+people-add-face-hint = Arrastre un recuadro alrededor de la cara.
+people-attention-unknown = { $count ->
+    [one] { $count } cara no tiene nombre
+   *[other] { $count } caras no tienen nombre
+}
+people-attention-suggested = { $count ->
+    [one] { $count } sugerencia por revisar
+   *[other] { $count } sugerencias por revisar
+}
+people-attention-open = Revisar
+settings-faces = Caras
+settings-faces-threshold = Seguridad mínima de una sugerencia
+settings-faces-seed = Semilla de agrupación
+settings-faces-hint = Las caras se reconocen en este ordenador. No se envía nada a ningún sitio.
+settings-faces-find = Buscar caras
+face-scan-running = Buscando caras ({ $processed } / { $total })
+face-scan-cancel = Detener

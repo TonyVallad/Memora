@@ -52,9 +52,10 @@ function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 interface GalleryProps {
   libraryPath: string;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+  onOpenPerson: (id: string) => void;
 }
 
-export function GallerySection({ libraryPath, registerVersionDrop }: GalleryProps) {
+export function GallerySection({ libraryPath, registerVersionDrop, onOpenPerson }: GalleryProps) {
   const t = useT();
   const { libraryVersion } = useImport();
   const [view, setView] = useState<GalleryView | null>(null);
@@ -72,6 +73,7 @@ export function GallerySection({ libraryPath, registerVersionDrop }: GalleryProp
       view={view}
       libraryPath={libraryPath}
       registerVersionDrop={registerVersionDrop}
+      onOpenPerson={onOpenPerson}
     />
   );
 }
@@ -82,6 +84,7 @@ function GalleryWithPanel({
   view,
   libraryPath,
   registerVersionDrop,
+  onOpenPerson,
 }: GalleryProps & { view: GalleryView }) {
   const [selection, setSelection] = useState<Selection>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
@@ -109,6 +112,7 @@ function GalleryWithPanel({
           thumbnailsDir={view.thumbnailsDir}
           libraryPath={libraryPath}
           registerVersionDrop={registerVersionDrop}
+          onOpenPerson={onOpenPerson}
           onClose={() => setViewerIndex(null)}
         />
       )}

@@ -48,6 +48,11 @@ export type CommandError =
   | { kind: "importRunning" }
   | { kind: "importSourceInsideLibrary"; path: string }
   | { kind: "rescanRunning" }
+  | { kind: "faceScanRunning" }
+  | { kind: "personNotFound" }
+  | { kind: "faceNotFound" }
+  | { kind: "invalidPersonName" }
+  | { kind: "invalidFaceBox" }
   | { kind: "pictureNotFound" }
   | { kind: "eventNotFound" }
   | { kind: "eventFolderTaken"; folder: string }
@@ -272,6 +277,98 @@ export type RescanFinished = { Ok: RescanSummary } | { Err: CommandError };
 export const RESCAN_PROGRESS_EVENT = "rescan-progress";
 export const RESCAN_FINISHED_EVENT = "rescan-finished";
 
+export interface FaceBox {
+  id: string;
+  pictureId: string;
+  versionId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface FaceCandidate {
+  personId: string;
+  name: string;
+  score: number;
+}
+
+export interface FaceView {
+  id: string;
+  pictureId: string;
+  versionId: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  status: string;
+  personId: string | null;
+  personName: string | null;
+  confidence: number | null;
+  candidates: FaceCandidate[];
+}
+
+export interface PersonSummary {
+  id: string;
+  displayName: string;
+  pictureCount: number;
+  avatar: FaceBox | null;
+}
+
+export interface Person {
+  id: string;
+  displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+  maidenName: string | null;
+  nicknames: string[];
+  gender: "female" | "male" | "other" | null;
+  birth: PartialDate | null;
+  birthPlace: string | null;
+  death: PartialDate | null;
+  deathPlace: string | null;
+  notes: string | null;
+  profileFaceId: string | null;
+}
+
+export interface PersonDraft {
+  displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+  maidenName: string | null;
+  nicknames: string[];
+  gender: "female" | "male" | "other" | null;
+  birth: PartialDate | null;
+  birthPlace: string | null;
+  death: PartialDate | null;
+  deathPlace: string | null;
+  notes: string | null;
+}
+
+export interface Attention {
+  unknown: number;
+  suggested: number;
+}
+
+export interface FaceSettings {
+  matchThreshold: number;
+  clusterSeed: number;
+}
+
+export interface WithThumbs<T> {
+  thumbnailsDir: string;
+  items: T;
+}
+
+export interface FaceScanProgress {
+  total: number;
+  processed: number;
+}
+
+export const FACE_SCAN_PROGRESS_EVENT = "face-scan-progress";
+export const FACE_SCAN_FINISHED_EVENT = "face-scan-finished";
+export type FaceScanFinished = { Ok: null } | { Err: CommandError };
+
 export function asCommandError(error: unknown): CommandError {
   if (typeof error === "object" && error !== null && "kind" in error) {
     return error as CommandError;
@@ -332,4 +429,35 @@ export const api = {
   nearDuplicates: () => invoke<NearDuplicateView>("near_duplicates"),
   dismissNearDuplicate: (pictureId: string, otherId: string) =>
     invoke<void>("dismiss_near_duplicate", { pictureId, otherId }),
+  listPeople: () => invoke<WithThumbs<PersonSummary[]>>("list_people"),
+  getPerson: (id: string) => invoke<Person>("get_person", { id }),
+  savePerson: (id: string | null, draft: PersonDraft) =>
+    invoke<Person>("save_person", { id, draft }),
+  deletePerson: (id: string) => invoke<void>("delete_person", { id }),
+  setProfileFace: (personId: string, faceId: string | null) =>
+    invoke<void>("set_profile_face", { personId, faceId }),
+  getMe: (profileId: string) => invoke<string | null>("get_me", { profileId }),
+  setMe: (profileId: string, personId: string | null) =>
+    invoke<void>("set_me", { profileId, personId }),
+  pictureFaces: (pictureId: string) => invoke<FaceView[]>("picture_faces", { pictureId }),
+  personPictures: (personId: string) =>
+    invoke<WithThumbs<FaceBox[]>>("person_pictures", { personId }),
+  confirmFace: (faceId: string, personId: string) =>
+    invoke<FaceView>("confirm_face", { faceId, personId }),
+  rejectFace: (faceId: string) => invoke<FaceView>("reject_face", { faceId }),
+  clearFace: (faceId: string) => invoke<FaceView>("clear_face", { faceId }),
+  removeFace: (faceId: string) => invoke<void>("remove_face", { faceId }),
+  addManualFace: (versionId: string, x: number, y: number, width: number, height: number) =>
+    invoke<FaceView>("add_manual_face", { request: { versionId, x, y, width, height } }),
+  nameFaces: (faceIds: string[], personId: string) =>
+    invoke<void>("name_faces", { request: { faceIds, personId } }),
+  reviewFaces: () => invoke<WithThumbs<FaceView[]>>("review_faces"),
+  faceClusters: () => invoke<WithThumbs<FaceBox[][]>>("face_clusters"),
+  unscannedFaces: () => invoke<number>("unscanned_faces"),
+  faceAttention: () => invoke<Attention>("face_attention"),
+  getFaceSettings: () => invoke<FaceSettings>("get_face_settings"),
+  setFaceSettings: (value: FaceSettings) => invoke<void>("set_face_settings", { value }),
+  startFaceScan: () => invoke<void>("start_face_scan"),
+  cancelFaceScan: () => invoke<void>("cancel_face_scan"),
+  getFaceScanProgress: () => invoke<FaceScanProgress | null>("get_face_scan_progress"),
 };

@@ -18,7 +18,9 @@ use super::png::Png;
 use super::tiff::TiffError;
 use super::webp::Webp;
 use super::xmp_write::{self, XmpValues};
-use super::{GpsPosition, ImageMetadata, PlaceName, read_gps, read_sidecar, sidecar_path};
+use super::{
+    FaceRegion, GpsPosition, ImageMetadata, PlaceName, read_gps, read_sidecar, sidecar_path,
+};
 use crate::dates::{PartialDate, TimeOfDay};
 use crate::error::{CoreError, Result};
 use crate::fingerprint;
@@ -65,6 +67,10 @@ pub struct WritableMetadata {
     pub version_kind: Option<String>,
     pub version_tool: Option<String>,
     pub version_notes: Option<String>,
+    /// Face boxes for this file. `None` keeps the boxes already stored.
+    pub faces: Option<Vec<FaceRegion>>,
+    /// People named in the file. `None` keeps the names already stored.
+    pub person_names: Option<Vec<String>>,
 }
 
 impl WritableMetadata {
@@ -80,6 +86,8 @@ impl WritableMetadata {
             version_kind: metadata.version_kind.clone(),
             version_tool: metadata.version_tool.clone(),
             version_notes: metadata.version_notes.clone(),
+            faces: Some(metadata.faces.clone()),
+            person_names: Some(metadata.person_names.clone()),
         }
     }
 
@@ -113,6 +121,8 @@ impl WritableMetadata {
             version_kind: clean(self.version_kind.as_deref()),
             version_tool: clean(self.version_tool.as_deref()),
             version_notes: clean(self.version_notes.as_deref()),
+            faces: self.faces.clone().map(clean_faces),
+            person_names: self.person_names.clone().map(clean_names),
         }
     }
 
@@ -128,7 +138,60 @@ impl WritableMetadata {
             && self.version_kind == other.version_kind
             && self.version_tool == other.version_tool
             && self.version_notes == other.version_notes
+            && same_faces(&self.faces, &other.faces)
+            && same_names(&self.person_names, &other.person_names)
     }
+}
+
+fn clean_faces(faces: Vec<FaceRegion>) -> Vec<FaceRegion> {
+    faces
+        .into_iter()
+        .filter(|face| face.width > 0.0 && face.height > 0.0)
+        .map(|mut face| {
+            face.name = clean(face.name.as_deref());
+            face
+        })
+        .collect()
+}
+
+fn clean_names(names: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for name in names.into_iter().filter_map(|name| clean(Some(&name))) {
+        if !cleaned
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(&name))
+        {
+            cleaned.push(name);
+        }
+    }
+    cleaned
+}
+
+/// `read` is what came back from the file. `requested` of `None` means "leave the faces alone",
+/// which on an empty file is no faces.
+fn same_faces(read: &Option<Vec<FaceRegion>>, requested: &Option<Vec<FaceRegion>>) -> bool {
+    let Some(requested) = requested else {
+        return read.as_ref().is_none_or(Vec::is_empty);
+    };
+    let Some(read) = read else {
+        return requested.is_empty();
+    };
+    read.len() == requested.len()
+        && read.iter().zip(requested).all(|(a, b)| {
+            a.name == b.name
+                && a.person_id == b.person_id
+                && (a.x - b.x).abs() < 1e-4
+                && (a.y - b.y).abs() < 1e-4
+                && (a.width - b.width).abs() < 1e-4
+                && (a.height - b.height).abs() < 1e-4
+        })
+}
+
+fn same_names(read: &Option<Vec<String>>, requested: &Option<Vec<String>>) -> bool {
+    let Some(requested) = requested else {
+        return read.as_ref().is_none_or(Vec::is_empty);
+    };
+    read.as_ref() == Some(requested)
 }
 
 fn clean(text: Option<&str>) -> Option<String> {
@@ -333,6 +396,12 @@ fn preserve_version_fields(
     if metadata.version_notes.is_none() {
         metadata.version_notes = existing.version_notes;
     }
+    if metadata.faces.is_none() {
+        metadata.faces = Some(existing.faces);
+    }
+    if metadata.person_names.is_none() {
+        metadata.person_names = Some(existing.person_names);
+    }
     metadata
 }
 
@@ -370,6 +439,8 @@ fn xmp_values(metadata: &WritableMetadata, exif_has_date: bool) -> XmpValues {
         version_kind: metadata.version_kind.clone(),
         version_tool: metadata.version_tool.clone(),
         version_notes: metadata.version_notes.clone(),
+        faces: metadata.faces.clone().unwrap_or_default(),
+        person_names: metadata.person_names.clone().unwrap_or_default(),
     }
 }
 
@@ -686,6 +757,43 @@ mod tests {
         let sidecar = read_sidecar(&path).unwrap();
         let read = super::super::read_with_sidecar(&std::fs::read(&path).unwrap(), Some(&sidecar));
         assert_eq!(read.description.as_deref(), Some("changed"));
+    }
+
+    #[test]
+    fn face_names_round_trip_without_touching_pixels() {
+        let person = Uuid::nil();
+        let metadata = WritableMetadata {
+            faces: Some(vec![super::super::FaceRegion {
+                name: Some("Paul".into()),
+                person_id: Some(person),
+                x: 0.1,
+                y: 0.2,
+                width: 0.3,
+                height: 0.4,
+            }]),
+            person_names: Some(vec!["Paul".into()]),
+            ..Default::default()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("face.jpg");
+        let original = encode(image::ImageFormat::Jpeg);
+        std::fs::write(&path, &original).unwrap();
+        write(&path, &metadata, WriteMode::InFile).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let read = super::super::read(&bytes);
+        assert_eq!(read.person_names, ["Paul"]);
+        assert_eq!(read.faces.len(), 1);
+        assert_eq!(read.faces[0].name.as_deref(), Some("Paul"));
+        assert_eq!(read.faces[0].person_id, Some(person));
+        assert!((read.faces[0].x - 0.1).abs() < 1e-4);
+        assert!((read.faces[0].y - 0.2).abs() < 1e-4);
+        let again = fingerprint_unchanged(&original, &bytes);
+        assert!(again, "writing a face tag re-encoded the picture");
+    }
+
+    fn fingerprint_unchanged(before: &[u8], after: &[u8]) -> bool {
+        crate::fingerprint::structural_image_hash(crate::formats::Format::Jpeg, before)
+            == crate::fingerprint::structural_image_hash(crate::formats::Format::Jpeg, after)
     }
 
     #[test]

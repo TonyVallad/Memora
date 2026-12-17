@@ -7,6 +7,7 @@
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use super::FaceRegion;
 use super::write::EmbedError;
 
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -14,6 +15,9 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+const IPTC_EXT: &str = "http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+const MWG: &str = "http://www.metadataworkinggroup.com/schemas/regions/";
+const ST_AREA: &str = "http://ns.adobe.com/xmp/sType/Area#";
 /// Must never change: files written by Memora are recognized by it.
 pub const MEMORA: &str = "https://github.com/TonyVallad/Memora/ns/1.0/";
 
@@ -36,6 +40,8 @@ const MANAGED: &[(&str, &str)] = &[
     (MEMORA, "VersionKind"),
     (MEMORA, "VersionTool"),
     (MEMORA, "VersionNotes"),
+    (MWG, "Regions"),
+    (IPTC_EXT, "PersonInImage"),
 ];
 
 /// The XMP values Memora writes, already formatted as XMP text.
@@ -57,6 +63,8 @@ pub struct XmpValues {
     pub version_kind: Option<String>,
     pub version_tool: Option<String>,
     pub version_notes: Option<String>,
+    pub faces: Vec<FaceRegion>,
+    pub person_names: Vec<String>,
 }
 
 /// Merges `values` into `existing`, or creates a new packet with `padding` bytes of
@@ -305,13 +313,45 @@ fn description_element(v: &XmpValues) -> Option<String> {
         }
         body.push_str("</rdf:Bag></dc:subject>\n");
     }
+    if !v.person_names.is_empty() {
+        body.push_str("   <Iptc4xmpExt:PersonInImage><rdf:Bag>");
+        for name in &v.person_names {
+            body.push_str(&format!("<rdf:li>{}</rdf:li>", escape(name)));
+        }
+        body.push_str("</rdf:Bag></Iptc4xmpExt:PersonInImage>\n");
+    }
+    if !v.faces.is_empty() {
+        body.push_str("   <mwg-rs:Regions><mwg-rs:RegionList><rdf:Bag>\n");
+        for face in &v.faces {
+            let name = face.name.as_deref().unwrap_or("");
+            let person = face
+                .person_id
+                .map(|id| format!(" memora:PersonId=\"{}\"", id))
+                .unwrap_or_default();
+            let (x, y) = (face.x + face.width / 2.0, face.y + face.height / 2.0);
+            body.push_str(&format!(
+                "    <rdf:li><rdf:Description mwg-rs:Name=\"{}\" mwg-rs:Type=\"Face\"{person}><mwg-rs:Area stArea:x=\"{x:.6}\" stArea:y=\"{y:.6}\" stArea:w=\"{:.6}\" stArea:h=\"{:.6}\" stArea:unit=\"normalized\"/></rdf:Description></rdf:li>\n",
+                escape(name),
+                face.width,
+                face.height,
+            ));
+        }
+        body.push_str("   </rdf:Bag></mwg-rs:RegionList></mwg-rs:Regions>\n");
+    }
     if body.is_empty() {
         return None;
     }
+    let face_ns = if v.faces.is_empty() && v.person_names.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n    xmlns:Iptc4xmpExt=\"{IPTC_EXT}\"\n    xmlns:mwg-rs=\"{MWG}\"\n    xmlns:stArea=\"{ST_AREA}\""
+        )
+    };
     Some(format!(
         "  <rdf:Description rdf:about=\"\"\n    xmlns:rdf=\"{RDF}\"\n    xmlns:dc=\"{DC}\"\n    \
          xmlns:photoshop=\"{PHOTOSHOP}\"\n    xmlns:exif=\"{EXIF}\"\n    \
-         xmlns:Iptc4xmpCore=\"{IPTC_CORE}\"\n    xmlns:memora=\"{MEMORA}\">\n{body}  </rdf:Description>"
+         xmlns:Iptc4xmpCore=\"{IPTC_CORE}\"\n    xmlns:memora=\"{MEMORA}\"{face_ns}>\n{body}  </rdf:Description>"
     ))
 }
 

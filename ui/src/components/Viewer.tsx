@@ -7,6 +7,7 @@ import {
   PICTURE_EXTENSIONS,
   VERSION_KINDS,
   type CommandError,
+  type FaceView,
   type PictureDetails,
   type PictureThumb,
   type VersionInfo,
@@ -37,6 +38,7 @@ interface Props {
   onClose: () => void;
   /** While the viewer is open, a dropped file is offered as a new version. */
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+  onOpenPerson: (id: string) => void;
 }
 
 export function Viewer({
@@ -46,6 +48,7 @@ export function Viewer({
   libraryPath,
   onClose,
   registerVersionDrop,
+  onOpenPerson,
 }: Props) {
   const t = useT();
   const { libraryVersion, refresh } = useImport();
@@ -65,6 +68,10 @@ export function Viewer({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [addSource, setAddSource] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<CommandError | null>(null);
+  const [faces, setFaces] = useState<FaceView[]>([]);
+  const [selectedFace, setSelectedFace] = useState<string | null>(null);
+  const [drawFace, setDrawFace] = useState(false);
+  const { run: runFace, busy: faceBusy, error: faceError } = useAction();
   const picture = pictures[Math.min(index, Math.max(pictures.length - 1, 0))];
   const pictureId = picture?.id ?? "";
   const [zoomPicture, setZoomPicture] = useState(pictureId);
@@ -76,6 +83,9 @@ export function Viewer({
     setOwn({});
     setFraction(null);
     setAddSource(null);
+    setFaces([]);
+    setSelectedFace(null);
+    setDrawFace(false);
   }
 
   useEffect(() => {
@@ -105,6 +115,20 @@ export function Viewer({
       cancelled = true;
     };
   }, [picture, libraryVersion]);
+
+  useEffect(() => {
+    if (!pictureId) return;
+    let cancelled = false;
+    api
+      .pictureFaces(pictureId)
+      .then((loaded) => {
+        if (!cancelled) setFaces(loaded);
+      })
+      .catch((error: unknown) => console.error("[faces]", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [pictureId, libraryVersion]);
 
   const zoomFor = (id: string): Zoom => (linked ? shared : (own[id] ?? FIT));
   const setZoomFor = (id: string, zoom: Zoom) => {
@@ -222,6 +246,12 @@ export function Viewer({
             {t("version-add")}
           </button>
           <button
+            className={drawFace ? "primary" : ""}
+            onClick={() => setDrawFace((value) => !value)}
+          >
+            {t("people-add-face")}
+          </button>
+          <button
             className={detailsOpen ? "primary" : ""}
             onClick={() => setDetailsOpen((value) => !value)}
           >
@@ -241,6 +271,17 @@ export function Viewer({
               magnifier={magnifier}
               fraction={fraction}
               onFraction={setFraction}
+              faces={faces.filter((face) => face.versionId === active.id)}
+              selectedFace={selectedFace}
+              onSelectFace={setSelectedFace}
+              draw={drawFace}
+              onBox={(box) =>
+                void runFace(async () => {
+                  await api.addManualFace(active.id, box.x, box.y, box.width, box.height);
+                  setDrawFace(false);
+                  refresh();
+                })
+              }
             />
           )}
           {showCompare && mode === "side" && (
@@ -306,7 +347,17 @@ export function Viewer({
           }}
         />
       )}
-      <p className="viewer-hint muted">{t("viewer-keys")}</p>
+      <FaceBar
+        face={faces.find((face) => face.id === selectedFace) ?? null}
+        busy={faceBusy}
+        error={faceError}
+        onOpenPerson={(id) => {
+          onOpenPerson(id);
+          onClose();
+        }}
+        onChanged={refresh}
+      />
+      <p className="viewer-hint muted">{drawFace ? t("people-add-face-hint") : t("viewer-keys")}</p>
     </div>
   );
 }
@@ -326,6 +377,11 @@ function ZoomPane({
   magnifier,
   fraction,
   onFraction,
+  faces = [],
+  selectedFace = null,
+  onSelectFace,
+  draw = false,
+  onBox,
 }: {
   src: string;
   zoom: Zoom;
@@ -333,14 +389,32 @@ function ZoomPane({
   magnifier: boolean;
   fraction: { x: number; y: number } | null;
   onFraction: (fraction: { x: number; y: number } | null) => void;
+  faces?: FaceView[];
+  selectedFace?: string | null;
+  onSelectFace?: (id: string) => void;
+  draw?: boolean;
+  onBox?: (box: { x: number; y: number; width: number; height: number }) => void;
 }) {
   const pane = useRef<HTMLDivElement>(null);
+  const [natural, setNatural] = useState({ w: 1, h: 1 });
+  const [paneSize, setPaneSize] = useState({ w: 1, h: 1 });
+  const drawStart = useRef<{ x: number; y: number } | null>(null);
   const zoomRef = useRef(zoom);
   const onZoomRef = useRef(onZoom);
   useEffect(() => {
     zoomRef.current = zoom;
     onZoomRef.current = onZoom;
   }, [onZoom, zoom]);
+
+  useEffect(() => {
+    const element = pane.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setPaneSize({ w: entry.contentRect.width, h: entry.contentRect.height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     const element = pane.current;
@@ -363,7 +437,31 @@ function ZoomPane({
     return () => element.removeEventListener("wheel", onWheel);
   }, []);
 
+  const imageFraction = (event: {
+    clientX: number;
+    clientY: number;
+    currentTarget: HTMLDivElement;
+  }) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const localX = event.clientX - rect.left;
+    const localY = event.clientY - rect.top;
+    const fitted = fittedRect(rect.width, rect.height, natural.w, natural.h);
+    const centerX = rect.width / 2;
+    const centerY = rect.height / 2;
+    const px = (localX - zoom.x - centerX) / zoom.scale + centerX;
+    const py = (localY - zoom.y - centerY) / zoom.scale + centerY;
+    return { x: (px - fitted.x) / fitted.w, y: (py - fitted.y) / fitted.h, fitted };
+  };
+
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (draw && onBox) {
+      const point = imageFraction(event);
+      if (point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1) {
+        drawStart.current = { x: point.x, y: point.y };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      return;
+    }
     const startX = event.clientX;
     const startY = event.clientY;
     const origin = zoomRef.current;
@@ -377,6 +475,18 @@ function ZoomPane({
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const start = drawStart.current;
+    drawStart.current = null;
+    if (!start || !onBox) return;
+    const point = imageFraction(event);
+    const x = Math.min(start.x, point.x);
+    const y = Math.min(start.y, point.y);
+    const width = Math.abs(point.x - start.x);
+    const height = Math.abs(point.y - start.y);
+    if (width > 0.02 && height > 0.02) onBox({ x, y, width, height });
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -406,15 +516,181 @@ function ZoomPane({
       ref={pane}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
       onPointerLeave={() => onFraction(null)}
     >
       <img
         src={src}
         alt=""
         draggable={false}
+        onLoad={(event) =>
+          setNatural({
+            w: event.currentTarget.naturalWidth || 1,
+            h: event.currentTarget.naturalHeight || 1,
+          })
+        }
         style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
       />
+      <FaceLayer
+        faces={faces}
+        selectedFace={selectedFace}
+        pane={paneSize}
+        natural={natural}
+        zoom={zoom}
+        onSelectFace={onSelectFace}
+      />
       {magnifier && fraction && <Loupe src={src} fraction={fraction} />}
+    </div>
+  );
+}
+
+function FaceLayer({
+  faces,
+  selectedFace,
+  pane,
+  natural,
+  zoom,
+  onSelectFace,
+}: {
+  faces: FaceView[];
+  selectedFace: string | null;
+  pane: { w: number; h: number };
+  natural: { w: number; h: number };
+  zoom: Zoom;
+  onSelectFace?: (id: string) => void;
+}) {
+  if (faces.length === 0 || pane.w < 2) return null;
+  const fitted = fittedRect(pane.w, pane.h, natural.w, natural.h);
+  return (
+    <div
+      className="face-layer"
+      style={{ transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` }}
+    >
+      {faces.map((face) => (
+        <button
+          key={face.id}
+          type="button"
+          className={face.id === selectedFace ? "face-box selected" : `face-box ${face.status}`}
+          style={{
+            left: fitted.x + face.x * fitted.w,
+            top: fitted.y + face.y * fitted.h,
+            width: Math.max(face.width * fitted.w, 12),
+            height: Math.max(face.height * fitted.h, 12),
+          }}
+          title={face.personName ?? undefined}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => onSelectFace?.(face.id)}
+        >
+          {face.personName && <span className="face-label">{face.personName}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FaceBar({
+  face,
+  error,
+  onOpenPerson,
+  onChanged,
+}: {
+  face: FaceView | null;
+  busy: boolean;
+  error: CommandError | null;
+  onOpenPerson: (id: string) => void;
+  onChanged: () => void;
+}) {
+  const t = useT();
+  const { run, busy } = useAction();
+  const [name, setName] = useState("");
+  const faceId = face?.id ?? "";
+  const [namedFor, setNamedFor] = useState(faceId);
+  if (namedFor !== faceId) {
+    setNamedFor(faceId);
+    setName("");
+  }
+  if (error) return <ErrorText error={error} />;
+  if (!face) return null;
+  const act = (work: () => Promise<unknown>) => () =>
+    void run(async () => {
+      await work();
+      onChanged();
+    });
+  const nameFace = () =>
+    run(async () => {
+      const typed = name.trim();
+      if (!typed) return;
+      const listed = await api.listPeople();
+      const existing = listed.items.find(
+        (person) => person.displayName.toLocaleLowerCase() === typed.toLocaleLowerCase(),
+      );
+      const person =
+        existing ??
+        (await api.savePerson(null, {
+          displayName: typed,
+          givenName: null,
+          familyName: null,
+          maidenName: null,
+          nicknames: [],
+          gender: null,
+          birth: null,
+          birthPlace: null,
+          death: null,
+          deathPlace: null,
+          notes: null,
+        }));
+      await api.confirmFace(face.id, person.id);
+      setName("");
+      onChanged();
+    });
+  return (
+    <div className="viewer-toolbar">
+      <span>{face.personName ?? t("people-unknown")}</span>
+      {face.status !== "confirmed" &&
+        face.candidates.map((candidate) => (
+          <button
+            key={candidate.personId}
+            className="primary"
+            disabled={busy}
+            onClick={act(() => api.confirmFace(face.id, candidate.personId))}
+          >
+            {candidate.name}
+          </button>
+        ))}
+      {face.status === "suggested" && (
+        <button disabled={busy} onClick={act(() => api.rejectFace(face.id))}>
+          {t("people-reject")}
+        </button>
+      )}
+      {face.status === "confirmed" && face.personId && (
+        <>
+          <button disabled={busy} onClick={act(() => api.clearFace(face.id))}>
+            {t("people-clear")}
+          </button>
+          <button onClick={() => onOpenPerson(face.personId!)}>{t("people-open")}</button>
+        </>
+      )}
+      <button disabled={busy} onClick={act(() => api.removeFace(face.id))}>
+        {t("people-remove")}
+      </button>
+      {face.status !== "confirmed" && (
+        <form
+          className="field-row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void nameFace();
+          }}
+        >
+          <input
+            value={name}
+            placeholder={t("people-name-cluster")}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button className="primary" disabled={busy || !name.trim()}>
+            {t("people-save")}
+          </button>
+        </form>
+      )}
     </div>
   );
 }

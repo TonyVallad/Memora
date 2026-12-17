@@ -100,6 +100,65 @@ const MIGRATIONS: &[&str] = &[
         distance    INTEGER NOT NULL,
         PRIMARY KEY (picture_id, other_id)
     );",
+    // 5: people, detected faces, rejected suggestions
+    "CREATE TABLE person (
+        id                TEXT PRIMARY KEY NOT NULL,
+        display_name      TEXT NOT NULL,
+        given_name        TEXT,
+        family_name       TEXT,
+        maiden_name       TEXT,
+        nicknames         TEXT NOT NULL DEFAULT '[]',
+        gender            TEXT,
+        birth_precision   TEXT,
+        birth_year        INTEGER,
+        birth_month       INTEGER,
+        birth_day         INTEGER,
+        birth_place       TEXT,
+        death_precision   TEXT,
+        death_year        INTEGER,
+        death_month       INTEGER,
+        death_day         INTEGER,
+        death_place       TEXT,
+        notes             TEXT,
+        profile_face_id   TEXT,
+        created_at        INTEGER NOT NULL
+    );
+
+    CREATE TABLE face (
+        id           TEXT PRIMARY KEY NOT NULL,
+        picture_id   TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        version_id   TEXT NOT NULL REFERENCES version(id) ON DELETE CASCADE,
+        x            REAL NOT NULL,
+        y            REAL NOT NULL,
+        width        REAL NOT NULL,
+        height       REAL NOT NULL,
+        score        REAL,
+        embedding    BLOB,
+        person_id    TEXT REFERENCES person(id) ON DELETE SET NULL,
+        status       TEXT NOT NULL,
+        confidence   REAL,
+        source       TEXT NOT NULL,
+        created_at   INTEGER NOT NULL
+    );
+    CREATE INDEX face_picture ON face(picture_id);
+    CREATE INDEX face_person ON face(person_id);
+    CREATE INDEX face_version ON face(version_id);
+
+    CREATE TABLE face_candidate (
+        face_id    TEXT NOT NULL REFERENCES face(id) ON DELETE CASCADE,
+        person_id  TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        score      REAL NOT NULL,
+        PRIMARY KEY (face_id, person_id)
+    );
+
+    CREATE TABLE suggestion_rejection (
+        id          TEXT PRIMARY KEY NOT NULL,
+        person_id   TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        embedding   BLOB NOT NULL
+    );
+
+    ALTER TABLE version ADD COLUMN faces_scanned INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE user_profile ADD COLUMN me_person_id TEXT REFERENCES person(id) ON DELETE SET NULL;",
 ];
 
 pub fn schema_version() -> u32 {

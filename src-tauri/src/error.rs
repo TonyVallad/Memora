@@ -16,6 +16,11 @@ pub enum CommandError {
     ImportRunning,
     ImportSourceInsideLibrary { path: String },
     RescanRunning,
+    FaceScanRunning,
+    PersonNotFound,
+    FaceNotFound,
+    InvalidPersonName,
+    InvalidFaceBox,
     PictureNotFound,
     EventNotFound,
     EventFolderTaken { folder: String },
@@ -53,6 +58,10 @@ impl From<CoreError> for CommandError {
             CoreError::ImageAlreadyInLibrary => Self::ImageAlreadyInLibrary,
             CoreError::InvalidVersionKind => Self::InvalidVersionKind,
             CoreError::UnsupportedPicture(_) => Self::UnsupportedPicture,
+            CoreError::PersonNotFound(_) => Self::PersonNotFound,
+            CoreError::FaceNotFound(_) => Self::FaceNotFound,
+            CoreError::InvalidPersonName => Self::InvalidPersonName,
+            CoreError::InvalidFaceBox => Self::InvalidFaceBox,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

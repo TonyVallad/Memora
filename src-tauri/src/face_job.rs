@@ -1,0 +1,166 @@
+//! Finds faces in the background and reports progress to the UI.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use memora_core::faces::{self, DETECT_MIN_SCORE, NMS_THRESHOLD};
+use memora_core::people;
+use memora_core::settings;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
+
+use crate::error::{CommandError, CommandResult};
+use crate::import_job::ImportJobs;
+use crate::rescan_job::{RescanJobs, ensure_idle};
+use crate::state::AppState;
+
+pub const PROGRESS_EVENT: &str = "face-scan-progress";
+pub const FINISHED_EVENT: &str = "face-scan-finished";
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+pub fn is_face_scan_running() -> bool {
+    RUNNING.load(Ordering::Relaxed)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceScanProgress {
+    pub total: u32,
+    pub processed: u32,
+}
+
+#[derive(Default)]
+pub struct FaceJobs {
+    progress: Arc<Mutex<Option<FaceScanProgress>>>,
+    cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
+}
+
+struct RunningGuard;
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        RUNNING.store(false, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+pub fn start_face_scan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    faces: State<'_, FaceJobs>,
+) -> CommandResult<()> {
+    ensure_idle(&imports, &rescans)?;
+    if is_face_scan_running() {
+        return Err(CommandError::FaceScanRunning);
+    }
+    let access = state.lock().library_access()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = faces.progress.clone();
+    let cancel_slot = faces.cancel.clone();
+    RUNNING.store(true, Ordering::Relaxed);
+    *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+    *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(FaceScanProgress {
+        total: 0,
+        processed: 0,
+    });
+
+    std::thread::Builder::new()
+        .name("face-scan".into())
+        .spawn(move || {
+            let _guard = RunningGuard;
+            let result = run(&app, &access.root, &access.conn, &cancel, |update| {
+                *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(update.clone());
+            });
+            if let Err(error) = &result {
+                tracing::error!(?error, "face scan failed");
+            }
+            *progress.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let _ = app.emit(FINISHED_EVENT, &result);
+        })
+        .map_err(|error| {
+            RUNNING.store(false, Ordering::Relaxed);
+            CommandError::internal(error)
+        })?;
+    Ok(())
+}
+
+fn run(
+    app: &AppHandle,
+    root: &std::path::Path,
+    conn: &memora_core::Connection,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(&FaceScanProgress),
+) -> CommandResult<()> {
+    let threshold = settings::face_match_threshold(conn)?;
+    let seed = settings::face_cluster_seed(conn)?;
+    let pending = people::pending_versions(conn)?;
+    tracing::info!(
+        versions = pending.len(),
+        model_detector = "yunet-2023mar",
+        model_recognizer = "sface-2021dec",
+        detect_min_score = DETECT_MIN_SCORE,
+        nms = NMS_THRESHOLD,
+        match_threshold = threshold,
+        cluster_seed = seed,
+        "face scan started"
+    );
+    let progress = FaceScanProgress {
+        total: pending.len() as u32,
+        processed: 0,
+    };
+    report(&progress);
+    let _ = app.emit(PROGRESS_EVENT, &progress);
+    let mut last_emit = Instant::now();
+    for (index, version) in pending.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            tracing::info!(processed = index, "face scan cancelled");
+            break;
+        }
+        let adopted = faces::scan_version(root, conn, version)?;
+        if adopted {
+            people::write_picture_people(root, conn, version.picture_id)?;
+        }
+        let progress = FaceScanProgress {
+            total: pending.len() as u32,
+            processed: (index + 1) as u32,
+        };
+        report(&progress);
+        if last_emit.elapsed() >= PROGRESS_INTERVAL || index + 1 == pending.len() {
+            let _ = app.emit(PROGRESS_EVENT, &progress);
+            last_emit = Instant::now();
+        }
+    }
+    tracing::info!("face scan finished");
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_face_scan(faces: State<'_, FaceJobs>) {
+    if let Some(cancel) = faces
+        .cancel
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+    {
+        cancel.store(true, Ordering::Relaxed);
+        tracing::info!("face scan cancellation requested");
+    }
+}
+
+#[tauri::command]
+pub fn get_face_scan_progress(faces: State<'_, FaceJobs>) -> Option<FaceScanProgress> {
+    if !is_face_scan_running() {
+        return None;
+    }
+    faces
+        .progress
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}

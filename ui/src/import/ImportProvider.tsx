@@ -20,6 +20,10 @@ import {
   type ImportFinished,
   type ImportProgress,
   type ImportSummary,
+  FACE_SCAN_FINISHED_EVENT,
+  FACE_SCAN_PROGRESS_EVENT,
+  type FaceScanFinished,
+  type FaceScanProgress,
   type RescanFinished,
   type RescanProgress,
   type RescanSummary,
@@ -50,6 +54,16 @@ interface ImportState {
   /** Tells views to reload (after an edit). */
   refresh: () => void;
   rescan: RescanState;
+  faces: FaceScanState;
+}
+
+interface FaceScanState {
+  progress: FaceScanProgress | null;
+  error: CommandError | null;
+  start: () => Promise<void>;
+  /** Starts a scan when pictures have not been looked at yet. */
+  startIfPending: () => Promise<void>;
+  cancel: () => Promise<void>;
 }
 
 const ImportContext = createContext<ImportState | null>(null);
@@ -82,6 +96,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [libraryVersion, setLibraryVersion] = useState(0);
   const refresh = useCallback(() => setLibraryVersion((v) => v + 1), []);
   const rescan = useRescan(refresh);
+  const faces = useFaceScan(refresh);
 
   useEffect(() => {
     void api.getImportProgress().then((p) => {
@@ -97,10 +112,12 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     (result: ImportFinished) => {
       setProgress(null);
       refresh();
-      if ("Ok" in result) setSummary(result.Ok);
-      else setError(result.Err);
+      if ("Ok" in result) {
+        setSummary(result.Ok);
+        void faces.startIfPending();
+      } else setError(result.Err);
     },
-    [refresh],
+    [refresh, faces],
   );
 
   useTauriEvent(IMPORT_PROGRESS_EVENT, onProgress);
@@ -132,7 +149,18 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
   return (
     <ImportContext
-      value={{ progress, summary, error, libraryVersion, start, cancel, dismiss, refresh, rescan }}
+      value={{
+        progress,
+        summary,
+        error,
+        libraryVersion,
+        start,
+        cancel,
+        dismiss,
+        refresh,
+        rescan,
+        faces,
+      }}
     >
       {children}
     </ImportContext>
@@ -158,8 +186,15 @@ function useRescan(onFinished: () => void): RescanState {
     (result: RescanFinished) => {
       setProgress(null);
       onFinished();
-      if ("Ok" in result) setSummary(result.Ok);
-      else setError(result.Err);
+      if ("Ok" in result) {
+        setSummary(result.Ok);
+        void api
+          .unscannedFaces()
+          .then((count) => {
+            if (count > 0) return api.startFaceScan();
+          })
+          .catch((e: unknown) => console.error("[face scan]", e));
+      } else setError(result.Err);
     },
     [onFinished],
   );
@@ -192,6 +227,55 @@ function useRescan(onFinished: () => void): RescanState {
   return useMemo(
     () => ({ progress, summary, error, start, cancel, dismiss }),
     [progress, summary, error, start, cancel, dismiss],
+  );
+}
+
+function useFaceScan(onFinished: () => void): FaceScanState {
+  const [progress, setProgress] = useState<FaceScanProgress | null>(null);
+  const [error, setError] = useState<CommandError | null>(null);
+
+  useEffect(() => {
+    void api.getFaceScanProgress().then((current) => {
+      if (current) setProgress(current);
+    });
+  }, []);
+
+  const handleProgress = useCallback((next: FaceScanProgress) => setProgress(next), []);
+  const handleFinished = useCallback(
+    (result: FaceScanFinished) => {
+      setProgress(null);
+      onFinished();
+      if ("Err" in result) setError(result.Err);
+    },
+    [onFinished],
+  );
+  useTauriEvent(FACE_SCAN_PROGRESS_EVENT, handleProgress);
+  useTauriEvent(FACE_SCAN_FINISHED_EVENT, handleFinished);
+
+  const start = useCallback(async () => {
+    setError(null);
+    setProgress((current) => current ?? { total: 0, processed: 0 });
+    try {
+      await api.startFaceScan();
+    } catch (e) {
+      const commandError = asCommandError(e);
+      setError(commandError);
+      if (commandError.kind !== "faceScanRunning") setProgress(null);
+    }
+  }, []);
+
+  const startIfPending = useCallback(async () => {
+    const count = await api.unscannedFaces();
+    if (count > 0) await start();
+  }, [start]);
+
+  const cancel = useCallback(async () => {
+    await api.cancelFaceScan();
+  }, []);
+
+  return useMemo(
+    () => ({ progress, error, start, startIfPending, cancel }),
+    [progress, error, start, startIfPending, cancel],
   );
 }
 

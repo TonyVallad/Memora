@@ -241,3 +241,69 @@ error-picture-has-several-versions = Cette photo a déjà plusieurs versions, el
 error-image-already-in-library = Cette photo est déjà dans la photothèque.
 error-invalid-version-kind = Choisissez un type de version autre qu'original.
 error-unsupported-picture = Ce fichier n'est pas une photo prise en charge.
+error-face-scan-running = Memora cherche encore des visages.
+error-person-not-found = Cette personne n'est plus dans la photothèque.
+error-face-not-found = Ce visage n'est plus dans la photo.
+error-invalid-person-name = Saisissez un nom d'au plus 80 caractères.
+error-invalid-face-box = Tracez le cadre à l'intérieur de la photo.
+people-empty = Personne n'est encore dans la photothèque. Les visages nommés apparaissent ici.
+people-review = Suggestions
+people-review-empty = Aucune suggestion à vérifier.
+people-clusters = Visages semblables
+people-clusters-empty = Aucun groupe de visages semblables sans nom.
+people-pictures = { $count ->
+    [one] { $count } photo
+   *[other] { $count } photos
+}
+people-new = Nouvelle personne
+people-back = Toutes les personnes
+people-save = Enregistrer
+people-delete = Supprimer cette personne
+people-delete-confirm = Supprimer { $name } ? Ses visages restent dans les photos, sans nom.
+people-display-name = Nom
+people-given = Prénom
+people-family = Nom de famille
+people-maiden = Nom de jeune fille
+people-nicknames = Surnoms, séparés par des virgules
+people-gender = Genre
+people-gender-none = Non renseigné
+people-gender-female = Femme
+people-gender-male = Homme
+people-gender-other = Autre
+people-birth = Naissance
+people-death = Décès
+people-year = Année
+people-month = Mois
+people-day = Jour
+people-place = Lieu
+people-notes = Notes
+people-me = C'est moi
+people-me-clear = Ce n'est pas moi
+people-crops = Visages recadrés
+people-full = Photos entières
+people-profile-face = Utiliser comme photo de profil
+people-unknown = Sans nom
+people-confirm = Oui, cette personne
+people-reject = Pas cette personne
+people-remove = Retirer le visage
+people-clear = Retirer le nom
+people-open = Ouvrir
+people-name-cluster = Nom pour ces visages
+people-add-face = Dessiner un visage
+people-add-face-hint = Faites glisser un cadre autour du visage.
+people-attention-unknown = { $count ->
+    [one] { $count } visage n'a pas de nom
+   *[other] { $count } visages n'ont pas de nom
+}
+people-attention-suggested = { $count ->
+    [one] { $count } suggestion à vérifier
+   *[other] { $count } suggestions à vérifier
+}
+people-attention-open = Vérifier
+settings-faces = Visages
+settings-faces-threshold = Degré de certitude d'une suggestion
+settings-faces-seed = Graine de regroupement
+settings-faces-hint = Les visages sont reconnus sur cet ordinateur. Rien n'est envoyé ailleurs.
+settings-faces-find = Chercher les visages
+face-scan-running = Recherche de visages ({ $processed } / { $total })
+face-scan-cancel = Arrêter
