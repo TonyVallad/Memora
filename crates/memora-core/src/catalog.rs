@@ -405,6 +405,31 @@ pub fn update_picture_fields(conn: &Connection, id: Uuid, fields: &WritableMetad
     Ok(())
 }
 
+pub fn location_precision(conn: &Connection, id: Uuid) -> Result<Option<String>> {
+    match conn
+        .query_row(
+            "SELECT location_precision FROM picture WHERE id = ?1",
+            params![id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        Some(value) => Ok(value),
+        None => Err(CoreError::PictureNotFound(id)),
+    }
+}
+
+pub fn set_location_precision(conn: &Connection, id: Uuid, precision: Option<&str>) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE picture SET location_precision = ?2 WHERE id = ?1",
+        params![id.to_string(), precision],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::PictureNotFound(id));
+    }
+    Ok(())
+}
+
 pub fn update_camera(
     conn: &Connection,
     id: Uuid,
@@ -485,6 +510,80 @@ pub fn event_id_by_folder(conn: &Connection, folder: &str) -> Result<Option<Uuid
         )
         .optional()?;
     Ok(id.map(|id| parse_uuid(&id)).transpose()?)
+}
+
+/// A location stored on the event itself. `None` clears it.
+pub struct EventPlace<'a> {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub precision: &'a str,
+    pub place: &'a PlaceName,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventPlaceRow {
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub precision: Option<String>,
+    pub place: PlaceName,
+}
+
+pub fn event_place(conn: &Connection, id: Uuid) -> Result<EventPlaceRow> {
+    conn.query_row(
+        "SELECT latitude, longitude, location_precision, place_location, place_city, place_region,
+                place_country
+         FROM event WHERE id = ?1",
+        params![id.to_string()],
+        |row| {
+            Ok(EventPlaceRow {
+                latitude: row.get(0)?,
+                longitude: row.get(1)?,
+                precision: row.get(2)?,
+                place: PlaceName {
+                    location: row.get(3)?,
+                    city: row.get(4)?,
+                    region: row.get(5)?,
+                    country: row.get(6)?,
+                },
+            })
+        },
+    )
+    .optional()?
+    .ok_or(CoreError::EventNotFound(id))
+}
+
+pub fn set_event_place(conn: &Connection, id: Uuid, place: Option<EventPlace<'_>>) -> Result<()> {
+    let (latitude, longitude, precision, location, city, region, country) = match place {
+        Some(place) => (
+            Some(place.latitude),
+            Some(place.longitude),
+            Some(place.precision),
+            place.place.location.as_deref(),
+            place.place.city.as_deref(),
+            place.place.region.as_deref(),
+            place.place.country.as_deref(),
+        ),
+        None => (None, None, None, None, None, None, None),
+    };
+    let changed = conn.execute(
+        "UPDATE event SET latitude = ?2, longitude = ?3, location_precision = ?4,
+                place_location = ?5, place_city = ?6, place_region = ?7, place_country = ?8
+         WHERE id = ?1",
+        params![
+            id.to_string(),
+            latitude,
+            longitude,
+            precision,
+            location,
+            city,
+            region,
+            country
+        ],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::EventNotFound(id));
+    }
+    Ok(())
 }
 
 pub fn event_picture_ids(conn: &Connection, event_id: Uuid) -> Result<Vec<Uuid>> {

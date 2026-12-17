@@ -106,6 +106,7 @@ function FaceSettingsForm() {
   const t = useT();
   const [threshold, setThreshold] = useState("");
   const [seed, setSeed] = useState("");
+  const [margin, setMargin] = useState("");
   const { run, error, busy } = useAction();
 
   useEffect(() => {
@@ -113,6 +114,7 @@ function FaceSettingsForm() {
       const value = await api.getFaceSettings();
       setThreshold(String(value.matchThreshold));
       setSeed(String(value.clusterSeed));
+      setMargin(String(value.cropMargin));
     });
   }, [run]);
 
@@ -126,6 +128,11 @@ function FaceSettingsForm() {
         <span>{t("settings-faces-seed")}</span>
         <input value={seed} onChange={(event) => setSeed(event.target.value)} />
       </label>
+      <label className="field">
+        <span>{t("settings-faces-margin")}</span>
+        <input value={margin} onChange={(event) => setMargin(event.target.value)} />
+        <span className="muted">{t("settings-faces-margin-hint")}</span>
+      </label>
       <button
         disabled={busy}
         onClick={() =>
@@ -133,6 +140,7 @@ function FaceSettingsForm() {
             await api.setFaceSettings({
               matchThreshold: Number(threshold),
               clusterSeed: Number(seed),
+              cropMargin: Number(margin),
             });
           })
         }

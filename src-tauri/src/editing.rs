@@ -8,10 +8,11 @@ use memora_core::editing::{self, BulkEditSummary, EventChange, EventEditResult, 
 use memora_core::rescan::{self, LibraryChanges};
 use memora_core::settings::{self, MetadataWriting};
 use memora_core::versions::{self, VersionFile, VersionKind};
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
+use crate::file_job::{self, FileJobs};
 use crate::import_job::ImportJobs;
 use crate::rescan_job::{RescanJobs, ensure_idle};
 use crate::state::{AppState, LibraryAccess};
@@ -24,45 +25,60 @@ pub fn get_picture_details(state: State<'_, AppState>, id: Uuid) -> CommandResul
 
 #[tauri::command]
 pub async fn edit_picture(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     id: Uuid,
     patch: MetadataPatch,
 ) -> CommandResult<PictureDetails> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        editing::edit_picture(&a.root, &mut a.conn, id, &patch)
+        file_job::run(&app, &writes, "metadata", || {
+            editing::edit_picture(&a.root, &mut a.conn, id, &patch)
+        })
     })
     .await
 }
 
 #[tauri::command]
 pub async fn edit_event_pictures(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     event_id: Uuid,
     patch: MetadataPatch,
 ) -> CommandResult<BulkEditSummary> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        editing::edit_event_pictures(&a.root, &mut a.conn, event_id, &patch)
+        file_job::run(&app, &writes, "metadata", || {
+            editing::edit_event_pictures(&a.root, &mut a.conn, event_id, &patch)
+        })
     })
     .await
 }
 
 #[tauri::command]
 pub async fn edit_event(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     event_id: Uuid,
     change: EventChange,
 ) -> CommandResult<EventEditResult> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        editing::edit_event(&a.root, &mut a.conn, event_id, &change)
+        file_job::run(&app, &writes, "metadata", || {
+            editing::edit_event(&a.root, &mut a.conn, event_id, &change)
+        })
     })
     .await
 }
@@ -214,7 +230,7 @@ pub async fn check_library_changes(state: State<'_, AppState>) -> CommandResult<
     run_blocking(access, |a| rescan::check_library_changes(&a.root, &a.conn)).await
 }
 
-fn prepare(
+pub(crate) fn prepare(
     state: &AppState,
     imports: &ImportJobs,
     rescans: &RescanJobs,
@@ -223,7 +239,7 @@ fn prepare(
     state.lock().library_access()
 }
 
-async fn run_blocking<T: Send + 'static>(
+pub(crate) async fn run_blocking<T: Send + 'static>(
     mut access: LibraryAccess,
     work: impl FnOnce(&mut LibraryAccess) -> memora_core::Result<T> + Send + 'static,
 ) -> CommandResult<T> {

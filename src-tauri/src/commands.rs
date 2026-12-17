@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use memora_core::library::{self, FolderInspection};
 use memora_core::lock::LockOwner;
-use memora_core::profiles::{self, Language, Theme, UserProfile};
+use memora_core::profiles::{self, Language, MapStyle, Theme, UserProfile};
 use memora_core::{CoreError, Library};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -154,6 +154,34 @@ pub fn set_profile_theme(
 ) -> CommandResult<UserProfile> {
     let inner = state.lock();
     Ok(profiles::set_theme(inner.library()?.conn(), id, theme)?)
+}
+
+#[tauri::command]
+pub fn set_profile_map_style(
+    state: State<'_, AppState>,
+    id: Uuid,
+    map_style: MapStyle,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_map_style(
+        inner.library()?.conn(),
+        id,
+        map_style,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_profile_map_strip_height(
+    state: State<'_, AppState>,
+    id: Uuid,
+    height: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_map_strip_height(
+        inner.library()?.conn(),
+        id,
+        height,
+    )?)
 }
 
 /// Lets the UI load thumbnails and the pictures themselves through the asset protocol.

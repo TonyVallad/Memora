@@ -52,10 +52,19 @@ function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 interface GalleryProps {
   libraryPath: string;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
-  onOpenPerson: (id: string) => void;
+  onOpenPerson: (id: string, pictureId: string) => void;
+  /** Picture to show again after closing a profile that was opened from the viewer. */
+  reopenPictureId: string | null;
+  onReopenHandled: () => void;
 }
 
-export function GallerySection({ libraryPath, registerVersionDrop, onOpenPerson }: GalleryProps) {
+export function GallerySection({
+  libraryPath,
+  registerVersionDrop,
+  onOpenPerson,
+  reopenPictureId,
+  onReopenHandled,
+}: GalleryProps) {
   const t = useT();
   const { libraryVersion } = useImport();
   const [view, setView] = useState<GalleryView | null>(null);
@@ -74,6 +83,8 @@ export function GallerySection({ libraryPath, registerVersionDrop, onOpenPerson 
       libraryPath={libraryPath}
       registerVersionDrop={registerVersionDrop}
       onOpenPerson={onOpenPerson}
+      reopenPictureId={reopenPictureId}
+      onReopenHandled={onReopenHandled}
     />
   );
 }
@@ -85,11 +96,18 @@ function GalleryWithPanel({
   libraryPath,
   registerVersionDrop,
   onOpenPerson,
+  reopenPictureId,
+  onReopenHandled,
 }: GalleryProps & { view: GalleryView }) {
   const [selection, setSelection] = useState<Selection>(null);
-  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
-  const close = () => setSelection(null);
   const pictures = view.events.flatMap((event) => event.pictures);
+  const reopenIndex = reopenPictureId
+    ? pictures.findIndex((picture) => picture.id === reopenPictureId)
+    : -1;
+  const [viewerIndex, setViewerIndex] = useState<number | null>(
+    reopenIndex >= 0 ? reopenIndex : null,
+  );
+  const close = () => setSelection(null);
   const selectedEvent =
     selection?.kind === "event" ? view.events.find((e) => e.id === selection.id) : undefined;
 
@@ -112,8 +130,14 @@ function GalleryWithPanel({
           thumbnailsDir={view.thumbnailsDir}
           libraryPath={libraryPath}
           registerVersionDrop={registerVersionDrop}
-          onOpenPerson={onOpenPerson}
-          onClose={() => setViewerIndex(null)}
+          onOpenPerson={(id) => {
+            const picture = pictures[viewerIndex ?? -1];
+            if (picture) onOpenPerson(id, picture.id);
+          }}
+          onClose={() => {
+            setViewerIndex(null);
+            onReopenHandled();
+          }}
         />
       )}
       {selection?.kind === "event" && selectedEvent && (

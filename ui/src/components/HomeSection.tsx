@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 
-import { api, type Attention, type LibraryChanges, type RecentView } from "../api";
+import { api, type LibraryChanges, type RecentView } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { FaceAttention } from "./FaceStatus";
 import { NearDuplicates } from "./NearDuplicates";
 import { RescanStatus } from "./RescanStatus";
 import { Thumbnail } from "./Thumbnail";
@@ -31,8 +32,7 @@ export function HomeSection({
   return (
     <div className="home">
       <OutsideChanges />
-      <NeedsAttention onPeople={onPeople} />
-      <FaceScanStatus />
+      <FaceAttention onReview={onPeople} />
       <NearDuplicates />
       {view.total === 0 ? (
         <div className="empty-state">
@@ -54,57 +54,6 @@ export function HomeSection({
           </div>
         </>
       )}
-    </div>
-  );
-}
-
-function NeedsAttention({ onPeople }: { onPeople: () => void }) {
-  const t = useT();
-  const { libraryVersion } = useImport();
-  const [attention, setAttention] = useState<Attention | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    api
-      .faceAttention()
-      .then((value) => {
-        if (!cancelled) setAttention(value);
-      })
-      .catch((error: unknown) => console.error("[faces]", error));
-    return () => {
-      cancelled = true;
-    };
-  }, [libraryVersion]);
-
-  if (!attention || attention.unknown + attention.suggested === 0) return null;
-  return (
-    <div className="banner">
-      <span className="grow">
-        {attention.unknown > 0 && t("people-attention-unknown", { count: attention.unknown })}
-        {attention.unknown > 0 && attention.suggested > 0 && " · "}
-        {attention.suggested > 0 && t("people-attention-suggested", { count: attention.suggested })}
-      </span>
-      <button className="primary" onClick={onPeople}>
-        {t("people-attention-open")}
-      </button>
-    </div>
-  );
-}
-
-function FaceScanStatus() {
-  const t = useT();
-  const { faces } = useImport();
-  if (faces.error) return <ErrorText error={faces.error} />;
-  if (!faces.progress) return null;
-  return (
-    <div className="banner">
-      <span className="grow">
-        {t("face-scan-running", {
-          processed: faces.progress.processed,
-          total: faces.progress.total,
-        })}
-      </span>
-      <button onClick={() => void faces.cancel()}>{t("face-scan-cancel")}</button>
     </div>
   );
 }

@@ -10,6 +10,14 @@ A desktop family photo gallery that connects pictures, people, places and family
 
 Built with Rust, Tauri, React and TypeScript. Windows first, Linux soon after.
 
+## Run
+
+From the repository root:
+
+```
+pnpm dev
+```
+
 ## Status
 
 Early design phase. See the [roadmap](docs/ROADMAP.md).

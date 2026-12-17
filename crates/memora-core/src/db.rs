@@ -159,6 +159,19 @@ const MIGRATIONS: &[&str] = &[
 
     ALTER TABLE version ADD COLUMN faces_scanned INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE user_profile ADD COLUMN me_person_id TEXT REFERENCES person(id) ON DELETE SET NULL;",
+    // 6: how precise a picture's saved location is (exact, city, region, country)
+    "ALTER TABLE picture ADD COLUMN location_precision TEXT;",
+    // 7: an event's own location, and the map style remembered for each profile
+    "ALTER TABLE event ADD COLUMN latitude REAL;
+    ALTER TABLE event ADD COLUMN longitude REAL;
+    ALTER TABLE event ADD COLUMN place_location TEXT;
+    ALTER TABLE event ADD COLUMN place_city TEXT;
+    ALTER TABLE event ADD COLUMN place_region TEXT;
+    ALTER TABLE event ADD COLUMN place_country TEXT;
+    ALTER TABLE event ADD COLUMN location_precision TEXT;
+    ALTER TABLE user_profile ADD COLUMN map_style TEXT NOT NULL DEFAULT 'map';",
+    // 8: height of the picture row under the map, remembered per profile
+    "ALTER TABLE user_profile ADD COLUMN map_strip_height INTEGER NOT NULL DEFAULT 112;",
 ];
 
 pub fn schema_version() -> u32 {

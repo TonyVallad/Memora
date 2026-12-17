@@ -26,6 +26,8 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-invalid-person-name");
     case "invalidFaceBox":
       return l10n.getString("error-invalid-face-box");
+    case "invalidLocation":
+      return l10n.getString("error-invalid-location");
     case "pictureNotFound":
     case "eventNotFound":
       return l10n.getString("error-not-found");

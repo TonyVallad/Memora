@@ -88,6 +88,9 @@ pub enum CoreError {
 
     #[error("that face box is outside the picture")]
     InvalidFaceBox,
+
+    #[error("that point cannot be saved as a location")]
+    InvalidLocation,
 }
 
 impl CoreError {

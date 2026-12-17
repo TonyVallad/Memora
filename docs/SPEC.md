@@ -49,6 +49,7 @@ The home screen is the entry point to all the main areas of the app.
 
 - **Left sidebar** for navigation: Home, Gallery, Albums, Map, People, Family Tree, Import, Settings.
 - **Main content area** that changes with the selected section.
+- **Activity bar**: a thin strip along the bottom of the window while a background job is running, with a short description and a progress bar. It covers import, a library check, writing picture files, and face recognition. Writing picture files is saving or deleting a person (every picture they are in), naming a group of faces, or editing one picture or a whole event. If that overlaps a face scan, the file writing is shown until it finishes, then the scan again. The bar stays up until the job finishes, on every screen except the full-screen picture viewer. Choosing People in the sidebar always opens the list of all people, including from Similar faces or Review.
 - **Right details panel** (collapsible) when a picture is selected: metadata, tagged people, location mini-map, versions, albums.
 
 ### Picture viewer
@@ -115,6 +116,7 @@ Rules:
 - The `.memora` folder lives inside the library, so the **whole library can be backed up or moved as one folder**.
 - When an event's date or label changes, or a picture moves to another event, **Memora renames/moves the folders and files itself**. Characters not allowed in Windows/Linux file names (`: ? * / \ " < > |`) are replaced.
 - Changing an event's date also changes the date of its pictures that were dated like the event (or undated); pictures with their own, different date keep it. Two events can't share a folder: choosing the name and date of an existing event is refused.
+- Planned: an event's date is either one date or a range (a start and an end). Both use the same precision as picture dates (day, month, year, decade, or unknown). The folder is still named after the start. A range does not change the dates stored on the pictures: each picture keeps its own date. Today an event has a single date.
 - When the plain `Undated` folder gets a date, only its own pictures move: labelled undated events inside it (`Undated/Grandma's shoebox`) stay where they are.
 - Changes made to the library folder outside Memora are detected when the Home screen opens (from file sizes and modification dates, so nothing is read) and offered for reconciliation; "Check library folder" in Settings does the same on demand.
 - Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); a new file whose stored picture id already belongs to a picture is added as a version of that picture, and other new files are added to the event of their folder (reusing the picture id stored in the file when that id is free); files that are gone are removed from the library, and events left empty are removed. Deleting the database and rescanning rebuilds the library from the files.
@@ -137,12 +139,12 @@ Whenever possible, information is written **into the picture file itself** using
 Rules:
 
 - **Image pixels are never modified.** Only the metadata block is rewritten, without re-encoding the image, so there is no quality loss.
-- Any change made in Memora (adding a location, tagging or untagging someone, renaming a person) is **written back to the files** affected.
+- Any change made in Memora (adding a location, tagging or untagging someone, renaming a person) is **written back to the files** affected. Rewriting many files shows its progress in the activity bar.
 - For formats where writing inside the file is unsafe or unsupported (for now TIFF, HEIC and RAW), or if a write can't be verified, an **`.xmp` sidecar file** is written next to the picture instead, named after the full file name (`IMG_1234.jpg.xmp`, as digiKam and darktable do). If a sidecar exists, it is kept up to date even when the file itself is written.
 - Metadata written by other software is kept: Memora only replaces the properties it manages.
 - When reading, **XMP takes priority over EXIF** for the date, location and description (XMP can hold partial dates, and it is what Memora and photo software keep up to date), and a sidecar takes priority over the file. Scanners often put the scanning date in EXIF, so XMP `xmp:CreateDate` is not used as a date taken.
 - Marking a picture as undated doesn't delete the camera's EXIF date: Memora writes `memora:DatePrecision="unknown"` in XMP, which hides it.
-- Data that doesn't belong in a picture stays in the database only: genealogy tree, person profiles (birth date, biography…), face recognition data, albums.
+- Data that doesn't belong in a picture stays in the database only: genealogy tree, person profiles (birth date, biography…), face recognition data, people groups, which events a person or group is part of, and albums.
 - Setting (library-wide, shared by all profiles): where edits are saved: "in the picture files" (default), "in .xmp files next to the pictures" for people who prefer never to touch their originals, or "only in Memora" (edits are then lost if the database is rebuilt).
 - The picture id is written into a file the first time the picture is edited or a version is added, not on import (import copies files byte for byte). A later edit of the picture keeps each file's own version kind, tool and notes.
 - Editing can be done on one picture (details panel) or on all pictures of an event at once: only the ticked fields change, keywords can be added and removed without replacing the others.
@@ -155,7 +157,7 @@ Each **picture** is a group of one or more **versions** of the same image.
 - Each version stores: file, type, creation date, source/tool used (e.g. "AI colorization – tool X"), optional notes.
 - One version is marked as the **primary version** and shown in the gallery. The original is always kept, and its image data is never overwritten.
 - The picture's id is the group id. It is written into every version file as `memora:PictureId`, with that file's kind, tool and notes (`memora:VersionKind`, `memora:VersionTool`, `memora:VersionNotes`), so versions can be regrouped after sharing or re-importing.
-- Add a new version by dragging a file onto the open picture or choosing "Add version". The file is copied next to the original; a file that is already in the library, or whose image is already there, is refused. The original version cannot be removed, and removing another version deletes only that library file.
+- Add a new version by dragging a file onto the open picture or choosing "Add version". The file is copied next to the original; a file that is already in the library, or whose image is already there, is refused. The original version cannot be removed on its own, and removing another version deletes only that library file. Deleting the whole picture is a separate action and removes every version (see "Deleting").
 - On import, pictures that look alike (perceptual hash within a small distance) are offered as possible versions. Nothing is linked until you confirm. Linking is only offered when the new picture still has its single original file: that file moves next to the picture you keep.
 - Face tags, location, date and people are **shared across all versions**. Face boxes are mapped onto each version, even when its size or crop is different.
 
@@ -178,14 +180,13 @@ Each **picture** is a group of one or more **versions** of the same image.
 - Interactive map (e.g. OpenStreetMap-based) with **pins for every geotagged picture**.
 - **Clustering**: nearby pins are grouped into a counter bubble that splits apart as you zoom in.
 - Clicking a pin/cluster shows a thumbnail strip of the pictures taken there; clicking a thumbnail opens the viewer.
-- **Scope** of the map:
-  - Whole library.
-  - Current album / selection.
-  - Current search results.
-  - A single person (pictures they appear in), from their profile.
-- **Filters** on the map: date range (timeline slider), people, albums, tags, version type.
-- **Manual geotagging**: drag a picture onto the map, or search for a place name, to set its location. Support approximate locations (city/region level) for old pictures.
-- Reverse geocoding to show readable place names (city, country) from GPS coordinates.
+- Under the map, the pictures whose location falls inside the current view are shown in a row. They share one height and keep their own proportions. The top edge of that row can be dragged to make them taller or shorter, and that height is remembered for the profile. The row stops growing once the map is as short as it can be. Pictures outside the view are not shown there. With the pointer over that row, the mouse wheel scrolls it sideways.
+- **Scope**: the whole library, or one person from their profile (pictures they are tagged in). An album and a search will open this same map once those exist.
+- **Filters**: a year range, with pictures that have no date included or left out, people (a picture of any of the chosen people), one keyword, and a version type. An album filter arrives with albums. The filters sit in a panel on the right of the map. An arrow at the middle of the map's right edge opens and closes that panel.
+- The base map is streets, satellite, dark or grey, chosen from a menu on the map. The choice is remembered for the profile until it is changed again. The count of pictures on the map is shown on the map.
+- Place names come from an offline list of towns and cities of 1,000 people or more: the nearest one, or a search that matches the start of a name. Nothing about a picture is sent away to find the name. Streets are loaded from OpenStreetMap as you pan. Satellite, dark and grey are loaded from Esri.
+- An event's location is set from the event editor, by searching for a place. Precision is exact, city, region or country. Exact keeps the point. City stores the centre of the nearest city. Region and country keep the point and record only that broader place. A place chosen from search is stored at the city's point, and choosing exact for a search is saved as a city. The point where the equator meets the prime meridian cannot be saved, because a reading of 0, 0 is treated as no location. The location is stored on the event, not in the picture files, and it never changes a picture that already has a location. On the map a picture with its own location stays there. A picture with none is shown at its event's location. That borrowed point is not written into the picture, so moving the event location moves only the pictures that were using it.
+- An album will have a location in the same way once albums exist. It is used only for a picture that has no location of its own and whose event has none.
 - Optional: heatmap view, and a "timeline playback" that animates pins by date.
 
 ### Timeline view
@@ -195,7 +196,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 - **Where**: whole gallery, search results, albums (manual and smart), events, and person profiles.
 - **Same view switcher everywhere**: every set of pictures can be shown as **Grid**, **Map** or **Timeline**. The chosen view is remembered per place (for example "person profiles open in timeline") in the user profile's UI state.
 - **Time axis** that zooms from decades down to years, months and days. Zoomed out, it shows how many pictures each period has; zoomed in, it shows thumbnails at their date.
-- **Events** appear as labeled bands over their dates (e.g. "2023-07-01 Holidays in Italy").
+- **Events** appear as labeled bands over their date, or over the whole range when the event has a start and an end (e.g. "2023-07-01 Holidays in Italy").
 - **Approximate dates** are shown spread over their period (a picture dated "1950s" covers the whole decade, "1972" the whole year) with a distinct style, so they aren't mistaken for exact dates.
 - **Undated pictures** are kept in a separate "Undated" tray next to the timeline, from which they can be dragged onto a date to set it.
 - **Selecting a time range** filters the current set (and the map, if shown).
@@ -203,7 +204,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 **In a person profile**, the timeline also shows:
 
-- **Life events** as markers: birth, marriage, children's births, moves, death (from the information recorded on the person and the family tree).
+- **Life events** as markers: birth, marriage, children's births, moves, death (from the person and the family tree), and every event assigned to this person or to a group they belong to. An assigned event is shown even when it has no pictures (a wedding with no photos still appears). Events that do have pictures are shown as well, whether or not this person is tagged in every picture.
 - **The person's age** at the date of each picture, when the birth date is known (e.g. "age 34").
 - The same **face crop / full image toggle** as the profile's picture grid.
 
@@ -231,7 +232,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 - Each detected face is compared to faces that are already identified:
   - **High confidence** → suggest the name (e.g. "Is this Paul?") with confirm / reject buttons.
   - **Low confidence / unknown** → shown as "Unknown person", with a list of the closest matches.
-- Group similar unknown faces into **clusters** so a whole group can be named at once.
+- Group similar unknown faces into **clusters** so a whole group can be named at once. Every face in the group starts selected; clearing one leaves it unnamed. The name fields are nickname, given name, then family name. Choosing a suggested person names the selected faces immediately.
 - Rejected suggestions are remembered so the same wrong suggestion doesn't come back.
 - Confidence threshold configurable in settings.
 - Faces can be tagged manually by drawing a box when detection misses them (e.g. blurry, side profile, old scans).
@@ -241,7 +242,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 - In the viewer, faces are outlined with the name below them.
 - Clicking a **name** opens the person's profile.
-- Clicking an **unnamed face** lets you type a name (autocomplete from existing people) or create a new person.
+- Clicking an **unnamed face** opens a white card with three fields: nickname, given name, then family name. The card sits under the face. If it would be cut off, it moves to the side of the face, then above it, and is kept fully inside the picture. There is no separate name field: the name stored in the picture is the given name and family name. Each field suggests existing people as you type and searches only that field. The suggestion list opens beside the card, so the other fields stay visible. Choosing a suggestion tags that person immediately. Save is for a name you type. A name that is still stored as one string matches its first word as the given name and its last word as the family name. Each suggestion shows that person's face crop and the name as one phrase: `Given name Family name (Nickname)`, with the nickname in bold, or `Given name Family name` when they have no nickname. The same phrase is used everywhere a person is shown.
 - Batch review screen: grid of unconfirmed suggestions to accept/reject quickly.
 - Tags can be changed (assign the face to someone else) or removed at any time. Changes are written to the picture files.
 
@@ -253,7 +254,13 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 Opened by clicking a person's name anywhere in the app (viewer, search, tree, people list).
 
-- **Header**: profile picture (chosen face crop), full name, nicknames, lifespan (e.g. 1921 – 1998).
+- The profile fills the width of the main area. The sidebar stays where it is.
+- **Header**: the chosen face crop and, centered under it, the name as `Given name Family name (Nickname)` with the nickname in bold (or `Given name Family name` when there is no nickname). A close button in the top right returns to the list of people, or to the picture the profile was opened from. The unnamed-face notices are not shown on a profile.
+- **Tabs**:
+  - **Gallery** (first): every picture they are tagged in, across the full width of the profile. Face crops by default, with a toggle for the whole picture. Clicking a picture opens it in the viewer, and closing the viewer returns to the profile. An edit button on the profile photo switches the gallery to choosing mode: click a picture to use it there. If none has been chosen, the first crop is shown.
+  - **Information**: given name, family name, maiden name and nicknames in two columns, then gender. Birth and death are shown as dates (with the place when there is one), each with a button that opens the year, month, day and place fields. Notes, and "This is me". Saving writes the details and updates the picture files.
+  - **People**: others confirmed in the same pictures, each with their face, the same name format, and how many pictures they share (for example `Anthony Vallad (Tony) (3)`).
+- **Lifespan** (e.g. 1921 – 1998) once birth and death are known.
 - **Relationship to me**: e.g. "Your great-grandfather (paternal side)". Hidden if "me" isn't set.
 - **"This is me" button**: sets this person as "me" (or removes it if they already are).
 - **Information recorded**:
@@ -272,7 +279,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Sort by date (oldest/newest), filter by album, other people present, place.
   - Option to see "pictures with this person AND someone else".
 - **Map of this person's pictures**: all locations where pictures they appear in were taken, with the same pin/cluster behavior as the main map.
-- **Timeline of this person's life**: their pictures and life events on a time axis, with their age at each picture (see "Timeline view").
+- **Timeline of this person's life**: their pictures and life events on a time axis, with their age at each picture (see "Timeline view"). Events assigned to them, or to a group they belong to, are marked on that timeline, including events that have no pictures.
 
 ### Genealogy Tree
 
@@ -296,15 +303,43 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 - People who appear in photos but aren't related (friends, neighbors) can exist without being placed in the tree.
 - **GEDCOM export** (the standard genealogy file format) to use the tree in other genealogy software (Geneanet, MyHeritage, Ancestry, Gramps…). GEDCOM import is lower priority.
 
-### Albums & organization
+### Albums, events & people groups
 
-- Manual albums and smart albums (saved searches), viewable as grid, map or timeline.
+**Events**
+
+- An event groups pictures that belong together in time (a day, a trip, a wedding, a birthday). On disk it is still one folder, named after its start date.
+- Its date is a single date or a range. Pictures inside it keep their own dates.
+- It can have a location, set from the event editor by searching for a place. Pictures that already have their own location keep it. Pictures with no location are shown there on the map, and that point is not written into their files.
+- An event can be assigned to any number of people and any number of people groups. Assigning a group includes everyone in that group.
+- An event can exist with no pictures. It is kept, and it is marked on the life timeline of each assigned person and of each member of an assigned group. An empty event that came only from a folder, and that is not assigned to anyone and not included in an album, is still removed on rescan.
+
+**People groups**
+
+- A group is a named set of people for something other than family: coworkers, a school class in a given year, summer-camp mates, or any other set the user creates. An optional note can record the detail (for example "class of 2004" or "camp 1998").
+- A person can be in any number of groups.
+- Family is not a group. Parents, partners, children, siblings and the other family links come only from the genealogy tree.
+
+**Albums**
+
+- An album regroups pictures for a reason that may or may not be an event. "Aunt Lilia Family Pictures" is an album, not an event and not a family relationship.
+- An album can be linked to an event. Several albums can be linked to the same event, so each person's pictures of that event stay separate: for one wedding, "My pictures", "Seb's pictures" and "Professional photographer's pictures" are different albums of that wedding. Opening the event shows those albums separately.
+- An album can also include whole events (every picture of those events) and individual pictures, when it is a collection rather than one person's pictures of a single event.
+- A picture can belong to any number of albums, or to none. It still lives in one event folder. Putting a picture in an album does not move the file.
+- An album can have a location, stored on the album. It never replaces a location already on a picture or on that picture's event. On the map it is used only for a picture that has no location of its own and whose event has none.
+- Manual albums and smart albums (saved searches) can be shown as a grid, a map or a timeline.
 - Free-form tags/keywords.
-- Events (e.g. "Wedding of Paul & Marie, 1965") that group pictures and can be linked to people and places.
+
+**Deleting**
+
+- A picture can be deleted on its own. Deleting an album deletes every picture in that album. Deleting an event deletes every picture of that event, and the event.
+- Nothing is deleted until a confirmation popup names what will be removed and how many pictures. Cancelling the popup leaves everything in place.
+- Deleting a picture removes that picture and all of its versions and sidecars from the library. It disappears from every album and from its event. Files outside the library, including the folder the picture was imported from, are never deleted.
+- A picture that also belongs to another album is still deleted: the picture itself is removed, so it leaves the other album too. The confirmation says so when that is the case.
+- Deleting an event also removes an album that was linked only to that event and has no pictures left. An album that still has other pictures is kept, without that event.
 
 ### User profiles
 
-Several people can use Memora on the same computer, each with their own **user profile**. All profiles share the **same library**: pictures, versions, people, face tags, family tree, albums and events are common to everyone.
+Several people can use Memora on the same computer, each with their own **user profile**. All profiles share the **same library**: pictures, versions, people, face tags, people groups, family tree, albums and events are common to everyone.
 
 - **Per-profile settings**: "me" person, language, theme (light/dark), and UI state (last opened section, map position, gallery sort and filters).
 - **Choosing a profile**: at launch, a profile picker lists the profiles (name + avatar). If there is only one profile, it opens directly. The last used profile is preselected.
@@ -338,7 +373,7 @@ Each household has its own install and library (possibly used by several user pr
 - Metadata write-back: inside the file (default), sidecar files only, or database only (see "Metadata stored in picture files").
 - User profiles management.
 - Backup / export of the database (people, tags, versions, metadata).
-- Face recognition settings (threshold, re-run analysis).
+- Face recognition settings: how sure a suggestion must be, the seed used to group unknown faces, how much of the picture is shown around a face, and running recognition again.
 - Map provider settings.
 - "Rescan library" to rebuild the database from the metadata stored in the files.
 

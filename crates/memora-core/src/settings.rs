@@ -9,10 +9,13 @@ use crate::metadata::WriteMode;
 const METADATA_WRITING: &str = "metadata_writing";
 const FACE_MATCH_THRESHOLD: &str = "face_match_threshold";
 const FACE_CLUSTER_SEED: &str = "face_cluster_seed";
+const FACE_CROP_MARGIN: &str = "face_crop_margin";
 
 /// Default SFace cosine score at which a face is suggested as someone already identified.
 pub const DEFAULT_FACE_MATCH_THRESHOLD: f32 = 0.36;
 pub const DEFAULT_FACE_CLUSTER_SEED: u64 = 1;
+/// How much of the picture to show around a face. 1 is the box itself.
+pub const DEFAULT_FACE_CROP_MARGIN: f32 = 1.6;
 
 /// Where edits made in Memora are written.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,18 +94,44 @@ pub fn face_cluster_seed(conn: &Connection) -> Result<u64> {
 pub struct FaceSettings {
     pub match_threshold: f32,
     pub cluster_seed: u64,
+    /// Extra picture shown around a face crop. 1 is tight; higher zooms out.
+    pub crop_margin: f32,
 }
 
 pub fn face_settings(conn: &Connection) -> Result<FaceSettings> {
     Ok(FaceSettings {
         match_threshold: face_match_threshold(conn)?,
         cluster_seed: face_cluster_seed(conn)?,
+        crop_margin: face_crop_margin(conn)?,
     })
+}
+
+pub fn face_crop_margin(conn: &Connection) -> Result<f32> {
+    Ok(setting(conn, FACE_CROP_MARGIN)?
+        .and_then(|text| text.parse().ok())
+        .map(clamp_crop_margin)
+        .unwrap_or(DEFAULT_FACE_CROP_MARGIN))
+}
+
+pub fn set_face_crop_margin(conn: &Connection, value: f32) -> Result<()> {
+    let value = clamp_crop_margin(value);
+    put_setting(conn, FACE_CROP_MARGIN, &format!("{value:.2}"))?;
+    tracing::info!(margin = value, "face crop margin changed");
+    Ok(())
+}
+
+fn clamp_crop_margin(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(1.0, 3.0)
+    } else {
+        DEFAULT_FACE_CROP_MARGIN
+    }
 }
 
 pub fn set_face_settings(conn: &Connection, value: FaceSettings) -> Result<()> {
     set_face_match_threshold(conn, value.match_threshold)?;
-    set_face_cluster_seed(conn, value.cluster_seed)
+    set_face_cluster_seed(conn, value.cluster_seed)?;
+    set_face_crop_margin(conn, value.crop_margin)
 }
 
 pub fn set_face_cluster_seed(conn: &Connection, seed: u64) -> Result<()> {
@@ -160,5 +189,25 @@ mod tests {
             metadata_writing(&conn).unwrap(),
             MetadataWriting::DatabaseOnly
         );
+    }
+
+    #[test]
+    fn face_crop_margin_defaults_and_clamps() {
+        let conn = open_in_memory().unwrap();
+        assert_eq!(face_crop_margin(&conn).unwrap(), DEFAULT_FACE_CROP_MARGIN);
+        set_face_crop_margin(&conn, 0.2).unwrap();
+        assert_eq!(face_crop_margin(&conn).unwrap(), 1.0);
+        set_face_crop_margin(&conn, 9.0).unwrap();
+        assert_eq!(face_crop_margin(&conn).unwrap(), 3.0);
+        set_face_settings(
+            &conn,
+            FaceSettings {
+                match_threshold: 0.5,
+                cluster_seed: 1,
+                crop_margin: 2.0,
+            },
+        )
+        .unwrap();
+        assert_eq!(face_settings(&conn).unwrap().crop_margin, 2.0);
     }
 }

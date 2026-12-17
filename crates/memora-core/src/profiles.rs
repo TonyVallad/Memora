@@ -11,6 +11,9 @@ use crate::error::{CoreError, Result};
 use crate::time::now_unix;
 
 pub const MAX_NAME_LEN: usize = 50;
+pub const MAP_STRIP_MIN: i64 = 64;
+pub const MAP_STRIP_MAX: i64 = 480;
+pub const MAP_STRIP_DEFAULT: i64 = 112;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,6 +38,41 @@ impl FromStr for Theme {
         match s {
             "light" => Ok(Self::Light),
             "dark" => Ok(Self::Dark),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Which base map a profile last chose. Remembered until they choose another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MapStyle {
+    Map,
+    Satellite,
+    Dark,
+    Grey,
+}
+
+impl MapStyle {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Map => "map",
+            Self::Satellite => "satellite",
+            Self::Dark => "dark",
+            Self::Grey => "grey",
+        }
+    }
+}
+
+impl FromStr for MapStyle {
+    type Err = ();
+
+    fn from_str(s: &str) -> std::result::Result<Self, ()> {
+        match s {
+            "map" => Ok(Self::Map),
+            "satellite" => Ok(Self::Satellite),
+            "dark" => Ok(Self::Dark),
+            "grey" => Ok(Self::Grey),
             _ => Err(()),
         }
     }
@@ -82,11 +120,15 @@ pub struct UserProfile {
     /// `None` means "follow the system language".
     pub language: Option<Language>,
     pub theme: Theme,
+    pub map_style: MapStyle,
+    /// Height, in pixels, of the picture row under the map.
+    pub map_strip_height: i64,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
 }
 
-const SELECT_COLUMNS: &str = "id, name, language, theme, created_at, last_used_at";
+const SELECT_COLUMNS: &str =
+    "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -124,15 +166,20 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         name,
         language: None,
         theme: Theme::Dark,
+        map_style: MapStyle::Map,
+        map_strip_height: MAP_STRIP_DEFAULT,
         created_at: now_unix(),
         last_used_at: None,
     };
     conn.execute(
-        "INSERT INTO user_profile (id, name, language, theme, created_at) VALUES (?1, ?2, NULL, ?3, ?4)",
+        "INSERT INTO user_profile (id, name, language, theme, map_style, map_strip_height, created_at)
+         VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)",
         params![
             profile.id.to_string(),
             profile.name,
             profile.theme.as_str(),
+            profile.map_style.as_str(),
+            profile.map_strip_height,
             profile.created_at
         ],
     )
@@ -187,6 +234,27 @@ pub fn set_theme(conn: &Connection, id: Uuid, theme: Theme) -> Result<UserProfil
     get(conn, id)
 }
 
+pub fn set_map_style(conn: &Connection, id: Uuid, map_style: MapStyle) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET map_style = ?1 WHERE id = ?2",
+        params![map_style.as_str(), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, map_style = map_style.as_str(), "map style saved");
+    get(conn, id)
+}
+
+pub fn set_map_strip_height(conn: &Connection, id: Uuid, height: i64) -> Result<UserProfile> {
+    let height = height.clamp(MAP_STRIP_MIN, MAP_STRIP_MAX);
+    let changed = conn.execute(
+        "UPDATE user_profile SET map_strip_height = ?1 WHERE id = ?2",
+        params![height, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, height, "map picture row height saved");
+    get(conn, id)
+}
+
 pub fn mark_used(conn: &Connection, id: Uuid) -> Result<UserProfile> {
     let changed = conn.execute(
         "UPDATE user_profile SET last_used_at = ?1 WHERE id = ?2",
@@ -214,6 +282,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let id: String = row.get(0)?;
     let language: Option<String> = row.get(2)?;
     let theme: String = row.get(3)?;
+    let map_style: String = row.get(6)?;
+    let height: i64 = row.get(7)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -221,6 +291,8 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
         name: row.get(1)?,
         language: language.and_then(|l| l.parse().ok()),
         theme: theme.parse().unwrap_or(Theme::Dark),
+        map_style: map_style.parse().unwrap_or(MapStyle::Map),
+        map_strip_height: height.clamp(MAP_STRIP_MIN, MAP_STRIP_MAX),
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
     })
@@ -250,6 +322,8 @@ mod tests {
         let conn = open_in_memory().unwrap();
         let profile = create(&conn, "Tony").unwrap();
         assert_eq!(profile.theme, Theme::Dark);
+        assert_eq!(profile.map_style, MapStyle::Map);
+        assert_eq!(profile.map_strip_height, MAP_STRIP_DEFAULT);
         assert_eq!(profile.language, None);
         assert_eq!(get(&conn, profile.id).unwrap(), profile);
     }
@@ -283,14 +357,35 @@ mod tests {
 
         set_theme(&conn, tony.id, Theme::Light).unwrap();
         set_language(&conn, tony.id, Some(Language::Fr)).unwrap();
+        set_map_style(&conn, tony.id, MapStyle::Satellite).unwrap();
+        let saved = set_map_strip_height(&conn, tony.id, 10_000).unwrap();
+        assert_eq!(saved.map_strip_height, MAP_STRIP_MAX);
 
         let tony = get(&conn, tony.id).unwrap();
         let marie = get(&conn, marie.id).unwrap();
         assert_eq!(
-            (tony.theme, tony.language),
-            (Theme::Light, Some(Language::Fr))
+            (
+                tony.theme,
+                tony.language,
+                tony.map_style,
+                tony.map_strip_height
+            ),
+            (
+                Theme::Light,
+                Some(Language::Fr),
+                MapStyle::Satellite,
+                MAP_STRIP_MAX
+            )
         );
-        assert_eq!((marie.theme, marie.language), (Theme::Dark, None));
+        assert_eq!(
+            (
+                marie.theme,
+                marie.language,
+                marie.map_style,
+                marie.map_strip_height
+            ),
+            (Theme::Dark, None, MapStyle::Map, MAP_STRIP_DEFAULT)
+        );
     }
 
     #[test]

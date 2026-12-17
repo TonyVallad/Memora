@@ -21,6 +21,7 @@ pub enum CommandError {
     FaceNotFound,
     InvalidPersonName,
     InvalidFaceBox,
+    InvalidLocation,
     PictureNotFound,
     EventNotFound,
     EventFolderTaken { folder: String },
@@ -62,6 +63,7 @@ impl From<CoreError> for CommandError {
             CoreError::FaceNotFound(_) => Self::FaceNotFound,
             CoreError::InvalidPersonName => Self::InvalidPersonName,
             CoreError::InvalidFaceBox => Self::InvalidFaceBox,
+            CoreError::InvalidLocation => Self::InvalidLocation,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

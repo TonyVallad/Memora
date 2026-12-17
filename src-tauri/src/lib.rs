@@ -4,8 +4,10 @@ mod commands;
 mod editing;
 mod error;
 mod face_job;
+mod file_job;
 mod gallery;
 mod import_job;
+mod map;
 mod people;
 mod rescan_job;
 mod state;
@@ -14,6 +16,7 @@ use tauri::Manager;
 use tracing::Level;
 
 use crate::face_job::FaceJobs;
+use crate::file_job::FileJobs;
 use crate::import_job::ImportJobs;
 use crate::rescan_job::RescanJobs;
 use crate::state::AppState;
@@ -33,6 +36,7 @@ pub fn run() {
             app.manage(ImportJobs::default());
             app.manage(RescanJobs::default());
             app.manage(FaceJobs::default());
+            app.manage(FileJobs::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -46,11 +50,19 @@ pub fn run() {
             commands::leave_profile,
             commands::set_profile_language,
             commands::set_profile_theme,
+            commands::set_profile_map_style,
+            commands::set_profile_map_strip_height,
             import_job::start_import,
             import_job::cancel_import,
             import_job::get_import_progress,
             gallery::get_gallery,
             gallery::get_recent_pictures,
+            map::map_pictures,
+            map::search_places,
+            map::place_picture,
+            map::event_location,
+            map::place_event,
+            map::clear_event_location,
             editing::get_picture_details,
             editing::edit_picture,
             editing::edit_event_pictures,
@@ -70,6 +82,7 @@ pub fn run() {
             face_job::start_face_scan,
             face_job::cancel_face_scan,
             face_job::get_face_scan_progress,
+            file_job::get_file_write_progress,
             people::list_people,
             people::get_person,
             people::save_person,
@@ -79,6 +92,7 @@ pub fn run() {
             people::set_me,
             people::picture_faces,
             people::person_pictures,
+            people::people_together,
             people::confirm_face,
             people::reject_face,
             people::clear_face,

@@ -3,8 +3,9 @@
 //! A copy is kept in `.models/` so the next build does not download them again.
 //! Checksums are pinned to the OpenCV Zoo files named below.
 
+use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Model {
@@ -55,7 +56,147 @@ fn main() {
         );
         println!("cargo:rerun-if-changed={}", cached.display());
     }
+    prepare_gazetteer();
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// GeoNames towns and cities of 1,000 people or more, plus region and country names.
+/// The files are cached in `.geo/` (gitignored). The compiled list is offline place lookup.
+/// GeoNames data is CC BY 4.0. `cities1000` also keeps seats of an administrative division.
+const CITIES_DUMP: &str = "cities1000";
+
+fn prepare_gazetteer() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let cache = manifest.join(".geo");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    fs::create_dir_all(&cache).unwrap();
+
+    let cities_zip = cache.join(format!("{CITIES_DUMP}.zip"));
+    let cities_txt = cache.join(format!("{CITIES_DUMP}.txt"));
+    let admin1 = cache.join("admin1CodesASCII.txt");
+    let countries = cache.join("countryInfo.txt");
+
+    if !cities_txt.exists() {
+        if !cities_zip.exists() {
+            download(
+                &format!("https://download.geonames.org/export/dump/{CITIES_DUMP}.zip"),
+                &cities_zip,
+            );
+        }
+        extract_zip(&cities_zip, &cache);
+        if !cities_txt.exists() {
+            panic!("{CITIES_DUMP}.txt was not in the GeoNames archive");
+        }
+    }
+    if !admin1.exists() {
+        download(
+            "https://download.geonames.org/export/dump/admin1CodesASCII.txt",
+            &admin1,
+        );
+    }
+    if !countries.exists() {
+        download(
+            "https://download.geonames.org/export/dump/countryInfo.txt",
+            &countries,
+        );
+    }
+
+    let tsv = out.join("gazetteer.tsv");
+    let count = write_gazetteer(&cities_txt, &admin1, &countries, &tsv);
+    if count < 100_000 {
+        panic!("gazetteer has only {count} places; {CITIES_DUMP} should have far more");
+    }
+    println!(
+        "cargo:rustc-env=MEMORA_GAZETTEER={}",
+        tsv.to_string_lossy().replace('\\', "/")
+    );
+    println!("cargo:rerun-if-changed={}", cities_txt.display());
+    println!("cargo:rerun-if-changed={}", admin1.display());
+    println!("cargo:rerun-if-changed={}", countries.display());
+}
+
+fn extract_zip(zip: &Path, dir: &Path) {
+    let status = Command::new("tar")
+        .args(["-xf"])
+        .arg(zip)
+        .arg("-C")
+        .arg(dir)
+        .status()
+        .unwrap_or_else(|e| panic!("tar is required to unpack the gazetteer: {e}"));
+    if !status.success() {
+        let _ = fs::remove_file(zip);
+        panic!("could not unpack {}", zip.display());
+    }
+}
+
+fn write_gazetteer(cities: &Path, admin1: &Path, countries: &Path, dest: &Path) -> usize {
+    let regions = load_table(admin1, false);
+    let country_names = load_table(countries, true);
+    let text =
+        fs::read_to_string(cities).unwrap_or_else(|e| panic!("reading {}: {e}", cities.display()));
+    let mut out = String::new();
+    let mut count = 0usize;
+    for line in text.lines() {
+        let fields: Vec<&str> = line.split('\t').collect();
+        if fields.len() < 15 {
+            continue;
+        }
+        let name = clean(fields[1]);
+        if name.is_empty() || fields[4].parse::<f64>().is_err() || fields[5].parse::<f64>().is_err()
+        {
+            continue;
+        }
+        let ascii = clean(fields[2]);
+        let country_code = fields[8];
+        let region = regions
+            .get(&format!("{country_code}.{}", fields[10]))
+            .map(String::as_str)
+            .unwrap_or("");
+        let country = country_names
+            .get(country_code)
+            .map(String::as_str)
+            .unwrap_or(country_code);
+        let population: u32 = fields[14].parse().unwrap_or(0);
+        out.push_str(&name);
+        out.push('\t');
+        out.push_str(if ascii.is_empty() { &name } else { &ascii });
+        out.push('\t');
+        out.push_str(region);
+        out.push('\t');
+        out.push_str(country);
+        out.push('\t');
+        out.push_str(fields[4]);
+        out.push('\t');
+        out.push_str(fields[5]);
+        out.push('\t');
+        out.push_str(&population.to_string());
+        out.push('\n');
+        count += 1;
+    }
+    fs::write(dest, out).unwrap_or_else(|e| panic!("writing {}: {e}", dest.display()));
+    count
+}
+
+fn load_table(path: &Path, countries: bool) -> HashMap<String, String> {
+    let text =
+        fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()));
+    let mut map = HashMap::new();
+    for line in text.lines() {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split('\t').collect();
+        if countries && fields.len() > 4 {
+            map.insert(fields[0].to_owned(), clean(fields[4]));
+        } else if !countries && fields.len() > 1 {
+            map.insert(fields[0].to_owned(), clean(fields[1]));
+        }
+    }
+    map
+}
+
+fn clean(value: &str) -> String {
+    value.replace(['\t', '\r', '\n'], " ").trim().to_owned()
 }
 
 fn download(url: &str, destination: &std::path::Path) {

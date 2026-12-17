@@ -1,12 +1,15 @@
 //! People, face tags and the review queue. Decisions are made in `memora-core`.
 
-use memora_core::people::{self, Attention, FaceBox, FaceView, Person, PersonDraft, PersonSummary};
+use memora_core::people::{
+    self, Attention, FaceBox, FaceView, Person, PersonDraft, PersonSummary, PersonTogether,
+};
 use memora_core::settings::{self, FaceSettings};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
+use crate::file_job::{self, FileJobs};
 use crate::import_job::ImportJobs;
 use crate::rescan_job::{RescanJobs, ensure_idle};
 use crate::state::{AppState, LibraryAccess};
@@ -58,29 +61,39 @@ pub fn get_person(state: State<'_, AppState>, id: Uuid) -> CommandResult<Person>
 
 #[tauri::command]
 pub async fn save_person(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     id: Option<Uuid>,
     draft: PersonDraft,
 ) -> CommandResult<Person> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        people::save_person(&a.root, &mut a.conn, id, draft)
+        file_job::run(&app, &writes, "people", || {
+            people::save_person(&a.root, &mut a.conn, id, draft)
+        })
     })
     .await
 }
 
 #[tauri::command]
 pub async fn delete_person(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     id: Uuid,
 ) -> CommandResult<()> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        people::delete_person(&a.root, &mut a.conn, id)
+        file_job::run(&app, &writes, "people", || {
+            people::delete_person(&a.root, &mut a.conn, id)
+        })
     })
     .await
 }
@@ -126,6 +139,16 @@ pub fn picture_faces(state: State<'_, AppState>, picture_id: Uuid) -> CommandRes
         inner.library()?.conn(),
         picture_id,
     )?)
+}
+
+#[tauri::command]
+pub fn people_together(
+    state: State<'_, AppState>,
+    person_id: Uuid,
+) -> CommandResult<WithThumbs<Vec<PersonTogether>>> {
+    let inner = state.lock();
+    let people = people::people_together(inner.library()?.conn(), person_id)?;
+    with_thumbs(&inner, people)
 }
 
 #[tauri::command]
@@ -211,14 +234,19 @@ pub async fn add_manual_face(
 
 #[tauri::command]
 pub async fn name_faces(
+    app: AppHandle,
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
     request: NamedFaces,
 ) -> CommandResult<()> {
     let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
     run_blocking(access, move |a| {
-        people::name_faces(&a.root, &a.conn, &request.face_ids, request.person_id)
+        file_job::run(&app, &writes, "people", || {
+            people::name_faces(&a.root, &a.conn, &request.face_ids, request.person_id)
+        })
     })
     .await
 }

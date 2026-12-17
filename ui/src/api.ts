@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export const LANGUAGES = ["en", "fr", "es", "it"] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type Theme = "light" | "dark";
+export type MapStyle = "map" | "satellite" | "dark" | "grey";
 
 /** Must match `MAX_NAME_LEN` in `memora-core/src/profiles.rs`. */
 export const MAX_PROFILE_NAME_LEN = 50;
@@ -13,6 +14,9 @@ export interface UserProfile {
   /** `null` means "follow the system language". */
   language: Language | null;
   theme: Theme;
+  mapStyle: MapStyle;
+  /** Height, in pixels, of the picture row under the map. */
+  mapStripHeight: number;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -53,6 +57,7 @@ export type CommandError =
   | { kind: "faceNotFound" }
   | { kind: "invalidPersonName" }
   | { kind: "invalidFaceBox" }
+  | { kind: "invalidLocation" }
   | { kind: "pictureNotFound" }
   | { kind: "eventNotFound" }
   | { kind: "eventFolderTaken"; folder: string }
@@ -156,6 +161,58 @@ export interface PlaceName {
   city: string | null;
   region: string | null;
   country: string | null;
+}
+
+export type LocationPrecision = "exact" | "city" | "region" | "country";
+
+export interface MapFilter {
+  personId?: string | null;
+  people?: string[];
+  keyword?: string | null;
+  versionKind?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  includeUndated?: boolean;
+}
+
+export interface MapPicture {
+  id: string;
+  hasThumbnail: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  precision: LocationPrecision | null;
+  place: PlaceName;
+  year: number | null;
+}
+
+export interface MapPayload {
+  thumbnailsDir: string;
+  yearMin: number | null;
+  yearMax: number | null;
+  pictures: MapPicture[];
+}
+
+export interface PlaceHit {
+  name: string;
+  region: string;
+  country: string;
+  latitude: number;
+  longitude: number;
+}
+
+export interface PlaceRequest {
+  id: string;
+  latitude: number;
+  longitude: number;
+  precision: LocationPrecision;
+  fromSearch: boolean;
+}
+
+export interface EventLocation {
+  latitude: number | null;
+  longitude: number | null;
+  precision: LocationPrecision | null;
+  place: PlaceName;
 }
 
 export interface VersionInfo {
@@ -311,8 +368,15 @@ export interface FaceView {
 export interface PersonSummary {
   id: string;
   displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+  nicknames: string[];
   pictureCount: number;
   avatar: FaceBox | null;
+}
+
+export interface PersonTogether extends PersonSummary {
+  together: number;
 }
 
 export interface Person {
@@ -353,6 +417,8 @@ export interface Attention {
 export interface FaceSettings {
   matchThreshold: number;
   clusterSeed: number;
+  /** 1 is a tight crop. Higher shows more of the picture around the face. */
+  cropMargin: number;
 }
 
 export interface WithThumbs<T> {
@@ -369,6 +435,16 @@ export const FACE_SCAN_PROGRESS_EVENT = "face-scan-progress";
 export const FACE_SCAN_FINISHED_EVENT = "face-scan-finished";
 export type FaceScanFinished = { Ok: null } | { Err: CommandError };
 
+export interface FileWriteProgress {
+  /** `people` when names are written back, `metadata` for other picture details. */
+  kind: string;
+  processed: number;
+  total: number;
+}
+
+export const FILE_WRITE_PROGRESS_EVENT = "file-write-progress";
+export const FILE_WRITE_FINISHED_EVENT = "file-write-finished";
+
 export function asCommandError(error: unknown): CommandError {
   if (typeof error === "object" && error !== null && "kind" in error) {
     return error as CommandError;
@@ -384,6 +460,12 @@ export const api = {
   cancelImport: () => invoke<void>("cancel_import"),
   getImportProgress: () => invoke<ImportProgress | null>("get_import_progress"),
   getGallery: () => invoke<GalleryView>("get_gallery"),
+  mapPictures: (filter: MapFilter) => invoke<MapPayload>("map_pictures", { filter }),
+  searchPlaces: (query: string) => invoke<PlaceHit[]>("search_places", { query }),
+  placePicture: (request: PlaceRequest) => invoke<PictureDetails>("place_picture", { request }),
+  eventLocation: (id: string) => invoke<EventLocation>("event_location", { id }),
+  placeEvent: (request: PlaceRequest) => invoke<EventLocation>("place_event", { request }),
+  clearEventLocation: (id: string) => invoke<EventLocation>("clear_event_location", { id }),
   getRecentPictures: () => invoke<RecentView>("get_recent_pictures"),
   createProfile: (name: string) => invoke<UserProfile>("create_profile", { name }),
   renameProfile: (id: string, name: string) => invoke<UserProfile>("rename_profile", { id, name }),
@@ -394,6 +476,10 @@ export const api = {
     invoke<UserProfile>("set_profile_language", { id, language }),
   setProfileTheme: (id: string, theme: Theme) =>
     invoke<UserProfile>("set_profile_theme", { id, theme }),
+  setProfileMapStyle: (id: string, mapStyle: MapStyle) =>
+    invoke<UserProfile>("set_profile_map_style", { id, mapStyle }),
+  setProfileMapStripHeight: (id: string, height: number) =>
+    invoke<UserProfile>("set_profile_map_strip_height", { id, height }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
   editPicture: (id: string, patch: MetadataPatch) =>
     invoke<PictureDetails>("edit_picture", { id, patch }),
@@ -442,6 +528,8 @@ export const api = {
   pictureFaces: (pictureId: string) => invoke<FaceView[]>("picture_faces", { pictureId }),
   personPictures: (personId: string) =>
     invoke<WithThumbs<FaceBox[]>>("person_pictures", { personId }),
+  peopleTogether: (personId: string) =>
+    invoke<WithThumbs<PersonTogether[]>>("people_together", { personId }),
   confirmFace: (faceId: string, personId: string) =>
     invoke<FaceView>("confirm_face", { faceId, personId }),
   rejectFace: (faceId: string) => invoke<FaceView>("reject_face", { faceId }),
@@ -460,4 +548,5 @@ export const api = {
   startFaceScan: () => invoke<void>("start_face_scan"),
   cancelFaceScan: () => invoke<void>("cancel_face_scan"),
   getFaceScanProgress: () => invoke<FaceScanProgress | null>("get_face_scan_progress"),
+  getFileWriteProgress: () => invoke<FileWriteProgress | null>("get_file_write_progress"),
 };

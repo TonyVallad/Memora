@@ -17,6 +17,7 @@ use crate::error::{CoreError, Result};
 use crate::faces::{self, group};
 use crate::formats::Format;
 use crate::metadata::{self, FaceRegion, WritableMetadata};
+use crate::progress;
 use crate::settings;
 use crate::thumbnails;
 use crate::time::now_unix;
@@ -47,8 +48,21 @@ pub struct Person {
 pub struct PersonSummary {
     pub id: Uuid,
     pub display_name: String,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+    pub nicknames: Vec<String>,
     pub picture_count: u32,
     pub avatar: Option<FaceBox>,
+}
+
+/// Someone who appears in the same pictures as another person.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonTogether {
+    #[serde(flatten)]
+    pub person: PersonSummary,
+    /// How many pictures contain both people.
+    pub together: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -113,7 +127,7 @@ pub struct Attention {
 
 pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
     let mut statement = conn.prepare(
-        "SELECT p.id, p.display_name,
+        "SELECT p.id, p.display_name, p.given_name, p.family_name, p.nicknames,
                 (SELECT COUNT(DISTINCT picture_id) FROM face
                   WHERE person_id = p.id AND status = 'confirmed'),
                 p.profile_face_id
@@ -121,23 +135,62 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
          ORDER BY p.display_name COLLATE NOCASE",
     )?;
     let rows = statement.query_map([], |row| {
+        let nicknames: String = row.get(4)?;
         Ok((
             uuid_cell(row, 0)?,
             row.get::<_, String>(1)?,
-            row.get::<_, i64>(2)? as u32,
-            optional_uuid_cell(row, 3)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            parse_nicknames(&nicknames),
+            row.get::<_, i64>(5)? as u32,
+            optional_uuid_cell(row, 6)?,
         ))
     })?;
     let mut people = Vec::new();
     for row in rows {
-        let (id, display_name, picture_count, profile_face_id) = row?;
-        let avatar = avatar_box(conn, id, profile_face_id)?;
+        let (id, display_name, given_name, family_name, nicknames, picture_count, profile_face_id) =
+            row?;
         people.push(PersonSummary {
             id,
             display_name,
+            given_name,
+            family_name,
+            nicknames,
             picture_count,
-            avatar,
+            avatar: avatar_box(conn, id, profile_face_id)?,
         });
+    }
+    Ok(people)
+}
+
+/// People confirmed in the same pictures, with how many pictures they share.
+pub fn people_together(conn: &Connection, person_id: Uuid) -> Result<Vec<PersonTogether>> {
+    if !person_exists(conn, person_id)? {
+        return Err(CoreError::PersonNotFound(person_id));
+    }
+    let mut statement = conn.prepare(
+        "SELECT f2.person_id, COUNT(DISTINCT f1.picture_id) AS shared
+         FROM face f1
+         JOIN face f2
+           ON f2.picture_id = f1.picture_id
+          AND f2.person_id IS NOT NULL
+          AND f2.person_id != f1.person_id
+          AND f2.status = 'confirmed'
+         WHERE f1.person_id = ?1
+           AND f1.status = 'confirmed'
+         GROUP BY f2.person_id
+         ORDER BY shared DESC, f2.person_id",
+    )?;
+    let rows = statement.query_map(params![person_id.to_string()], |row| {
+        Ok((uuid_cell(row, 0)?, row.get::<_, i64>(1)? as u32))
+    })?;
+    let mut people = Vec::new();
+    for row in rows {
+        let (id, together) = row?;
+        let Some(person) = load_summary(conn, id)? else {
+            continue;
+        };
+        people.push(PersonTogether { person, together });
     }
     Ok(people)
 }
@@ -158,7 +211,13 @@ pub fn save_person(
     id: Option<Uuid>,
     draft: PersonDraft,
 ) -> Result<Person> {
-    let display_name = clean_name(&draft.display_name).ok_or(CoreError::InvalidPersonName)?;
+    let given = clean_optional(draft.given_name.as_deref());
+    let family = clean_optional(draft.family_name.as_deref());
+    // The name written into picture files is the given and family names together.
+    // A name that arrived as one string (from a file) is kept until those are filled in.
+    let display_name = full_name(given.as_deref(), family.as_deref())
+        .or_else(|| clean_name(&draft.display_name))
+        .ok_or(CoreError::InvalidPersonName)?;
     let id = id.unwrap_or_else(Uuid::new_v4);
     let existed = person_exists(conn, id)?;
     let nicknames =
@@ -182,8 +241,8 @@ pub fn save_person(
         params![
             id.to_string(),
             display_name,
-            clean_optional(draft.given_name.as_deref()),
-            clean_optional(draft.family_name.as_deref()),
+            given,
+            family,
             clean_optional(draft.maiden_name.as_deref()),
             nicknames,
             clean_gender(draft.gender.as_deref()),
@@ -203,9 +262,9 @@ pub fn save_person(
     )?;
     if existed {
         let pictures = pictures_of(conn, id)?;
-        for picture in pictures {
-            write_picture_people(root, conn, picture)?;
-        }
+        progress::each(&pictures, |picture| {
+            write_picture_people(root, conn, *picture)
+        })?;
     }
     tracing::info!(%id, %display_name, "person saved");
     get_person(conn, id)
@@ -223,9 +282,9 @@ pub fn delete_person(root: &Path, conn: &mut Connection, id: Uuid) -> Result<()>
     )?;
     tx.execute("DELETE FROM person WHERE id = ?1", params![id.to_string()])?;
     tx.commit()?;
-    for picture in pictures {
-        write_picture_people(root, conn, picture)?;
-    }
+    progress::each(&pictures, |picture| {
+        write_picture_people(root, conn, *picture)
+    })?;
     tracing::info!(%id, "person deleted");
     Ok(())
 }
@@ -356,6 +415,7 @@ pub fn confirm_face(
         "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
         params![face_id.to_string(), person_id.to_string()],
     )?;
+    ensure_profile_face(conn, person_id, face_id)?;
     write_picture_people(root, conn, picture)?;
     tracing::info!(%face_id, %person_id, "face confirmed");
     face_view(conn, face_id)
@@ -531,10 +591,28 @@ pub fn name_faces(
             pictures.push(picture);
         }
     }
-    for picture in pictures {
-        write_picture_people(root, conn, picture)?;
+    progress::each(&pictures, |picture| {
+        write_picture_people(root, conn, *picture)
+    })?;
+    if let Some(face_id) = face_ids.first() {
+        ensure_profile_face(conn, person_id, *face_id)?;
     }
     tracing::info!(%person_id, faces = face_ids.len(), "faces named together");
+    Ok(())
+}
+
+/// Uses this face as the profile picture when the person does not have one yet.
+fn ensure_profile_face(conn: &Connection, person_id: Uuid, face_id: Uuid) -> Result<()> {
+    let current: Option<String> = conn.query_row(
+        "SELECT profile_face_id FROM person WHERE id = ?1",
+        params![person_id.to_string()],
+        |row| row.get(0),
+    )?;
+    if current.is_some() {
+        return Ok(());
+    }
+    set_profile_face(conn, person_id, Some(face_id))?;
+    tracing::debug!(%person_id, %face_id, "default profile face chosen");
     Ok(())
 }
 
@@ -1007,6 +1085,47 @@ fn version_location(
     .ok_or(CoreError::VersionNotFound(version_id))
 }
 
+fn parse_nicknames(text: &str) -> Vec<String> {
+    serde_json::from_str(text).unwrap_or_default()
+}
+
+fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
+    let row = conn
+        .query_row(
+            "SELECT display_name, given_name, family_name, nicknames, profile_face_id,
+                    (SELECT COUNT(DISTINCT picture_id) FROM face
+                      WHERE person_id = person.id AND status = 'confirmed')
+             FROM person WHERE id = ?1",
+            params![id.to_string()],
+            |row| {
+                let nicknames: String = row.get(3)?;
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    parse_nicknames(&nicknames),
+                    optional_uuid_cell(row, 4)?,
+                    row.get::<_, i64>(5)? as u32,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((display_name, given_name, family_name, nicknames, profile_face_id, picture_count)) =
+        row
+    else {
+        return Ok(None);
+    };
+    Ok(Some(PersonSummary {
+        id,
+        display_name,
+        given_name,
+        family_name,
+        nicknames,
+        picture_count,
+        avatar: avatar_box(conn, id, profile_face_id)?,
+    }))
+}
+
 fn person_exists(conn: &Connection, id: Uuid) -> Result<bool> {
     Ok(conn
         .query_row(
@@ -1026,7 +1145,7 @@ fn person_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Person> {
         given_name: row.get(2)?,
         family_name: row.get(3)?,
         maiden_name: row.get(4)?,
-        nicknames: serde_json::from_str(&nicknames).unwrap_or_default(),
+        nicknames: parse_nicknames(&nicknames),
         gender: row.get(6)?,
         birth: date_from(row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?)?,
         birth_place: row.get(11)?,
@@ -1096,6 +1215,19 @@ fn unpack_embedding(bytes: &[u8]) -> Option<Vec<f32>> {
     )
 }
 
+fn full_name(given: Option<&str>, family: Option<&str>) -> Option<String> {
+    let parts: Vec<String> = [given, family]
+        .into_iter()
+        .flatten()
+        .filter_map(clean_name)
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" "))
+    }
+}
+
 fn clean_name(text: &str) -> Option<String> {
     let trimmed = text.trim();
     (!trimmed.is_empty() && trimmed.chars().count() <= MAX_NAME_LEN).then(|| trimmed.to_owned())
@@ -1155,4 +1287,145 @@ pub(crate) fn oriented_image(
         image.apply_orientation(orientation);
     }
     Ok(image)
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::{Connection, params};
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::db::open_in_memory;
+
+    fn id(n: u128) -> Uuid {
+        Uuid::from_u128(n)
+    }
+
+    fn insert_person(conn: &Connection, person: Uuid, name: &str) {
+        conn.execute(
+            "INSERT INTO person (id, display_name, given_name, family_name, nicknames, created_at)
+             VALUES (?1, ?2, ?2, NULL, '[]', 0)",
+            params![person.to_string(), name],
+        )
+        .unwrap();
+    }
+
+    fn insert_face(conn: &Connection, face: Uuid, picture: Uuid, person: Uuid, status: &str) {
+        let version = Uuid::new_v4();
+        conn.execute(
+            "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash,
+             file_hash, file_size, created_at) VALUES (?1, ?2, ?3, 'original', 1, 'jpeg', 'h', 'f', 1, 0)",
+            params![version.to_string(), picture.to_string(), version.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO face (id, picture_id, version_id, x, y, width, height, person_id, status,
+             source, created_at) VALUES (?1, ?2, ?3, 0.1, 0.1, 0.2, 0.2, ?4, ?5, 'detected', 0)",
+            params![
+                face.to_string(),
+                picture.to_string(),
+                version.to_string(),
+                person.to_string(),
+                status
+            ],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn shared_pictures_are_counted_and_a_profile_face_is_kept() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let pictures = [id(10), id(11), id(12)];
+        for picture in pictures {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        let alice = id(2);
+        let bob = id(3);
+        let cara = id(4);
+        insert_person(&conn, alice, "Alice");
+        insert_person(&conn, bob, "Bob");
+        insert_person(&conn, cara, "Cara");
+        insert_face(&conn, id(20), pictures[0], alice, "confirmed");
+        insert_face(&conn, id(21), pictures[0], bob, "confirmed");
+        insert_face(&conn, id(22), pictures[1], alice, "confirmed");
+        insert_face(&conn, id(23), pictures[1], bob, "confirmed");
+        insert_face(&conn, id(24), pictures[2], alice, "confirmed");
+        insert_face(&conn, id(25), pictures[2], cara, "suggested");
+
+        let with_alice = people_together(&conn, alice).unwrap();
+        assert_eq!(with_alice.len(), 1);
+        assert_eq!(with_alice[0].person.id, bob);
+        assert_eq!(with_alice[0].together, 2);
+
+        ensure_profile_face(&conn, alice, id(20)).unwrap();
+        ensure_profile_face(&conn, alice, id(22)).unwrap();
+        let summary = load_summary(&conn, alice).unwrap().unwrap();
+        assert_eq!(summary.avatar.unwrap().id, id(20));
+    }
+
+    #[test]
+    fn the_stored_name_is_the_given_and_family_names() {
+        assert_eq!(
+            full_name(Some("Anthony"), Some("Vallad")).as_deref(),
+            Some("Anthony Vallad")
+        );
+        assert_eq!(
+            full_name(Some(" Anthony "), None).as_deref(),
+            Some("Anthony")
+        );
+        assert_eq!(full_name(Some("  "), Some("")), None);
+
+        let mut conn = open_in_memory().unwrap();
+        let saved = save_person(
+            std::path::Path::new("."),
+            &mut conn,
+            None,
+            PersonDraft {
+                display_name: "ignored".into(),
+                given_name: Some("Anthony".into()),
+                family_name: Some("Vallad".into()),
+                maiden_name: None,
+                nicknames: Vec::new(),
+                gender: None,
+                birth: None,
+                birth_place: None,
+                death: None,
+                death_place: None,
+                notes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.display_name, "Anthony Vallad");
+
+        let kept = save_person(
+            std::path::Path::new("."),
+            &mut conn,
+            None,
+            PersonDraft {
+                display_name: "Grandma".into(),
+                given_name: None,
+                family_name: None,
+                maiden_name: None,
+                nicknames: Vec::new(),
+                gender: None,
+                birth: None,
+                birth_place: None,
+                death: None,
+                death_place: None,
+                notes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(kept.display_name, "Grandma");
+    }
 }

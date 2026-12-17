@@ -1,12 +1,14 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type UserProfile } from "../api";
+import { api, type MapStyle, type UserProfile } from "../api";
 import { useT } from "../i18n";
 import { ImportProvider, useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
+import { ActivityBar } from "./ActivityBar";
 import { Avatar } from "./Avatar";
 import { GallerySection } from "./GallerySection";
+import { MapView } from "./MapSection";
 import { HomeSection } from "./HomeSection";
 import { ImportSection } from "./ImportSection";
 import { PeopleSection } from "./PeopleSection";
@@ -81,7 +83,41 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
   const [section, setSection] = useState<Section>("home");
   const [personId, setPersonId] = useState<string | null>(null);
+  const [personFromPicture, setPersonFromPicture] = useState<string | null>(null);
+  const [reopenPictureId, setReopenPictureId] = useState<string | null>(null);
+  const [returnPersonId, setReturnPersonId] = useState<string | null>(null);
+  const [peopleNav, setPeopleNav] = useState(0);
   const { run, busy } = useAction();
+  const [mapStyle, setMapStyle] = useState(profile.mapStyle);
+  const [stripHeight, setStripHeight] = useState(profile.mapStripHeight);
+  const chooseMapStyle = (next: MapStyle) => {
+    if (next === mapStyle) return;
+    const previous = mapStyle;
+    setMapStyle(next);
+    void run(async () => {
+      try {
+        await api.setProfileMapStyle(profile.id, next);
+        await onChanged();
+      } catch (error) {
+        setMapStyle(previous);
+        throw error;
+      }
+    });
+  };
+  const resizeStrip = (next: number, commit: boolean) => {
+    setStripHeight(next);
+    if (!commit) return;
+    const previous = profile.mapStripHeight;
+    void run(async () => {
+      try {
+        await api.setProfileMapStripHeight(profile.id, next);
+        await onChanged();
+      } catch (error) {
+        setStripHeight(previous);
+        throw error;
+      }
+    });
+  };
   const { progress } = useImport();
   const showImport = useCallback(() => setSection("import"), []);
   const versionDropRef = useRef<((path: string) => void) | null>(null);
@@ -89,6 +125,14 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
     versionDropRef.current = handler;
   }, []);
   const dragging = useDropImport(showImport, versionDropRef);
+
+  const showPeopleList = () => {
+    setPersonId(null);
+    setPersonFromPicture(null);
+    setReturnPersonId(null);
+    setPeopleNav((current) => current + 1);
+    setSection("people");
+  };
 
   const switchProfile = () =>
     run(async () => {
@@ -99,28 +143,82 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const renderSection = () => {
     switch (section) {
       case "home":
-        return (
-          <HomeSection
-            onImport={showImport}
-            onPeople={() => {
-              setPersonId(null);
-              setSection("people");
-            }}
-          />
-        );
+        return <HomeSection onImport={showImport} onPeople={showPeopleList} />;
       case "gallery":
         return (
           <GallerySection
             libraryPath={libraryPath}
             registerVersionDrop={registerVersionDrop}
+            reopenPictureId={reopenPictureId}
+            onReopenHandled={() => {
+              setReopenPictureId(null);
+              if (!returnPersonId) return;
+              const id = returnPersonId;
+              setReturnPersonId(null);
+              setPersonId(id);
+              setSection("people");
+            }}
+            onOpenPerson={(id, pictureId) => {
+              setPersonFromPicture(pictureId);
+              setPersonId(id);
+              setSection("people");
+            }}
+          />
+        );
+      case "map":
+        return (
+          <MapView
+            personId={null}
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
+            registerVersionDrop={registerVersionDrop}
             onOpenPerson={(id) => {
+              setPersonFromPicture(null);
+              setReturnPersonId(null);
               setPersonId(id);
               setSection("people");
             }}
           />
         );
       case "people":
-        return <PeopleSection profileId={profile.id} focusId={personId} onFocus={setPersonId} />;
+        return (
+          <PeopleSection
+            key={peopleNav}
+            profileId={profile.id}
+            focusId={personId}
+            onOpen={(id) => {
+              setPersonFromPicture(null);
+              setPersonId(id);
+            }}
+            onOpenRelated={setPersonId}
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPicture={(pictureId) => {
+              if (!personId) return;
+              setReturnPersonId(personId);
+              setReopenPictureId(pictureId);
+              setSection("gallery");
+            }}
+            onClose={() => {
+              if (personFromPicture) {
+                const pictureId = personFromPicture;
+                setPersonFromPicture(null);
+                setPersonId(null);
+                setReopenPictureId(pictureId);
+                setSection("gallery");
+                return;
+              }
+              setPersonId(null);
+            }}
+          />
+        );
       case "import":
         return <ImportSection />;
       case "settings":
@@ -145,7 +243,14 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
           <button
             key={id}
             className={id === section ? "nav-item active" : "nav-item"}
-            onClick={() => setSection(id)}
+            onClick={() => {
+              if (id === "people") {
+                showPeopleList();
+                return;
+              }
+              setReturnPersonId(null);
+              setSection(id);
+            }}
           >
             {t(`nav-${id}`)}
           </button>
@@ -169,15 +274,18 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             disabled={busy}
             title={t("profile-switch")}
           >
-            <Avatar name={profile.name} size={28} />
+            <Avatar name={profile.name} size={22} />
             <span>{profile.name}</span>
           </button>
         </header>
 
-        <section className={section === "gallery" ? "content fill" : "content"}>
+        <section
+          className={section === "gallery" || section === "map" ? "content fill" : "content"}
+        >
           {renderSection()}
         </section>
       </div>
+      <ActivityBar />
 
       {dragging && <div className="drop-overlay">{t("import-drop-overlay")}</div>}
     </div>

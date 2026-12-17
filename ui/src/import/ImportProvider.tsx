@@ -22,8 +22,11 @@ import {
   type ImportSummary,
   FACE_SCAN_FINISHED_EVENT,
   FACE_SCAN_PROGRESS_EVENT,
+  FILE_WRITE_FINISHED_EVENT,
+  FILE_WRITE_PROGRESS_EVENT,
   type FaceScanFinished,
   type FaceScanProgress,
+  type FileWriteProgress,
   type RescanFinished,
   type RescanProgress,
   type RescanSummary,
@@ -55,6 +58,8 @@ interface ImportState {
   refresh: () => void;
   rescan: RescanState;
   faces: FaceScanState;
+  /** Pictures being updated on disk, or null when none are. */
+  writes: FileWriteProgress | null;
 }
 
 interface FaceScanState {
@@ -97,6 +102,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(() => setLibraryVersion((v) => v + 1), []);
   const rescan = useRescan(refresh);
   const faces = useFaceScan(refresh);
+  const writes = useFileWrites();
 
   useEffect(() => {
     void api.getImportProgress().then((p) => {
@@ -160,6 +166,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         refresh,
         rescan,
         faces,
+        writes,
       }}
     >
       {children}
@@ -277,6 +284,22 @@ function useFaceScan(onFinished: () => void): FaceScanState {
     () => ({ progress, error, start, startIfPending, cancel }),
     [progress, error, start, startIfPending, cancel],
   );
+}
+
+function useFileWrites(): FileWriteProgress | null {
+  const [progress, setProgress] = useState<FileWriteProgress | null>(null);
+
+  useEffect(() => {
+    void api.getFileWriteProgress().then((current) => {
+      if (current) setProgress(current);
+    });
+  }, []);
+
+  const handleProgress = useCallback((next: FileWriteProgress) => setProgress(next), []);
+  const handleFinished = useCallback(() => setProgress(null), []);
+  useTauriEvent(FILE_WRITE_PROGRESS_EVENT, handleProgress);
+  useTauriEvent(FILE_WRITE_FINISHED_EVENT, handleFinished);
+  return progress;
 }
 
 function emptyProgress(): ImportProgress {

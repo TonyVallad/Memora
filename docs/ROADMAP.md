@@ -103,25 +103,34 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 5 – Map
 
-- [ ] Map view with OpenStreetMap tiles and pin clustering
-- [ ] Thumbnail strip on pin click, open in viewer
-- [ ] Scopes: whole library, album/selection, search results, single person
-- [ ] Filters: date range, people, albums, tags
-- [ ] Manual geotagging: drag onto the map, place name search, approximate precision
-- [ ] Offline reverse geocoding
-- [ ] Map of a person's pictures in their profile
+- [x] Map view with OpenStreetMap tiles and pin clustering
+- [x] Thumbnail strip on pin click, open in viewer
+- [x] Scopes: whole library and one person. An album or a search opens this map once those exist (milestone 6)
+- [x] Filters: date range, people, keywords, version type. An album filter arrives with albums
+- [x] Streets, satellite, dark and grey base maps, remembered per profile
+- [x] Pictures inside the current view shown under the map
+- [x] An event location, set on the event. Pictures with their own location keep it. Pictures with none are shown at the event location, and that point is not written into the picture files
+- [x] Offline reverse geocoding
+- [x] Map of a person's pictures in their profile
 
-**Done when**: every geotagged picture appears on the map, and pictures without location can be placed by dragging them.
+**Done when**: every picture with its own location, or whose event has a location, appears on the map.
 
 ## Milestone 6 – Search, albums, timeline & home
 
 - [ ] Global search with suggestions (people, places, dates, tags, text, version type, status)
 - [ ] Combinable filter chips
 - [ ] Grid / Map / Timeline view switcher on every picture set (gallery, search results, albums, events, person profiles), remembered per place
-- [ ] Timeline view: zoomable time axis, event bands, approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
+- [ ] Timeline view: zoomable time axis, event bands (a single date or the event's date range), approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
 - [ ] Timeline lanes per person when several people are selected
-- [ ] Manual albums, tags/keywords management
+- [ ] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
+- [ ] An album location, used on the map only for pictures that have no location of their own and whose event has none, without writing that point into the picture files
+- [ ] People groups: named sets such as coworkers, a school class, or a camp, with an optional note. Family links stay in the genealogy tree
+- [ ] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
+- [ ] Manual albums that include whole events and individual pictures; a picture can be in several albums and the file stays in its event folder
+- [ ] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
+- [ ] Delete one picture, or every picture in an album or an event, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
 - [ ] Smart albums (saved searches)
+- [ ] Tags/keywords management
 - [ ] Full home screen: recent activity, needs attention, quick access, featured people
 
 **Done when**: questions like "pictures of Rose and Paul in the 1960s in Italy" can be answered in a few clicks.
@@ -134,7 +143,7 @@ Tick tasks (`- [x]`) as they are completed.
 - [ ] "Relationship to me" labels in all four languages
 - [ ] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
 - [ ] Cropped tree in person profiles
-- [ ] Person timeline: life events (birth, marriage, children, moves, death) and age at each picture
+- [ ] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
 - [ ] "Who is in this picture?" view
 - [ ] Relationship calculator between any two people
 - [ ] GEDCOM export

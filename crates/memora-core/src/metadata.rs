@@ -54,6 +54,46 @@ impl PlaceName {
     }
 }
 
+/// How precise a saved location is. Absent in the database means exact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocationPrecision {
+    Exact,
+    City,
+    Region,
+    Country,
+}
+
+impl LocationPrecision {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::City => "city",
+            Self::Region => "region",
+            Self::Country => "country",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "exact" => Some(Self::Exact),
+            "city" => Some(Self::City),
+            "region" => Some(Self::Region),
+            "country" => Some(Self::Country),
+            _ => None,
+        }
+    }
+}
+
+impl GpsPosition {
+    /// False for coordinates a reader would treat as missing, including 0, 0.
+    pub fn is_usable(self) -> bool {
+        (-90.0..=90.0).contains(&self.latitude)
+            && (-180.0..=180.0).contains(&self.longitude)
+            && !(self.latitude == 0.0 && self.longitude == 0.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImageMetadata {
     pub picture_id: Option<Uuid>,

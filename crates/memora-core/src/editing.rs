@@ -14,7 +14,10 @@ use crate::catalog::{self, EventRecord, PictureDetails, VersionInfo};
 use crate::dates::{PartialDate, TimeOfDay};
 use crate::error::{CoreError, Result};
 use crate::layout::{self, EventKey};
-use crate::metadata::{self, GpsPosition, PlaceName, WritableMetadata, WriteMode, WriteResult};
+use crate::metadata::{
+    self, GpsPosition, LocationPrecision, PlaceName, WritableMetadata, WriteMode, WriteResult,
+};
+use crate::progress;
 use crate::settings;
 
 /// What to do with one field.
@@ -58,6 +61,9 @@ pub struct MetadataPatch {
     pub place: FieldChange<PlaceName>,
     pub description: FieldChange<String>,
     pub keywords: KeywordChange,
+    /// Stored with a `gps` change. Omitted means an edited point is exact.
+    #[serde(default)]
+    pub precision: Option<LocationPrecision>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -96,7 +102,9 @@ pub fn edit_picture(
 ) -> Result<PictureDetails> {
     validate(patch)?;
     let mode = settings::metadata_writing(conn)?.write_mode();
+    progress::report(0, 1);
     apply_to_picture(root, conn, id, patch, mode)?;
+    progress::report(1, 1);
     catalog::picture_details(conn, id)
 }
 
@@ -203,14 +211,18 @@ fn apply_keywords(change: &KeywordChange, current: &[String]) -> Vec<String> {
 }
 
 fn validate(patch: &MetadataPatch) -> Result<()> {
-    let FieldChange::Set(taken) = &patch.date else {
-        return Ok(());
-    };
-    let time_ok = taken
-        .time
-        .is_none_or(|t| t.hour < 24 && t.minute < 60 && t.second < 60);
-    if !is_valid_date(taken.date) || !time_ok {
-        return Err(CoreError::InvalidDate);
+    if let FieldChange::Set(taken) = &patch.date {
+        let time_ok = taken
+            .time
+            .is_none_or(|t| t.hour < 24 && t.minute < 60 && t.second < 60);
+        if !is_valid_date(taken.date) || !time_ok {
+            return Err(CoreError::InvalidDate);
+        }
+    }
+    if let FieldChange::Set(gps) = &patch.gps
+        && !gps.is_usable()
+    {
+        return Err(CoreError::InvalidLocation);
     }
     Ok(())
 }
@@ -233,7 +245,11 @@ fn apply_to_pictures(
     mode: Option<WriteMode>,
 ) -> BulkEditSummary {
     let mut summary = BulkEditSummary::default();
-    for &id in ids {
+    let total = u32::try_from(ids.len()).unwrap_or(u32::MAX);
+    if total > 0 {
+        progress::report(0, total);
+    }
+    for (index, &id) in ids.iter().enumerate() {
         let outcome = catalog::picture_details(conn, id).and_then(|details| {
             let Some(patch) = patch_for(&details) else {
                 return Ok(Outcome::Unchanged);
@@ -247,6 +263,9 @@ fn apply_to_pictures(
                 tracing::error!(picture = %id, error = %e, "could not edit picture");
                 summary.failed += 1;
             }
+        }
+        if total > 0 {
+            progress::report(u32::try_from(index + 1).unwrap_or(total), total);
         }
     }
     summary
@@ -263,7 +282,12 @@ fn apply_to_picture(
     let current = details.writable().normalized();
     let updated = apply(patch, &current).normalized();
     if updated.matches(&current) {
-        return Ok(Outcome::Unchanged);
+        let changed = store_precision(conn, id, patch)?;
+        return Ok(if changed {
+            Outcome::Edited
+        } else {
+            Outcome::Unchanged
+        });
     }
 
     let (written, failure) = write_files(root, &details.versions, &updated, mode);
@@ -283,9 +307,24 @@ fn apply_to_picture(
         return Err(error);
     }
     catalog::update_picture_fields(&tx, id, &updated)?;
+    store_precision(&tx, id, patch)?;
     tx.commit()?;
     tracing::debug!(picture = %id, files = written.len(), "picture edited");
     Ok(Outcome::Edited)
+}
+
+/// Writes location precision when `gps` is set or cleared. Returns whether the stored value changed.
+fn store_precision(conn: &Connection, id: Uuid, patch: &MetadataPatch) -> Result<bool> {
+    let next = match &patch.gps {
+        FieldChange::Keep => return Ok(false),
+        FieldChange::Clear => None,
+        FieldChange::Set(_) => Some(patch.precision.unwrap_or(LocationPrecision::Exact).as_str()),
+    };
+    if catalog::location_precision(conn, id)?.as_deref() == next {
+        return Ok(false);
+    }
+    catalog::set_location_precision(conn, id, next)?;
+    Ok(true)
 }
 
 struct FileWrite {

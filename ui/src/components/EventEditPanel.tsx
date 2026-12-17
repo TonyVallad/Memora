@@ -1,6 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { api, type BulkEditSummary, type GalleryEvent } from "../api";
+import {
+  api,
+  type BulkEditSummary,
+  type EventLocation,
+  type GalleryEvent,
+  type LocationPrecision,
+  type PlaceHit,
+  type PlaceName,
+} from "../api";
 import { fromDateDraft, toDateDraft } from "../dates";
 import {
   bulkEditPatch,
@@ -46,7 +54,10 @@ export function EventEditPanel({ event, mode, onModeChange, onClose }: Props) {
         ))}
       </div>
       {mode === "event" ? (
-        <EventForm key={event.id} event={event} onDone={onClose} />
+        <>
+          <EventForm key={event.id} event={event} onDone={onClose} />
+          <EventLocationFields key={`${event.id}-location`} eventId={event.id} />
+        </>
       ) : (
         <BulkForm key={event.id} event={event} />
       )}
@@ -102,6 +113,133 @@ function EventForm({ event, onDone }: { event: GalleryEvent; onDone: () => void 
       </div>
     </form>
   );
+}
+
+const PRECISIONS: LocationPrecision[] = ["exact", "city", "region", "country"];
+
+function EventLocationFields({ eventId }: { eventId: string }) {
+  const t = useT();
+  const { refresh } = useImport();
+  const [location, setLocation] = useState<EventLocation | null>(null);
+  const [precision, setPrecision] = useState<LocationPrecision>("city");
+  const [search, setSearch] = useState("");
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.eventLocation(eventId).then(
+      (found) => {
+        if (cancelled) return;
+        setLocation(found);
+        if (found.precision) setPrecision(found.precision);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [eventId]);
+
+  useEffect(() => {
+    const query = search.trim();
+    if (query.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api.searchPlaces(query).then(
+        (found) => {
+          if (!cancelled) setHits(found);
+        },
+        () => undefined,
+      );
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
+
+  const shownHits = search.trim().length < 2 ? [] : hits;
+  const current = location ? placeText(location.place) : "";
+
+  const choose = (hit: PlaceHit) => {
+    void run(async () => {
+      const next = await api.placeEvent({
+        id: eventId,
+        latitude: hit.latitude,
+        longitude: hit.longitude,
+        precision,
+        fromSearch: true,
+      });
+      setLocation(next);
+      if (next.precision) setPrecision(next.precision);
+      setSearch("");
+      setHits([]);
+      refresh();
+    });
+  };
+
+  const clear = () => {
+    void run(async () => {
+      setLocation(await api.clearEventLocation(eventId));
+      refresh();
+    });
+  };
+
+  return (
+    <div className="editor event-location">
+      <label className="field">
+        <span>{t("event-location")}</span>
+        <select
+          value={precision}
+          disabled={busy}
+          onChange={(event) => setPrecision(event.target.value as LocationPrecision)}
+        >
+          {PRECISIONS.map((item) => (
+            <option key={item} value={item}>
+              {t(`map-precision-${item}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="field map-search">
+        <span>{t("map-search")}</span>
+        <input value={search} disabled={busy} onChange={(event) => setSearch(event.target.value)} />
+        {shownHits.length > 0 && (
+          <ul className="map-places">
+            {shownHits.map((hit) => (
+              <li key={`${hit.name}-${hit.latitude}-${hit.longitude}`}>
+                <button type="button" onClick={() => choose(hit)}>
+                  {[hit.name, hit.region, hit.country].filter((part) => part.length > 0).join(", ")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {search.trim().length >= 2 && shownHits.length === 0 && (
+          <p className="muted">{t("map-search-empty")}</p>
+        )}
+      </label>
+      {current && (
+        <p className="muted">
+          {t("event-location-current")}: {current}
+        </p>
+      )}
+      <p className="muted hint">{t("event-location-hint")}</p>
+      <ErrorText error={error} />
+      {location?.latitude != null && (
+        <button type="button" onClick={clear} disabled={busy}>
+          {t("event-location-clear")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function placeText(place: PlaceName): string {
+  return [place.location, place.city, place.region, place.country]
+    .filter((part): part is string => part != null && part.length > 0)
+    .join(", ");
 }
 
 const BULK_FIELDS: Record<MetadataFieldName, BulkField> = {
