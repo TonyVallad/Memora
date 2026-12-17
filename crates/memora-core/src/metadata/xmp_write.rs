@@ -14,7 +14,8 @@ const DC: &str = "http://purl.org/dc/elements/1.1/";
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
-pub const MEMORA: &str = "http://ns.memora.app/1.0/";
+/// Must never change: files written by Memora are recognized by it.
+pub const MEMORA: &str = "https://github.com/TonyVallad/Memora/ns/1.0/";
 
 const MANAGED: &[(&str, &str)] = &[
     (DC, "description"),

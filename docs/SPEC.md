@@ -129,7 +129,7 @@ Whenever possible, information is written **into the picture file itself** using
 | Keywords / tags | XMP `dc:subject` |
 | Tagged people (names + face boxes) | XMP **MWG face regions** (used by Lightroom, digiKam, Picasa…) |
 | Tagged people (names only) | XMP IPTC `PersonInImage` |
-| Memora-specific data (picture group id, version type, source/tool, person ids) | Custom Memora XMP namespace |
+| Memora-specific data (picture id, date precision, picture group id, version type, source/tool, person ids) | Memora XMP namespace `https://github.com/TonyVallad/Memora/ns/1.0/` (prefix `memora`; must never change) |
 
 Rules:
 
