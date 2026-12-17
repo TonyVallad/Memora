@@ -13,7 +13,7 @@ How Memora is built. For what it does, see [SPEC.md](SPEC.md). For the order of 
 | Users | One library per install, used by one or more **user profiles** (no PIN/password). Profiles share all library data; only personal settings differ. Family members on other computers share pictures and data between installs (no server). |
 | Storage | Library folder on local disk, managed by Memora |
 | File organization | Imported files are copied into the library and organized by Memora (see SPEC, "Library folder structure"). Original file names are kept. |
-| Metadata write-back | Written inside the picture file by default; sidecar `.xmp` as fallback or option |
+| Metadata write-back | Written inside the picture file by default; sidecar `.xmp` as fallback or option. Pure-Rust writer (no Exiv2, which is GPL). |
 | AI colorization/restoration | Not built in for now; results made in external tools are imported as versions |
 | Library size target | A few tens of thousands of photos |
 | Starting data | No existing genealogy or face data; everything is built from scratch |
@@ -80,7 +80,10 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
   - App-level config (library folder path, last used profile, window size): a small file in the OS app-data folder (`%APPDATA%` on Windows, `~/.config` on Linux).
 - **Library lock**: a lock file in `<Library>/.memora/` (holding the profile name, OS user and machine) prevents the library from being opened by two Memora instances at once.
 - **Metadata reading**: pure Rust: `kamadak-exif` for EXIF and `quick-xml` for XMP packets. No native dependency, so builds stay simple on Windows and Linux.
-- **Metadata writing**: decided at the start of milestone 2 (Exiv2 bindings versus a pure-Rust writer). It must support MWG face regions and must not re-encode pixels.
+- **Metadata writing**: our own pure-Rust writer in `memora-core`, not Exiv2. Exiv2 is GPL (Memora is MIT) and would add a C++/CMake build on Windows and Linux. The writer only touches metadata containers:
+  - XMP: the existing packet is merged, not replaced, so properties written by other software are kept. Written inside JPEG (APP1), PNG (`iTXt`) and WebP (`XMP ` chunk); TIFF and HEIC get an `.xmp` sidecar until in-place writing is added for them.
+  - EXIF (JPEG only at first): files without EXIF get a new, minimal EXIF block. Existing EXIF is only changed append-only (values patched in place when their size doesn't change, new entries in a copied IFD appended at the end), so offsets used by camera maker notes stay valid.
+  - Every write goes to a temporary file that is re-read and checked before it replaces the original: the image hash must be unchanged and the metadata must read back as written. Otherwise the original is left untouched and the sidecar is used.
 - **Image hash** (`fingerprint`): a BLAKE3 hash of the image data only, so writing metadata never changes it. JPEG skips APPn/COM segments; PNG skips text, `eXIf` and `tIME` chunks; WebP skips `EXIF`/`XMP ` chunks and the `VP8X` header; TIFF hashes the decoded pixels; HEIC falls back to the whole file for now. Each hash is prefixed with its method (for example `pixels-v1:`) so methods can change later.
 - **Import**: runs on a background thread. Files are analysed in parallel (at most 4 workers); files whose image hash is already in the library are not decoded. They are then placed one at a time: duplicates (same image hash) are skipped, the copy goes through a temporary file and is checked against the source hash before being renamed, and a failed database insert removes the copy. Progress is sent to the UI as `import-progress` events (throttled), and the result as an `import-finished` event.
 - **Image decoding and thumbnails**: `image` crate (JPEG, PNG, TIFF, WebP). Thumbnails are 480 px JPEGs in `<Library>/.memora/thumbnails/<first 2 chars of id>/<id>.jpg`, served to the UI through Tauri's asset protocol (only that folder is allowed). HEIC is imported with a placeholder thumbnail until libheif is added.

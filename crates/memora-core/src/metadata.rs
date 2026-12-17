@@ -1,28 +1,65 @@
 //! Reading metadata from picture files: EXIF (date, GPS, camera, orientation) and XMP
-//! (description, keywords, partial dates). Reading never fails: missing or broken metadata
-//! just leaves fields empty.
+//! (description, keywords, partial dates, place names), embedded or in a sidecar. Reading
+//! never fails: missing or broken metadata just leaves fields empty.
+//!
+//! XMP takes priority over EXIF for the fields Memora writes, because XMP can hold partial
+//! dates and is what Memora (and Lightroom, digiKam…) keep up to date. A sidecar's XMP takes
+//! priority over the XMP embedded in the file.
+
+mod exif_write;
+mod jpeg;
+mod png;
+mod tiff;
+mod webp;
+mod write;
+mod xmp_write;
 
 use std::io::Cursor;
+use std::path::{Path, PathBuf};
 
 use exif::{In, Tag, Value};
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::dates::{PartialDate, TimeOfDay, parse_exif_datetime, parse_iso_date};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub use write::{WritableMetadata, WriteMode, WriteResult, WrittenTo, write};
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct GpsPosition {
     pub latitude: f64,
     pub longitude: f64,
     pub altitude: Option<f64>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaceName {
+    /// Sublocation: a street, a building, "Grandma's house"…
+    pub location: Option<String>,
+    pub city: Option<String>,
+    pub region: Option<String>,
+    pub country: Option<String>,
+}
+
+impl PlaceName {
+    pub fn is_empty(&self) -> bool {
+        self.location.is_none()
+            && self.city.is_none()
+            && self.region.is_none()
+            && self.country.is_none()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ImageMetadata {
+    pub picture_id: Option<Uuid>,
     pub date: Option<PartialDate>,
     pub time: Option<TimeOfDay>,
     pub gps: Option<GpsPosition>,
+    pub place: PlaceName,
     pub camera_make: Option<String>,
     pub camera_model: Option<String>,
     /// EXIF orientation (1–8).
@@ -32,21 +69,49 @@ pub struct ImageMetadata {
 }
 
 pub fn read(bytes: &[u8]) -> ImageMetadata {
+    read_with_sidecar(bytes, None)
+}
+
+/// Reads the file's metadata, with the sidecar's XMP (if any) replacing the embedded XMP.
+pub fn read_with_sidecar(bytes: &[u8], sidecar: Option<&str>) -> ImageMetadata {
     let exif = read_exif(bytes);
-    let xmp = find_xmp_packet(bytes).map(parse_xmp).unwrap_or_default();
+    let xmp = sidecar
+        .and_then(find_xmp_packet_str)
+        .or_else(|| find_xmp_packet(bytes))
+        .map(parse_xmp)
+        .unwrap_or_default();
     merge(exif, xmp)
 }
 
-/// EXIF wins for date/time (exact), XMP fills in what EXIF lacks.
+/// Sidecars are named after the full file name (`IMG_1.jpg.xmp`), like digiKam and darktable,
+/// so `IMG_1.jpg` and `IMG_1.png` don't share one.
+pub fn sidecar_path(picture: &Path) -> PathBuf {
+    let mut name = picture.file_name().unwrap_or_default().to_os_string();
+    name.push(".xmp");
+    picture.with_file_name(name)
+}
+
+/// Reads the picture's sidecar, if there is one: `IMG_1.jpg.xmp`, or Lightroom's `IMG_1.xmp`.
+pub fn read_sidecar(picture: &Path) -> Option<String> {
+    [sidecar_path(picture), picture.with_extension("xmp")]
+        .into_iter()
+        .filter(|path| path != picture)
+        .find_map(|path| std::fs::read_to_string(path).ok())
+}
+
 fn merge(exif: ImageMetadata, xmp: XmpData) -> ImageMetadata {
-    let (date, time) = match exif.date {
-        Some(date) => (Some(date), exif.time),
-        None => xmp.date.map_or((None, None), |(d, t)| (Some(d), t)),
+    let (date, time) = match xmp.date {
+        Some((date, time)) => (Some(date), time),
+        None if xmp.undated => (None, None),
+        None => (exif.date, exif.time),
     };
     ImageMetadata {
+        picture_id: xmp.picture_id,
         date,
         time,
-        description: exif.description.or(xmp.description),
+        gps: xmp.gps.or(exif.gps),
+        place: xmp.place,
+        description: xmp.description.or(exif.description),
         keywords: xmp.keywords,
         ..exif
     }
@@ -81,7 +146,7 @@ fn read_exif(bytes: &[u8]) -> ImageMetadata {
             .and_then(|v| u8::try_from(v).ok())
             .filter(|v| (1..=8).contains(v)),
         description: ascii(Tag::ImageDescription),
-        keywords: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -146,9 +211,131 @@ fn first_ascii(value: &Value) -> Option<String> {
 
 #[derive(Debug, Default, PartialEq)]
 struct XmpData {
+    picture_id: Option<Uuid>,
     date: Option<(PartialDate, Option<TimeOfDay>)>,
+    /// Marked as undated by Memora: any EXIF date is ignored.
+    undated: bool,
+    gps: Option<GpsPosition>,
+    place: PlaceName,
     description: Option<String>,
     keywords: Vec<String>,
+}
+
+/// Raw text of the simple (non-array) XMP properties Memora reads, by qualified name.
+#[derive(Default)]
+struct XmpProperties {
+    date: Option<String>,
+    exif_date: Option<String>,
+    date_precision: Option<String>,
+    latitude: Option<String>,
+    longitude: Option<String>,
+    altitude: Option<String>,
+    altitude_ref: Option<String>,
+}
+
+impl XmpProperties {
+    /// Stores a simple property; returns false if Memora doesn't read it.
+    fn set(&mut self, name: &str, value: &str, data: &mut XmpData) -> bool {
+        let value = value.trim();
+        if value.is_empty() {
+            return true;
+        }
+        let owned = Some(value.to_owned());
+        match name {
+            "photoshop:DateCreated" => self.date = owned,
+            "exif:DateTimeOriginal" => self.exif_date = owned,
+            "memora:DatePrecision" => self.date_precision = owned,
+            "exif:GPSLatitude" => self.latitude = owned,
+            "exif:GPSLongitude" => self.longitude = owned,
+            "exif:GPSAltitude" => self.altitude = owned,
+            "exif:GPSAltitudeRef" => self.altitude_ref = owned,
+            "memora:PictureId" => data.picture_id = Uuid::parse_str(value).ok(),
+            "Iptc4xmpCore:Location" => data.place.location = owned,
+            "photoshop:City" => data.place.city = owned,
+            "photoshop:State" => data.place.region = owned,
+            "photoshop:Country" => data.place.country = owned,
+            "dc:description" if data.description.is_none() => data.description = owned,
+            _ => return false,
+        }
+        true
+    }
+
+    fn finish(self, data: &mut XmpData) {
+        data.undated = self.date_precision.as_deref() == Some("unknown");
+        let date_text = self.date.or(self.exif_date).filter(|_| !data.undated);
+        data.date = date_text
+            .as_deref()
+            .and_then(parse_iso_date)
+            .map(
+                |(date, time)| match (date, self.date_precision.as_deref()) {
+                    (PartialDate::Year { year }, Some("decade")) => (
+                        PartialDate::Decade {
+                            decade: year - year.rem_euclid(10),
+                        },
+                        None,
+                    ),
+                    _ => (date, time),
+                },
+            );
+        data.gps = xmp_gps(
+            self.latitude.as_deref(),
+            self.longitude.as_deref(),
+            self.altitude.as_deref(),
+            self.altitude_ref.as_deref(),
+        );
+    }
+}
+
+fn xmp_gps(
+    latitude: Option<&str>,
+    longitude: Option<&str>,
+    altitude: Option<&str>,
+    altitude_ref: Option<&str>,
+) -> Option<GpsPosition> {
+    let latitude = parse_xmp_coordinate(latitude?, 'N', 'S')?;
+    let longitude = parse_xmp_coordinate(longitude?, 'E', 'W')?;
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return None;
+    }
+    let altitude = altitude
+        .and_then(parse_rational_text)
+        .map(|a| if altitude_ref == Some("1") { -a } else { a });
+    Some(GpsPosition {
+        latitude,
+        longitude,
+        altitude,
+    })
+}
+
+/// Parses an XMP GPS coordinate: `DDD,MM.mmmK` or `DDD,MM,SSK`, K being the direction.
+fn parse_xmp_coordinate(text: &str, positive: char, negative: char) -> Option<f64> {
+    let text = text.trim();
+    let direction = text.chars().last()?.to_ascii_uppercase();
+    let sign = match direction {
+        d if d == positive => 1.0,
+        d if d == negative => -1.0,
+        _ => return None,
+    };
+    let numbers = &text[..text.len() - 1];
+    let parts: Vec<f64> = numbers
+        .split(',')
+        .map(|p| p.trim().parse::<f64>().ok())
+        .collect::<Option<_>>()?;
+    let degrees = match parts.as_slice() {
+        [d, m] => d + m / 60.0,
+        [d, m, s] => d + m / 60.0 + s / 3600.0,
+        _ => return None,
+    };
+    degrees.is_finite().then_some(sign * degrees)
+}
+
+/// Parses `"3500/100"` or `"35"`.
+fn parse_rational_text(text: &str) -> Option<f64> {
+    let value = match text.split_once('/') {
+        Some((n, d)) => n.trim().parse::<f64>().ok()? / d.trim().parse::<f64>().ok()?,
+        None => text.trim().parse().ok()?,
+    };
+    value.is_finite().then_some(value)
 }
 
 /// Finds the XMP packet anywhere in the file (JPEG APP1, PNG iTXt, WebP chunk, TIFF tag).
@@ -158,6 +345,10 @@ fn find_xmp_packet(bytes: &[u8]) -> Option<&str> {
     let start = find(bytes, START)?;
     let end = start + find(&bytes[start..], END)? + END.len();
     std::str::from_utf8(&bytes[start..end]).ok()
+}
+
+fn find_xmp_packet_str(text: &str) -> Option<&str> {
+    find_xmp_packet(text.as_bytes())
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -172,23 +363,23 @@ fn parse_xmp(xml: &str) -> XmpData {
     let mut reader = Reader::from_str(xml);
 
     let mut data = XmpData::default();
+    let mut properties = XmpProperties::default();
     let mut stack: Vec<String> = Vec::new();
     let mut text = String::new();
-    let mut date_text: Option<String> = None;
 
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 let name = e.name().as_ref().to_owned();
                 if name == "rdf:Description" {
-                    read_description_attributes(&e, &mut data, &mut date_text);
+                    read_description_attributes(&e, &mut properties, &mut data);
                 }
                 stack.push(name);
                 text.clear();
             }
             Ok(Event::Empty(e)) => {
                 if e.name().as_ref() == "rdf:Description" {
-                    read_description_attributes(&e, &mut data, &mut date_text);
+                    read_description_attributes(&e, &mut properties, &mut data);
                 }
             }
             Ok(Event::Text(t)) => text.push_str(&t.xml10_content()),
@@ -208,9 +399,8 @@ fn parse_xmp(xml: &str) -> XmpData {
                         ("rdf:li", Some("dc:description")) if data.description.is_none() => {
                             data.description = Some(value.to_owned());
                         }
-                        ("photoshop:DateCreated", _) => date_text = Some(value.to_owned()),
-                        ("exif:DateTimeOriginal" | "xmp:CreateDate", _) if date_text.is_none() => {
-                            date_text = Some(value.to_owned());
+                        (name, _) if !name.starts_with("rdf:") => {
+                            properties.set(name, value, &mut data);
                         }
                         _ => {}
                     }
@@ -225,29 +415,20 @@ fn parse_xmp(xml: &str) -> XmpData {
             }
         }
     }
-    data.date = date_text.as_deref().and_then(parse_iso_date);
+    properties.finish(&mut data);
     data
 }
 
 fn read_description_attributes(
     element: &quick_xml::events::BytesStart<'_>,
+    properties: &mut XmpProperties,
     data: &mut XmpData,
-    date_text: &mut Option<String>,
 ) {
     for attr in element.attributes().flatten() {
         let Ok(value) = attr.normalized_value(XmlVersion::Implicit1_0) else {
             continue;
         };
-        match attr.key.as_ref() {
-            "photoshop:DateCreated" => *date_text = Some(value.into_owned()),
-            "exif:DateTimeOriginal" | "xmp:CreateDate" if date_text.is_none() => {
-                *date_text = Some(value.into_owned());
-            }
-            "dc:description" if data.description.is_none() => {
-                data.description = Some(value.into_owned())
-            }
-            _ => {}
-        }
+        properties.set(attr.key.as_ref(), &value, data);
     }
 }
 
@@ -304,19 +485,86 @@ mod tests {
     }
 
     #[test]
-    fn exif_date_takes_priority_over_xmp() {
+    fn xmp_takes_priority_over_exif() {
+        // A scan: EXIF holds the scanning date, XMP the real (partial) date.
         let exif = ImageMetadata {
             date: PartialDate::day(2023, 11, 15),
+            description: Some("OLYMPUS DIGITAL CAMERA".into()),
+            camera_model: Some("Scanner".into()),
             ..Default::default()
         };
         let xmp = XmpData {
             date: Some((PartialDate::Year { year: 1955 }, None)),
             description: Some("from xmp".into()),
             keywords: vec!["k".into()],
+            ..Default::default()
         };
         let merged = merge(exif, xmp);
-        assert_eq!(merged.date, PartialDate::day(2023, 11, 15));
+        assert_eq!(merged.date, Some(PartialDate::Year { year: 1955 }));
         assert_eq!(merged.description.as_deref(), Some("from xmp"));
         assert_eq!(merged.keywords, ["k"]);
+        assert_eq!(merged.camera_model.as_deref(), Some("Scanner"));
+    }
+
+    #[test]
+    fn exif_date_is_used_without_xmp_date() {
+        let exif = ImageMetadata {
+            date: PartialDate::day(2023, 11, 15),
+            ..Default::default()
+        };
+        let merged = merge(exif, XmpData::default());
+        assert_eq!(merged.date, PartialDate::day(2023, 11, 15));
+    }
+
+    #[test]
+    fn reads_place_gps_id_and_decade() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" memora:PictureId="5f0c1a6e-3d6e-4a53-9b51-0d4b1f7f2a10"
+      memora:DatePrecision="decade" photoshop:DateCreated="1957">
+   <photoshop:City>Vittel</photoshop:City>
+   <photoshop:Country>France</photoshop:Country>
+   <Iptc4xmpCore:Location>Grand Hôtel</Iptc4xmpCore:Location>
+   <exif:GPSLatitude>48,12.3000N</exif:GPSLatitude>
+   <exif:GPSLongitude>5,56,30W</exif:GPSLongitude>
+   <exif:GPSAltitude>3500/10</exif:GPSAltitude>
+   <exif:GPSAltitudeRef>1</exif:GPSAltitudeRef>
+  </rdf:Description></rdf:RDF></x:xmpmeta>"#;
+        let data = parse_xmp(xml);
+        assert_eq!(
+            data.date,
+            Some((PartialDate::Decade { decade: 1950 }, None))
+        );
+        assert_eq!(data.place.city.as_deref(), Some("Vittel"));
+        assert_eq!(data.place.country.as_deref(), Some("France"));
+        assert_eq!(data.place.location.as_deref(), Some("Grand Hôtel"));
+        assert_eq!(data.place.region, None);
+        assert!(data.picture_id.is_some());
+        let gps = data.gps.unwrap();
+        assert!((gps.latitude - 48.205).abs() < 1e-9);
+        assert!((gps.longitude + (5.0 + 56.0 / 60.0 + 30.0 / 3600.0)).abs() < 1e-9);
+        assert_eq!(gps.altitude, Some(-350.0));
+    }
+
+    #[test]
+    fn xmp_create_date_is_not_a_date_taken() {
+        // Scanners write the scanning date there.
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmp:CreateDate="2024-01-02T10:00:00"/></rdf:RDF></x:xmpmeta>"#;
+        assert_eq!(parse_xmp(xml).date, None);
+    }
+
+    #[test]
+    fn sidecar_xmp_replaces_embedded_xmp() {
+        let sidecar = XMP.replace("1955", "1972-07");
+        let metadata = read_with_sidecar(XMP.as_bytes(), Some(&sidecar));
+        assert_eq!(metadata.date, PartialDate::month(1972, 7));
+    }
+
+    #[test]
+    fn sidecar_is_named_after_the_full_file_name() {
+        assert_eq!(
+            sidecar_path(Path::new("2023/IMG_1.jpg")),
+            Path::new("2023/IMG_1.jpg.xmp")
+        );
     }
 }

@@ -60,8 +60,10 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 2 – Metadata in files
 
-- [ ] Choose the metadata writer (Exiv2 bindings or pure Rust), then write date, GPS, place name, description, keywords
-- [ ] Partial dates written to XMP; EXIF date only when exact
+- [x] Choose the metadata writer: pure Rust, written in `memora-core` (see ARCHITECTURE)
+- [ ] Write date, GPS, place name, description, keywords
+- [x] Metadata writer in `memora-core`: XMP merge (JPEG, PNG, WebP), append-only EXIF (JPEG), verified writes, sidecar fallback; tested on real camera files
+- [x] Partial dates written to XMP; EXIF date only when exact
 - [ ] Sidecar `.xmp` fallback (and "sidecar only" setting)
 - [ ] Edit date, location (coordinates / place name), description and keywords from the details panel
 - [ ] Changing an event's date or label renames/moves its folder

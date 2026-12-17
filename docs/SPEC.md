@@ -123,8 +123,8 @@ Whenever possible, information is written **into the picture file itself** using
 | Information | Where it is stored in the file |
 | --- | --- |
 | GPS location (even if added later) | EXIF GPS tags + XMP |
-| Place name (city, country) | XMP / IPTC location fields |
-| Date taken | EXIF `DateTimeOriginal` when exact; XMP `photoshop:DateCreated` for partial dates ("1950", "1972-07") |
+| Place name (sublocation, city, region, country) | XMP `Iptc4xmpCore:Location`, `photoshop:City`, `photoshop:State`, `photoshop:Country` |
+| Date taken | XMP `photoshop:DateCreated` (also partial: "1950", "1972-07"); EXIF `DateTimeOriginal` too when the date is a full day. Decades are written as their first year plus `memora:DatePrecision="decade"`. |
 | Description / caption | XMP `dc:description` + EXIF `ImageDescription` |
 | Keywords / tags | XMP `dc:subject` |
 | Tagged people (names + face boxes) | XMP **MWG face regions** (used by Lightroom, digiKam, Picasa…) |
@@ -135,7 +135,10 @@ Rules:
 
 - **Image pixels are never modified.** Only the metadata block is rewritten, without re-encoding the image, so there is no quality loss.
 - Any change made in Memora (adding a location, tagging or untagging someone, renaming a person) is **written back to the files** affected.
-- For formats where writing inside the file is unsafe or unsupported (RAW, some HEIC files), an **`.xmp` sidecar file** is written next to the picture instead.
+- For formats where writing inside the file is unsafe or unsupported (for now TIFF, HEIC and RAW), or if a write can't be verified, an **`.xmp` sidecar file** is written next to the picture instead, named after the full file name (`IMG_1234.jpg.xmp`, as digiKam and darktable do). If a sidecar exists, it is kept up to date even when the file itself is written.
+- Metadata written by other software is kept: Memora only replaces the properties it manages.
+- When reading, **XMP takes priority over EXIF** for the date, location and description (XMP can hold partial dates, and it is what Memora and photo software keep up to date), and a sidecar takes priority over the file. Scanners often put the scanning date in EXIF, so XMP `xmp:CreateDate` is not used as a date taken.
+- Marking a picture as undated doesn't delete the camera's EXIF date: Memora writes `memora:DatePrecision="unknown"` in XMP, which hides it.
 - Data that doesn't belong in a picture stays in the database only: genealogy tree, person profiles (birth date, biography…), face recognition data, albums.
 - Setting: "Write metadata to files" (on by default), with a choice between "inside the file" and "sidecar files only" for people who prefer never to touch their originals.
 
