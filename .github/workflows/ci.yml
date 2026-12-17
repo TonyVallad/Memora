@@ -25,7 +25,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf unzip
 
       - uses: pnpm/action-setup@v4
 
@@ -39,6 +39,16 @@ jobs:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A failed compile should still keep the dependency build, or the next run starts over.
+          cache-on-failure: true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            crates/memora-core/.models
+            crates/memora-core/.geo
+          key: bundled-data-${{ hashFiles('crates/memora-core/build.rs') }}
 
       - name: Install UI dependencies
         run: pnpm install --frozen-lockfile

@@ -115,17 +115,42 @@ fn prepare_gazetteer() {
     println!("cargo:rerun-if-changed={}", countries.display());
 }
 
+/// Opens the GeoNames zip. `unzip` is used first. Windows `tar` can also open a zip;
+/// GNU tar, which Linux CI has, cannot, so a failed `tar` must not be the only attempt.
 fn extract_zip(zip: &Path, dir: &Path) {
-    let status = Command::new("tar")
+    if unzip(zip, dir) || tar_extract(zip, dir) {
+        return;
+    }
+    let _ = fs::remove_file(zip);
+    panic!(
+        "could not unpack {}. Install unzip, or use a tar that opens zip files.",
+        zip.display()
+    );
+}
+
+fn unzip(zip: &Path, dir: &Path) -> bool {
+    match Command::new("unzip")
+        .args(["-o", "-q"])
+        .arg(zip)
+        .arg("-d")
+        .arg(dir)
+        .status()
+    {
+        Ok(status) => status.success(),
+        Err(_) => false,
+    }
+}
+
+fn tar_extract(zip: &Path, dir: &Path) -> bool {
+    match Command::new("tar")
         .args(["-xf"])
         .arg(zip)
         .arg("-C")
         .arg(dir)
         .status()
-        .unwrap_or_else(|e| panic!("tar is required to unpack the gazetteer: {e}"));
-    if !status.success() {
-        let _ = fs::remove_file(zip);
-        panic!("could not unpack {}", zip.display());
+    {
+        Ok(status) => status.success(),
+        Err(_) => false,
     }
 }
 
