@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { api, type PictureDetails } from "../api";
+import { api, type AlbumSummary, type DeletePreview, type PictureDetails } from "../api";
 import { formatPartialDate, formatTime } from "../dates";
 import {
   isEmptyPatch,
@@ -12,6 +12,7 @@ import {
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { MetadataFields } from "./MetadataFields";
 import { Thumbnail } from "./Thumbnail";
@@ -48,6 +49,7 @@ export function PictureDetailsPanel({ pictureId, thumbnailsDir, onClose }: Props
           <div className="side-panel-preview">
             <Thumbnail picture={details} thumbnailsDir={thumbnailsDir} />
           </div>
+          <PictureLibrary pictureId={pictureId} onClose={onClose} />
           {editing ? (
             <PictureEditor details={details} onDone={() => setEditing(false)} />
           ) : (
@@ -177,5 +179,91 @@ function PictureEditor({ details, onDone }: { details: PictureDetails; onDone: (
         </button>
       </div>
     </form>
+  );
+}
+
+function PictureLibrary({ pictureId, onClose }: { pictureId: string; onClose: () => void }) {
+  const t = useT();
+  const { refresh } = useImport();
+  const [albums, setAlbums] = useState<AlbumSummary[]>([]);
+  const [membership, setMembership] = useState<Record<string, string[]>>({});
+  const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    void run(async () => {
+      const listed = await api.listAlbums();
+      const details = await Promise.all(listed.map((album) => api.getAlbum(album.id)));
+      setAlbums(listed);
+      setMembership(Object.fromEntries(details.map((album) => [album.id, album.pictures])));
+    });
+  }, [run, pictureId]);
+
+  const toggle = (albumId: string) => {
+    const current = membership[albumId] ?? [];
+    const next = current.includes(pictureId)
+      ? current.filter((id) => id !== pictureId)
+      : [...current, pictureId];
+    void run(async () => {
+      await api.setAlbumPictures(albumId, next);
+      setMembership((value) => ({ ...value, [albumId]: next }));
+      refresh();
+    });
+  };
+
+  return (
+    <div className="editor">
+      <fieldset>
+        <legend>{t("album-membership")}</legend>
+        {albums.length === 0 && <p className="muted">{t("album-empty")}</p>}
+        {albums.map((album) => (
+          <label key={album.id} className="check">
+            <input
+              type="checkbox"
+              checked={(membership[album.id] ?? []).includes(pictureId)}
+              disabled={busy}
+              onChange={() => toggle(album.id)}
+            />
+            {album.name}
+          </label>
+        ))}
+      </fieldset>
+      <ErrorText error={error} />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void run(async () =>
+            setPreview(await api.previewDelete({ kind: "pictures", ids: [pictureId] })),
+          )
+        }
+      >
+        {t("picture-delete")}
+      </button>
+      {preview && (
+        <ConfirmDialog
+          title={t("delete-title")}
+          confirmLabel={t("delete-confirm")}
+          busy={busy}
+          onCancel={() => setPreview(null)}
+          body={
+            <>
+              <p>{t("delete-pictures", { count: preview.pictures })}</p>
+              {preview.otherAlbums.length > 0 && (
+                <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
+              )}
+            </>
+          }
+          onConfirm={() =>
+            void run(async () => {
+              await api.deleteLibraryItems({ kind: "pictures", ids: [pictureId] });
+              setPreview(null);
+              refresh();
+              onClose();
+            })
+          }
+        />
+      )}
+    </div>
   );
 }

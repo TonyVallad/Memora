@@ -10,6 +10,7 @@ import {
   type MapStyle,
   type PersonSummary,
   type PersonTogether,
+  type SearchHit,
 } from "../api";
 import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
@@ -18,13 +19,16 @@ import { findNamedPerson, joinedName, personLabel } from "../personLabel";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { GroupsSection } from "./GroupsSection";
+import { TimelineView } from "./TimelineView";
+import { rememberView } from "./ViewModeBar";
 import { MapView } from "./MapSection";
 import { FaceCrop } from "./FaceCrop";
 import { FaceAttention } from "./FaceStatus";
 import { NameField } from "./NameField";
 import { PersonName } from "./PersonName";
 
-type Screen = "list" | "review" | "clusters";
+type Screen = "list" | "review" | "clusters" | "groups";
 
 interface NameDraft {
   nickname: string;
@@ -111,11 +115,18 @@ export function PeopleSection({
         >
           {t("people-clusters")}
         </button>
+        <button
+          className={screen === "groups" ? "primary" : ""}
+          onClick={() => setScreen("groups")}
+        >
+          {t("nav-groups")}
+        </button>
         <button onClick={() => onOpen("new")}>{t("people-new")}</button>
       </div>
       {screen === "list" && <PeopleList onOpen={onOpen} margin={margin} />}
       {screen === "review" && <Review onOpen={onOpen} margin={margin} />}
       {screen === "clusters" && <Clusters margin={margin} />}
+      {screen === "groups" && <GroupsSection />}
     </div>
   );
 }
@@ -421,12 +432,17 @@ function PersonProfile({
   const [pictures, setPictures] = useState<FaceBox[]>([]);
   const [dir, setDir] = useState("");
   const [crops, setCrops] = useState(true);
-  const [tab, setTab] = useState<"gallery" | "map" | "information" | "people">("gallery");
+  const [tab, setTab] = useState<"gallery" | "map" | "timeline" | "information" | "people">(
+    "gallery",
+  );
+  const [timeline, setTimeline] = useState<{ dir: string; hits: SearchHit[] } | null>(null);
+  const [names, setNames] = useState<Record<string, string>>({});
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [shownId, setShownId] = useState(personId);
   if (shownId !== personId) {
     setShownId(personId);
     setTab("gallery");
+    setTimeline(null);
     setChoosingPhoto(false);
     setPerson(personId === "new" ? blankPerson() : null);
     setPictures([]);
@@ -441,15 +457,23 @@ function PersonProfile({
       setKnown(listed.items);
       setDir(listed.thumbnailsDir);
       if (personId === "new") return;
-      const [loaded, pics, company] = await Promise.all([
+      const [loaded, pics, company, found, modes] = await Promise.all([
         api.getPerson(personId),
         api.personPictures(personId),
         api.peopleTogether(personId),
+        api.searchPictures({ people: [personId], matchAllPeople: true }),
+        api.viewModes(profileId),
       ]);
       setPerson(loaded);
       setPictures(pics.items);
       setDir(pics.thumbnailsDir);
       setTogether(company.items);
+      setTimeline({ dir: found.thumbnailsDir, hits: found.hits });
+      setNames(Object.fromEntries(listed.items.map((person) => [person.id, person.displayName])));
+      const saved = modes.person;
+      if (saved === "map") setTab("map");
+      if (saved === "timeline") setTab("timeline");
+      if (saved === "grid") setTab("gallery");
     });
   }, [run, personId, profileId]);
 
@@ -475,7 +499,15 @@ function PersonProfile({
     pictures.find((face) => face.id === person.profileFaceId) ?? pictures[0] ?? null;
   const showGallery = person.id && tab === "gallery";
   const showMap = person.id && tab === "map";
+  const showTimeline = person.id && tab === "timeline";
   const showPeople = person.id && tab === "people";
+  const chooseTab = (next: typeof tab) => {
+    setChoosingPhoto(false);
+    setTab(next);
+    if (person.id && (next === "gallery" || next === "map" || next === "timeline")) {
+      rememberView(profileId, "person", next === "gallery" ? "grid" : next);
+    }
+  };
 
   return (
     <div className={showMap ? "person-profile profile-map-page" : "person-profile"}>
@@ -521,38 +553,26 @@ function PersonProfile({
         <div className="viewer-toolbar profile-tabs">
           <button
             className={tab === "gallery" ? "primary" : ""}
-            onClick={() => {
-              setChoosingPhoto(false);
-              setTab("gallery");
-            }}
+            onClick={() => chooseTab("gallery")}
           >
             {t("people-tab-gallery")}
           </button>
-          <button
-            className={tab === "map" ? "primary" : ""}
-            onClick={() => {
-              setChoosingPhoto(false);
-              setTab("map");
-            }}
-          >
+          <button className={tab === "map" ? "primary" : ""} onClick={() => chooseTab("map")}>
             {t("nav-map")}
           </button>
           <button
+            className={tab === "timeline" ? "primary" : ""}
+            onClick={() => chooseTab("timeline")}
+          >
+            {t("view-timeline")}
+          </button>
+          <button
             className={tab === "information" ? "primary" : ""}
-            onClick={() => {
-              setChoosingPhoto(false);
-              setTab("information");
-            }}
+            onClick={() => chooseTab("information")}
           >
             {t("people-tab-information")}
           </button>
-          <button
-            className={tab === "people" ? "primary" : ""}
-            onClick={() => {
-              setChoosingPhoto(false);
-              setTab("people");
-            }}
-          >
+          <button className={tab === "people" ? "primary" : ""} onClick={() => chooseTab("people")}>
             {t("people-tab-people")}
           </button>
         </div>
@@ -714,6 +734,15 @@ function PersonProfile({
             )}
           </div>
         </div>
+      )}
+      {showTimeline && timeline && person.id && (
+        <TimelineView
+          hits={timeline.hits}
+          thumbnailsDir={timeline.dir}
+          names={names}
+          onOpen={onOpenPicture}
+          onRange={() => undefined}
+        />
       )}
       {showMap && (
         <MapView

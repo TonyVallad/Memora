@@ -29,7 +29,8 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - When unsure of intent, ask a brief clarifying question.
 - Before adding a dependency (crate or npm package), justify it and ask for approval.
 - When a task from the roadmap is completed, tick it in `docs/ROADMAP.md`.
-- When behavior or a decision changes, update `docs/SPEC.md` or `docs/ARCHITECTURE.md` in the same change.
+- Keep `docs/SPEC.md`, `docs/ARCHITECTURE.md`, and `docs/ROADMAP.md` up to date with the behavior and decisions of the same change.
+- When a milestone is finished and the checks pass, commit it and push it.
 
 ## Coding conventions
 

@@ -184,6 +184,31 @@ pub fn set_profile_map_strip_height(
     )?)
 }
 
+#[tauri::command]
+pub fn view_modes(
+    state: State<'_, AppState>,
+    id: Uuid,
+) -> CommandResult<std::collections::HashMap<String, String>> {
+    let inner = state.lock();
+    Ok(profiles::view_modes(inner.library()?.conn(), id)?)
+}
+
+#[tauri::command]
+pub fn set_view_mode(
+    state: State<'_, AppState>,
+    id: Uuid,
+    place: String,
+    mode: String,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(profiles::set_view_mode(
+        inner.library()?.conn(),
+        id,
+        &place,
+        &mode,
+    )?)
+}
+
 /// Lets the UI load thumbnails and the pictures themselves through the asset protocol.
 fn allow_thumbnails(app: &AppHandle, library: &Library) {
     for dir in [library.thumbnails_dir(), library.root().to_path_buf()] {

@@ -45,6 +45,8 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-invalid-version-kind");
     case "unsupportedPicture":
       return l10n.getString("error-unsupported-picture");
+    case "invalidName":
+      return l10n.getString("error-invalid-name");
     case "versionNotFound":
       return l10n.getString("error-not-found");
     case "libraryFolderMissing":

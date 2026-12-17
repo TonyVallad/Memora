@@ -68,6 +68,7 @@ export type CommandError =
   | { kind: "imageAlreadyInLibrary" }
   | { kind: "invalidVersionKind" }
   | { kind: "unsupportedPicture" }
+  | { kind: "invalidName" }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -90,7 +91,108 @@ export interface GalleryEvent {
   id: string;
   label: string | null;
   date: PartialDate | null;
+  end: PartialDate | null;
   pictures: PictureThumb[];
+}
+
+export type ViewPlace = "gallery" | "search" | "album" | "event" | "person";
+export type ViewMode = "grid" | "map" | "timeline";
+
+export interface PeopleGroup {
+  id: string;
+  name: string;
+  note: string | null;
+  members: string[];
+}
+
+export interface EventAssignments {
+  people: string[];
+  groups: string[];
+}
+
+export interface AlbumSummary {
+  id: string;
+  name: string;
+  eventId: string | null;
+  pictureCount: number;
+}
+
+export interface AlbumDetails {
+  id: string;
+  name: string;
+  eventId: string | null;
+  pictures: string[];
+  events: string[];
+  latitude: number | null;
+  longitude: number | null;
+  precision: LocationPrecision | null;
+  place: PlaceName;
+}
+
+export type DeleteTarget =
+  | { kind: "pictures"; ids: string[] }
+  | { kind: "album"; id: string }
+  | { kind: "event"; id: string };
+
+export interface DeletePreview {
+  pictures: number;
+  otherAlbums: string[];
+  removedAlbums: string[];
+}
+
+export interface KeywordCount {
+  keyword: string;
+  count: number;
+}
+
+export interface PictureQuery {
+  people: string[];
+  matchAllPeople: boolean;
+  place?: string | null;
+  yearFrom?: number | null;
+  yearTo?: number | null;
+  keyword?: string | null;
+  text?: string | null;
+  albumId?: string | null;
+  eventId?: string | null;
+  versionKind?: string | null;
+  untaggedFaces?: boolean;
+  noLocation?: boolean;
+  noDate?: boolean;
+}
+
+export interface SearchHit {
+  id: string;
+  hasThumbnail: boolean;
+  eventId: string;
+  eventLabel: string | null;
+  eventDate: PartialDate | null;
+  eventEnd: PartialDate | null;
+  date: PartialDate | null;
+  people: string[];
+}
+
+export type SearchSuggestion =
+  | { kind: "person"; id: string; label: string }
+  | { kind: "place"; name: string }
+  | { kind: "decade"; year: number }
+  | { kind: "year"; year: number }
+  | { kind: "keyword"; name: string }
+  | { kind: "album"; id: string; name: string }
+  | { kind: "version"; versionKind: string }
+  | { kind: "status"; status: "untaggedFaces" | "noLocation" | "noDate" };
+
+export interface SearchView {
+  thumbnailsDir: string;
+  hits: SearchHit[];
+}
+
+export interface HomeBoard {
+  missingDate: number;
+  missingLocation: number;
+  recentVersions: PictureThumb[];
+  recentlyTagged: PersonSummary[];
+  featured: PersonSummary[];
 }
 
 export interface GalleryView {
@@ -173,6 +275,12 @@ export interface MapFilter {
   yearFrom?: number | null;
   yearTo?: number | null;
   includeUndated?: boolean;
+  albumId?: string | null;
+  place?: string | null;
+  matchAllPeople?: boolean;
+  untaggedFaces?: boolean;
+  noLocation?: boolean;
+  noDate?: boolean;
 }
 
 export interface MapPicture {
@@ -549,4 +657,42 @@ export const api = {
   cancelFaceScan: () => invoke<void>("cancel_face_scan"),
   getFaceScanProgress: () => invoke<FaceScanProgress | null>("get_face_scan_progress"),
   getFileWriteProgress: () => invoke<FileWriteProgress | null>("get_file_write_progress"),
+  viewModes: (id: string) => invoke<Record<string, ViewMode>>("view_modes", { id }),
+  setViewMode: (id: string, place: ViewPlace, mode: ViewMode) =>
+    invoke<void>("set_view_mode", { id, place, mode }),
+  listGroups: () => invoke<PeopleGroup[]>("list_groups"),
+  createGroup: (name: string, note: string | null) =>
+    invoke<PeopleGroup>("create_group", { draft: { name, note } }),
+  updateGroup: (id: string, name: string, note: string | null) =>
+    invoke<PeopleGroup>("update_group", { id, draft: { name, note } }),
+  setGroupMembers: (id: string, members: string[]) =>
+    invoke<PeopleGroup>("set_group_members", { id, members }),
+  deleteGroup: (id: string) => invoke<void>("delete_group", { id }),
+  eventAssignments: (id: string) => invoke<EventAssignments>("event_assignments", { id }),
+  setEventPeople: (id: string, people: string[]) =>
+    invoke<void>("set_event_people", { id, people }),
+  setEventGroups: (id: string, groups: string[]) =>
+    invoke<void>("set_event_groups", { id, groups }),
+  setEventEnd: (id: string, end: PartialDate | null) => invoke<void>("set_event_end", { id, end }),
+  listAlbums: () => invoke<AlbumSummary[]>("list_albums"),
+  getAlbum: (id: string) => invoke<AlbumDetails>("get_album", { id }),
+  createAlbum: (name: string) => invoke<AlbumDetails>("create_album", { name }),
+  renameAlbum: (id: string, name: string) => invoke<AlbumDetails>("rename_album", { id, name }),
+  setAlbumLink: (id: string, eventId: string | null) =>
+    invoke<AlbumDetails>("set_album_link", { id, eventId }),
+  setAlbumPictures: (id: string, pictures: string[]) =>
+    invoke<AlbumDetails>("set_album_pictures", { id, pictures }),
+  setAlbumEvents: (id: string, events: string[]) =>
+    invoke<AlbumDetails>("set_album_events", { id, events }),
+  placeAlbum: (request: PlaceRequest) => invoke<AlbumDetails>("place_album", { request }),
+  clearAlbumLocation: (id: string) => invoke<AlbumDetails>("clear_album_location", { id }),
+  previewDelete: (target: DeleteTarget) => invoke<DeletePreview>("preview_delete", { target }),
+  deleteLibraryItems: (target: DeleteTarget) => invoke<number>("delete_library_items", { target }),
+  listKeywords: () => invoke<KeywordCount[]>("list_keywords"),
+  renameKeyword: (from: string, to: string) =>
+    invoke<BulkEditSummary>("rename_keyword", { from, to }),
+  removeKeyword: (keyword: string) => invoke<BulkEditSummary>("remove_keyword", { keyword }),
+  searchPictures: (query: PictureQuery) => invoke<SearchView>("search_pictures", { query }),
+  suggestSearch: (text: string) => invoke<SearchSuggestion[]>("suggest_search", { text }),
+  homeBoard: () => invoke<HomeBoard>("home_board"),
 };

@@ -91,6 +91,15 @@ pub enum CoreError {
 
     #[error("that point cannot be saved as a location")]
     InvalidLocation,
+
+    #[error("album not found: {0}")]
+    AlbumNotFound(Uuid),
+
+    #[error("group not found: {0}")]
+    GroupNotFound(Uuid),
+
+    #[error("invalid name")]
+    InvalidName,
 }
 
 impl CoreError {

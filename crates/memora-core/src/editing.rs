@@ -210,6 +210,92 @@ fn apply_keywords(change: &KeywordChange, current: &[String]) -> Vec<String> {
     keywords
 }
 
+/// Renames a keyword on every picture that has it, and writes the files.
+pub fn rename_keyword(
+    root: &Path,
+    conn: &mut Connection,
+    from: &str,
+    to: &str,
+) -> Result<BulkEditSummary> {
+    let from = from.trim();
+    let to = to.trim();
+    if from.is_empty() || to.is_empty() {
+        return Err(CoreError::InvalidName);
+    }
+    if from.eq_ignore_ascii_case(to) {
+        return Ok(BulkEditSummary::default());
+    }
+    change_keyword(root, conn, from, Some(to))
+}
+
+/// Removes a keyword from every picture that has it, and writes the files.
+pub fn remove_keyword(
+    root: &Path,
+    conn: &mut Connection,
+    keyword: &str,
+) -> Result<BulkEditSummary> {
+    let keyword = keyword.trim();
+    if keyword.is_empty() {
+        return Err(CoreError::InvalidName);
+    }
+    change_keyword(root, conn, keyword, None)
+}
+
+fn change_keyword(
+    root: &Path,
+    conn: &mut Connection,
+    keyword: &str,
+    replacement: Option<&str>,
+) -> Result<BulkEditSummary> {
+    let ids = picture_ids_with_keyword(conn, keyword)?;
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    let add = replacement
+        .map(|value| vec![value.to_owned()])
+        .unwrap_or_default();
+    let summary = apply_to_pictures(
+        root,
+        conn,
+        &ids,
+        |_| {
+            Some(MetadataPatch {
+                keywords: KeywordChange::Change {
+                    add: add.clone(),
+                    remove: vec![keyword.to_owned()],
+                },
+                ..Default::default()
+            })
+        },
+        mode,
+    );
+    tracing::info!(
+        keyword,
+        replaced = replacement.is_some(),
+        ?summary,
+        "keyword updated"
+    );
+    Ok(summary)
+}
+
+fn picture_ids_with_keyword(conn: &Connection, keyword: &str) -> Result<Vec<Uuid>> {
+    let mut statement =
+        conn.prepare("SELECT picture_id FROM picture_keyword WHERE keyword = ?1 COLLATE NOCASE")?;
+    let ids = statement
+        .query_map(rusqlite::params![keyword], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.into_iter()
+        .map(|id| {
+            Uuid::parse_str(&id).map_err(|error| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(error),
+                )
+                .into()
+            })
+        })
+        .collect()
+}
+
 fn validate(patch: &MetadataPatch) -> Result<()> {
     if let FieldChange::Set(taken) = &patch.date {
         let time_ok = taken

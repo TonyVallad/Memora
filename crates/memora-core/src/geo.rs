@@ -30,6 +30,14 @@ pub struct MapFilter {
     pub year_from: Option<i32>,
     pub year_to: Option<i32>,
     pub include_undated: bool,
+    /// Limit the map to one album. Pictures of an included event are included.
+    pub album_id: Option<Uuid>,
+    /// When set, every chosen person must be in the picture. Otherwise any of them.
+    pub match_all_people: bool,
+    pub place: Option<String>,
+    pub untagged_faces: bool,
+    pub no_location: bool,
+    pub no_date: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -114,17 +122,17 @@ pub fn map_pictures(conn: &Connection, filter: &MapFilter) -> Result<MapPictures
     let (year_min, year_max) = year_bounds(conn, &filter)?;
     let scope = scope_clause(&filter, true);
     let sql = format!(
-        "SELECT p.id, p.has_thumbnail,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.latitude ELSE e.latitude END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.longitude ELSE e.longitude END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.location_precision ELSE e.location_precision END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.place_location ELSE e.place_location END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.place_city ELSE e.place_city END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.place_region ELSE e.place_region END,
-                CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.place_country ELSE e.place_country END,
+        "SELECT p.id, p.has_thumbnail, {lat}, {lon}, {precision}, {location}, {city}, {region}, {country},
                 COALESCE(p.date_year, e.date_year)
          {from}
          ORDER BY COALESCE(p.date_year, e.date_year) DESC, p.id",
+        lat = borrowed("latitude"),
+        lon = borrowed("longitude"),
+        precision = borrowed("location_precision"),
+        location = borrowed("place_location"),
+        city = borrowed("place_city"),
+        region = borrowed("place_region"),
+        country = borrowed("place_country"),
         from = scope.sql
     );
     let mut statement = conn.prepare(&sql)?;
@@ -215,6 +223,38 @@ pub fn place_event(conn: &Connection, request: &PlaceRequest) -> Result<EventLoc
         "event location"
     );
     event_location(conn, request.id)
+}
+
+pub fn place_album(
+    conn: &Connection,
+    request: &PlaceRequest,
+) -> Result<crate::organize::AlbumDetails> {
+    let point = GpsPosition {
+        latitude: request.latitude,
+        longitude: request.longitude,
+        altitude: None,
+    };
+    let resolved = resolve_location(point, request.precision, request.from_search, gazetteer())?;
+    tracing::info!(
+        album_id = %request.id,
+        precision = resolved.precision.as_str(),
+        "album location set"
+    );
+    crate::organize::set_album_place(
+        conn,
+        request.id,
+        Some(catalog::EventPlace {
+            latitude: resolved.gps.latitude,
+            longitude: resolved.gps.longitude,
+            precision: resolved.precision.as_str(),
+            place: &resolved.place,
+        }),
+    )
+}
+
+pub fn clear_album_location(conn: &Connection, id: Uuid) -> Result<crate::organize::AlbumDetails> {
+    tracing::info!(album_id = %id, "album location cleared");
+    crate::organize::set_album_place(conn, id, None)
 }
 
 pub fn clear_event_location(conn: &Connection, id: Uuid) -> Result<EventLocation> {
@@ -329,6 +369,19 @@ fn year_bounds(conn: &Connection, filter: &MapFilter) -> Result<(Option<i32>, Op
     Ok((min.map(|year| year as i32), max.map(|year| year as i32)))
 }
 
+/// Picture coordinates, otherwise the event's, otherwise the oldest album that contains the picture.
+fn borrowed(column: &str) -> String {
+    format!(
+        "CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL THEN p.{column} \
+         WHEN e.latitude IS NOT NULL AND e.longitude IS NOT NULL THEN e.{column} \
+         ELSE (SELECT a.{column} FROM album a \
+               WHERE a.latitude IS NOT NULL AND a.longitude IS NOT NULL \
+                 AND (EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = a.id AND ap.picture_id = p.id) \
+                   OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = a.id AND ae.event_id = p.event_id)) \
+               ORDER BY a.created_at LIMIT 1) END"
+    )
+}
+
 fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
     let mut sql = String::from(" FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1");
     let mut args = Vec::new();
@@ -338,7 +391,14 @@ fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
         );
         args.push(Value::Text(person.to_string()));
     }
-    if !filter.people.is_empty() {
+    if filter.match_all_people {
+        for id in &filter.people {
+            sql.push_str(
+                " AND EXISTS (SELECT 1 FROM face f WHERE f.picture_id = p.id AND f.status = 'confirmed' AND f.person_id = ?)",
+            );
+            args.push(Value::Text(id.to_string()));
+        }
+    } else if !filter.people.is_empty() {
         let marks = vec!["?"; filter.people.len()].join(", ");
         sql.push_str(&format!(
             " AND EXISTS (SELECT 1 FROM face f WHERE f.picture_id = p.id AND f.status = 'confirmed' AND f.person_id IN ({marks}))"
@@ -346,6 +406,14 @@ fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
         for id in &filter.people {
             args.push(Value::Text(id.to_string()));
         }
+    }
+    if let Some(album) = filter.album_id {
+        sql.push_str(
+            " AND (EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = ? AND ap.picture_id = p.id) \
+             OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = ? AND ae.event_id = p.event_id))",
+        );
+        args.push(Value::Text(album.to_string()));
+        args.push(Value::Text(album.to_string()));
     }
     if let Some(keyword) = &filter.keyword {
         sql.push_str(
@@ -358,6 +426,31 @@ fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
             " AND EXISTS (SELECT 1 FROM version v WHERE v.picture_id = p.id AND v.kind = ?)",
         );
         args.push(Value::Text(kind.clone()));
+    }
+    if let Some(place) = cleaned(filter.place.as_deref()) {
+        sql.push_str(
+            " AND (p.place_city LIKE ? COLLATE NOCASE OR p.place_region LIKE ? COLLATE NOCASE \
+             OR p.place_country LIKE ? COLLATE NOCASE OR p.place_location LIKE ? COLLATE NOCASE \
+             OR e.place_city LIKE ? COLLATE NOCASE OR e.place_region LIKE ? COLLATE NOCASE \
+             OR e.place_country LIKE ? COLLATE NOCASE OR e.place_location LIKE ? COLLATE NOCASE)",
+        );
+        let like = format!("%{place}%");
+        for _ in 0..8 {
+            args.push(Value::Text(like.clone()));
+        }
+    }
+    if filter.untagged_faces {
+        sql.push_str(
+            " AND EXISTS (SELECT 1 FROM face f WHERE f.picture_id = p.id AND f.status != 'confirmed')",
+        );
+    }
+    if filter.no_location {
+        sql.push_str(
+            " AND (p.latitude IS NULL OR p.longitude IS NULL) AND (e.latitude IS NULL OR e.longitude IS NULL)",
+        );
+    }
+    if filter.no_date {
+        sql.push_str(" AND p.date_year IS NULL AND e.date_year IS NULL");
     }
     if year && let (Some(from), Some(to)) = (filter.year_from, filter.year_to) {
         sql.push_str(
@@ -468,7 +561,7 @@ fn nonempty(value: &str) -> Option<String> {
     }
 }
 
-fn fold(value: &str) -> String {
+pub(crate) fn fold(value: &str) -> String {
     let mut out = String::new();
     for ch in value.to_lowercase().chars() {
         match ch {

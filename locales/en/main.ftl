@@ -363,3 +363,82 @@ map-attribution-satellite = Tiles © Esri — Source: Esri, Maxar, Earthstar Geo
 map-attribution-dark = Tiles © Esri — Esri, DeLorme, NAVTEQ
 map-attribution-grey = Tiles © Esri — Esri, DeLorme, NAVTEQ
 error-invalid-location = That point cannot be saved as a location.
+
+nav-search = Search
+nav-groups = Groups
+view-grid = Grid
+view-map = Map
+view-timeline = Timeline
+search-placeholder = Search people, places, dates, tags…
+search-kind-person = Person
+search-kind-place = Place
+search-kind-decade = Decade
+search-kind-year = Year
+search-kind-keyword = Tag
+search-kind-album = Album
+search-kind-version = Version
+search-kind-status = Status
+search-decade = { $year }s
+search-status-untaggedFaces = Untagged faces
+search-status-noLocation = No location
+search-status-noDate = No date
+timeline-zoom-decade = Decades
+timeline-zoom-year = Years
+timeline-zoom-month = Months
+timeline-zoom-day = Days
+timeline-year = Year
+timeline-month = Month
+timeline-clear-range = Clear dates
+timeline-undated = Undated ({ $count })
+timeline-undated-hint = Drag a picture onto a date to set it.
+timeline-person = Person
+album-name = Album name
+album-create = Create album
+album-empty = No albums yet.
+album-rename = Rename
+album-delete = Delete album
+album-link = Linked event
+album-link-none = Not linked
+album-link-hint = Linking an album to an event does not add that event's pictures. Include the event below to add all of them.
+album-events = Included events
+album-remove-picture = Remove from album
+album-location = Album location
+album-location-hint = Used on the map only for pictures that have no location of their own and whose event has none. The oldest album wins. This is not written into the pictures.
+album-membership = Albums
+group-hint = A group is a named set of people, such as coworkers or a school class. Family links stay in the family tree.
+group-name = Group name
+group-note = Note
+group-create = Create group
+group-delete = Delete group
+event-end = End date
+event-end-hint = Optional. The event folder stays named after the start date, and picture dates are not changed.
+event-people = People
+event-groups = Groups
+event-assign-hint = An event with no pictures is kept while it is assigned to someone or included in an album.
+event-delete = Delete
+delete-title = Delete pictures?
+delete-confirm = Delete
+delete-pictures = { $count ->
+    [one] { $count } picture will be removed from the library, with every version.
+   *[other] { $count } pictures will be removed from the library, with every version.
+}
+delete-other-albums = These pictures also belong to: { $names }. They will leave those albums too.
+delete-removed-albums = These albums only contained this and will be removed: { $names }.
+picture-delete = Delete picture
+keywords-title = Keywords
+keywords-hint = Renaming or removing a keyword rewrites the picture files.
+keywords-rename = Rename
+keywords-remove = Remove
+home-missing-date = { $count ->
+    [one] { $count } picture without a date
+   *[other] { $count } pictures without a date
+}
+home-missing-location = { $count ->
+    [one] { $count } picture without a location
+   *[other] { $count } pictures without a location
+}
+home-untagged = Pictures with unnamed faces
+home-featured = Featured people
+home-recent-people = Newly tagged people
+home-recent-versions = New versions
+error-invalid-name = Enter a name of at most 80 characters.

@@ -117,21 +117,21 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 6 – Search, albums, timeline & home
 
-- [ ] Global search with suggestions (people, places, dates, tags, text, version type, status)
-- [ ] Combinable filter chips
-- [ ] Grid / Map / Timeline view switcher on every picture set (gallery, search results, albums, events, person profiles), remembered per place
-- [ ] Timeline view: zoomable time axis, event bands (a single date or the event's date range), approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
-- [ ] Timeline lanes per person when several people are selected
-- [ ] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
-- [ ] An album location, used on the map only for pictures that have no location of their own and whose event has none, without writing that point into the picture files
-- [ ] People groups: named sets such as coworkers, a school class, or a camp, with an optional note. Family links stay in the genealogy tree
-- [ ] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
-- [ ] Manual albums that include whole events and individual pictures; a picture can be in several albums and the file stays in its event folder
-- [ ] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
-- [ ] Delete one picture, or every picture in an album or an event, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
-- [ ] Smart albums (saved searches)
-- [ ] Tags/keywords management
-- [ ] Full home screen: recent activity, needs attention, quick access, featured people
+- [x] Global search with suggestions (people, places, dates, tags, text, version type, status)
+- [x] Combinable filter chips
+- [x] Grid / Map / Timeline view switcher on the gallery, search results, albums and person profiles, remembered per place. An event's pictures are part of the gallery
+- [x] Timeline view: zoomable time axis, event bands (a single date or the event's date range), approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
+- [x] Timeline lanes per person when several people are selected
+- [x] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
+- [x] An album location, used on the map only for pictures that have no location of their own and whose event has none, without writing that point into the picture files. If several albums apply, the oldest one wins
+- [x] People groups: named sets such as coworkers, a school class, or a camp, with an optional note. Family links stay in the genealogy tree
+- [x] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
+- [x] Manual albums that include whole events and individual pictures; a picture can be in several albums and the file stays in its event folder
+- [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
+- [x] Delete one picture, or every picture in an album or an event, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
+- [ ] Smart albums (saved searches) (leave for later development, do not do during milestone 6)
+- [x] Tags/keywords management
+- [x] Full home screen: recent activity, needs attention, quick access, featured people
 
 **Done when**: questions like "pictures of Rose and Paul in the 1960s in Italy" can be answered in a few clicks.
 

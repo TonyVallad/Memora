@@ -64,6 +64,16 @@ interface Props {
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string) => void;
   embedded?: boolean;
+  albumId?: string | null;
+  place?: string | null;
+  matchAllPeople?: boolean;
+  untaggedFaces?: boolean;
+  noLocation?: boolean;
+  noDate?: boolean;
+  forcedPeople?: string[];
+  forcedYears?: { from: number; to: number } | null;
+  forcedKeyword?: string | null;
+  forcedVersion?: string | null;
 }
 
 export function MapView({
@@ -76,6 +86,16 @@ export function MapView({
   registerVersionDrop,
   onOpenPerson,
   embedded = false,
+  albumId = null,
+  place = null,
+  matchAllPeople = false,
+  untaggedFaces = false,
+  noLocation = false,
+  noDate = false,
+  forcedPeople,
+  forcedYears = null,
+  forcedKeyword = null,
+  forcedVersion = null,
 }: Props) {
   const t = useT();
   const { libraryVersion } = useImport();
@@ -220,21 +240,33 @@ export function MapView({
   useEffect(() => {
     const filter: MapFilter = {
       personId,
-      people,
-      keyword: committedKeyword || null,
-      versionKind: versionKind || null,
-      yearFrom,
-      yearTo,
-      includeUndated,
+      people: forcedPeople ?? people,
+      keyword: forcedKeyword ?? (committedKeyword || null),
+      versionKind: forcedVersion ?? (versionKind || null),
+      yearFrom: forcedYears?.from ?? yearFrom,
+      yearTo: forcedYears?.to ?? yearTo,
+      includeUndated: forcedYears ? false : includeUndated,
+      albumId,
+      place,
+      matchAllPeople,
+      untaggedFaces,
+      noLocation,
+      noDate,
     };
     const fitKey = [
       personId ?? "",
-      people.join("|"),
-      committedKeyword,
-      versionKind,
-      yearFrom ?? "",
-      yearTo ?? "",
+      (forcedPeople ?? people).join("|"),
+      filter.keyword ?? "",
+      filter.versionKind ?? "",
+      filter.yearFrom ?? "",
+      filter.yearTo ?? "",
       includeUndated,
+      albumId ?? "",
+      place ?? "",
+      matchAllPeople,
+      untaggedFaces,
+      noLocation,
+      noDate,
     ].join(";");
     let cancelled = false;
     void api.mapPictures(filter).then(
@@ -292,6 +324,16 @@ export function MapView({
     yearTo,
     includeUndated,
     libraryVersion,
+    albumId,
+    place,
+    matchAllPeople,
+    untaggedFaces,
+    noLocation,
+    noDate,
+    forcedPeople,
+    forcedYears,
+    forcedKeyword,
+    forcedVersion,
   ]);
 
   useEffect(() => {

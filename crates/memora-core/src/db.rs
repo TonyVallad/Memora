@@ -172,6 +172,62 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE user_profile ADD COLUMN map_style TEXT NOT NULL DEFAULT 'map';",
     // 8: height of the picture row under the map, remembered per profile
     "ALTER TABLE user_profile ADD COLUMN map_strip_height INTEGER NOT NULL DEFAULT 112;",
+    // 9: event date ranges, people groups, albums, and the view remembered per place
+    "ALTER TABLE event ADD COLUMN end_precision TEXT;
+    ALTER TABLE event ADD COLUMN end_year INTEGER;
+    ALTER TABLE event ADD COLUMN end_month INTEGER;
+    ALTER TABLE event ADD COLUMN end_day INTEGER;
+
+    CREATE TABLE people_group (
+        id          TEXT PRIMARY KEY NOT NULL,
+        name        TEXT NOT NULL,
+        note        TEXT,
+        created_at  INTEGER NOT NULL
+    );
+    CREATE TABLE people_group_member (
+        group_id   TEXT NOT NULL REFERENCES people_group(id) ON DELETE CASCADE,
+        person_id  TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, person_id)
+    );
+    CREATE TABLE event_person (
+        event_id   TEXT NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+        person_id  TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        PRIMARY KEY (event_id, person_id)
+    );
+    CREATE TABLE event_group (
+        event_id   TEXT NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+        group_id   TEXT NOT NULL REFERENCES people_group(id) ON DELETE CASCADE,
+        PRIMARY KEY (event_id, group_id)
+    );
+    CREATE TABLE album (
+        id                   TEXT PRIMARY KEY NOT NULL,
+        name                 TEXT NOT NULL,
+        event_id             TEXT REFERENCES event(id) ON DELETE SET NULL,
+        latitude             REAL,
+        longitude            REAL,
+        place_location       TEXT,
+        place_city           TEXT,
+        place_region         TEXT,
+        place_country        TEXT,
+        location_precision   TEXT,
+        created_at           INTEGER NOT NULL
+    );
+    CREATE TABLE album_picture (
+        album_id    TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+        picture_id  TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        PRIMARY KEY (album_id, picture_id)
+    );
+    CREATE TABLE album_event (
+        album_id  TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+        event_id  TEXT NOT NULL REFERENCES event(id) ON DELETE CASCADE,
+        PRIMARY KEY (album_id, event_id)
+    );
+    CREATE TABLE profile_view (
+        profile_id  TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+        place       TEXT NOT NULL,
+        mode        TEXT NOT NULL,
+        PRIMARY KEY (profile_id, place)
+    );",
 ];
 
 pub fn schema_version() -> u32 {

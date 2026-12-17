@@ -1,17 +1,26 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type MapStyle, type UserProfile } from "../api";
+import { api, type MapStyle, type UserProfile, type ViewMode } from "../api";
 import { useT } from "../i18n";
 import { ImportProvider, useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ActivityBar } from "./ActivityBar";
 import { Avatar } from "./Avatar";
+import { AlbumsSection } from "./AlbumsSection";
 import { GallerySection } from "./GallerySection";
 import { MapView } from "./MapSection";
 import { HomeSection } from "./HomeSection";
 import { ImportSection } from "./ImportSection";
 import { PeopleSection } from "./PeopleSection";
+import {
+  addChip,
+  chipFromSuggestion,
+  chipKey,
+  SearchBox,
+  SearchSection,
+  type SearchChip,
+} from "./SearchSection";
 import { SettingsSection } from "./SettingsSection";
 
 const SECTIONS = [
@@ -24,7 +33,7 @@ const SECTIONS = [
   "import",
   "settings",
 ] as const;
-type Section = (typeof SECTIONS)[number];
+type Section = (typeof SECTIONS)[number] | "search";
 
 interface Props {
   profile: UserProfile;
@@ -89,6 +98,27 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const [peopleNav, setPeopleNav] = useState(0);
   const { run, busy } = useAction();
   const [mapStyle, setMapStyle] = useState(profile.mapStyle);
+  const [chips, setChips] = useState<SearchChip[]>([]);
+  const [searchMode, setSearchMode] = useState<ViewMode>("grid");
+  const [albumMode, setAlbumMode] = useState<ViewMode>("grid");
+  useEffect(() => {
+    let cancelled = false;
+    void api.viewModes(profile.id).then(
+      (modes) => {
+        if (cancelled) return;
+        if (modes.search) setSearchMode(modes.search);
+        if (modes.album) setAlbumMode(modes.album);
+      },
+      () => undefined,
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.id]);
+  const openSearch = (chip: SearchChip) => {
+    setChips((current) => addChip(current, chip));
+    setSection("search");
+  };
   const [stripHeight, setStripHeight] = useState(profile.mapStripHeight);
   const chooseMapStyle = (next: MapStyle) => {
     if (next === mapStyle) return;
@@ -143,11 +173,64 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const renderSection = () => {
     switch (section) {
       case "home":
-        return <HomeSection onImport={showImport} onPeople={showPeopleList} />;
+        return (
+          <HomeSection
+            onImport={showImport}
+            onPeople={showPeopleList}
+            onOpenPerson={(id) => {
+              setPersonId(id);
+              setSection("people");
+            }}
+            onSearch={(status) => openSearch({ kind: "status", status })}
+          />
+        );
+      case "search":
+        return (
+          <SearchSection
+            profileId={profile.id}
+            chips={chips}
+            onRemove={(chip) =>
+              setChips((current) => current.filter((item) => chipKey(item) !== chipKey(chip)))
+            }
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonId(id);
+              setSection("people");
+            }}
+            initialMode={searchMode}
+          />
+        );
+      case "albums":
+        return (
+          <AlbumsSection
+            profileId={profile.id}
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonId(id);
+              setSection("people");
+            }}
+            initialMode={albumMode}
+          />
+        );
       case "gallery":
         return (
           <GallerySection
+            profileId={profile.id}
             libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
             registerVersionDrop={registerVersionDrop}
             reopenPictureId={reopenPictureId}
             onReopenHandled={() => {
@@ -267,7 +350,11 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
 
       <div className="main">
         <header className="header">
-          <h2>{t(`nav-${section}`)}</h2>
+          <h2>{t(section === "search" ? "nav-search" : `nav-${section}`)}</h2>
+          <SearchBox
+            onPick={(suggestion) => openSearch(chipFromSuggestion(suggestion))}
+            onText={(text) => openSearch({ kind: "text", text })}
+          />
           <button
             className="profile-button"
             onClick={switchProfile}
@@ -280,7 +367,11 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
         </header>
 
         <section
-          className={section === "gallery" || section === "map" ? "content fill" : "content"}
+          className={
+            section === "gallery" || section === "map" || section === "search"
+              ? "content fill"
+              : "content"
+          }
         >
           {renderSection()}
         </section>

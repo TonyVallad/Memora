@@ -363,3 +363,82 @@ map-attribution-satellite = Tiles © Esri — Source: Esri, Maxar, Earthstar Geo
 map-attribution-dark = Tiles © Esri — Esri, DeLorme, NAVTEQ
 map-attribution-grey = Tiles © Esri — Esri, DeLorme, NAVTEQ
 error-invalid-location = Ce point ne peut pas être enregistré comme lieu.
+
+nav-search = Recherche
+nav-groups = Groupes
+view-grid = Grille
+view-map = Carte
+view-timeline = Frise
+search-placeholder = Chercher des personnes, des lieux, des dates, des mots-clés…
+search-kind-person = Personne
+search-kind-place = Lieu
+search-kind-decade = Décennie
+search-kind-year = Année
+search-kind-keyword = Mot-clé
+search-kind-album = Album
+search-kind-version = Version
+search-kind-status = État
+search-decade = Années { $year }
+search-status-untaggedFaces = Visages sans nom
+search-status-noLocation = Sans lieu
+search-status-noDate = Sans date
+timeline-zoom-decade = Décennies
+timeline-zoom-year = Années
+timeline-zoom-month = Mois
+timeline-zoom-day = Jours
+timeline-year = Année
+timeline-month = Mois
+timeline-clear-range = Effacer les dates
+timeline-undated = Sans date ({ $count })
+timeline-undated-hint = Faites glisser une photo sur une date pour la dater.
+timeline-person = Personne
+album-name = Nom de l'album
+album-create = Créer un album
+album-empty = Aucun album pour le moment.
+album-rename = Renommer
+album-delete = Supprimer l'album
+album-link = Événement lié
+album-link-none = Aucun lien
+album-link-hint = Lier un album à un événement n'ajoute pas les photos de cet événement. Incluez l'événement ci-dessous pour les ajouter toutes.
+album-events = Événements inclus
+album-remove-picture = Retirer de l'album
+album-location = Lieu de l'album
+album-location-hint = Utilisé sur la carte seulement pour les photos qui n'ont pas de lieu, et dont l'événement n'en a pas non plus. L'album le plus ancien l'emporte. Ce lieu n'est pas écrit dans les photos.
+album-membership = Albums
+group-hint = Un groupe est un ensemble nommé de personnes, comme des collègues ou une classe. Les liens de famille restent dans l'arbre.
+group-name = Nom du groupe
+group-note = Note
+group-create = Créer un groupe
+group-delete = Supprimer le groupe
+event-end = Date de fin
+event-end-hint = Facultative. Le dossier de l'événement garde le nom de la date de début, et les dates des photos ne changent pas.
+event-people = Personnes
+event-groups = Groupes
+event-assign-hint = Un événement sans photo est conservé tant qu'il est attribué à quelqu'un ou inclus dans un album.
+event-delete = Supprimer
+delete-title = Supprimer les photos ?
+delete-confirm = Supprimer
+delete-pictures = { $count ->
+    [one] { $count } photo sera retirée de la bibliothèque, avec toutes ses versions.
+   *[other] { $count } photos seront retirées de la bibliothèque, avec toutes leurs versions.
+}
+delete-other-albums = Ces photos appartiennent aussi à : { $names }. Elles quitteront ces albums aussi.
+delete-removed-albums = Ces albums ne contenaient que cela et seront supprimés : { $names }.
+picture-delete = Supprimer la photo
+keywords-title = Mots-clés
+keywords-hint = Renommer ou retirer un mot-clé réécrit les fichiers des photos.
+keywords-rename = Renommer
+keywords-remove = Retirer
+home-missing-date = { $count ->
+    [one] { $count } photo sans date
+   *[other] { $count } photos sans date
+}
+home-missing-location = { $count ->
+    [one] { $count } photo sans lieu
+   *[other] { $count } photos sans lieu
+}
+home-untagged = Photos avec des visages sans nom
+home-featured = Personnes en vue
+home-recent-people = Personnes récemment identifiées
+home-recent-versions = Nouvelles versions
+error-invalid-name = Saisissez un nom d'au plus 80 caractères.

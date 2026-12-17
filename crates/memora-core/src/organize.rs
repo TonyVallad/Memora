@@ -1,0 +1,929 @@
+//! People groups, albums, and deleting pictures from the library.
+//!
+//! Groups and albums live in the database. Deleting a picture removes its library files
+//! and sidecars, never the folder it was imported from.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::catalog::{self, EventPlace};
+use crate::error::{CoreError, Result};
+use crate::layout;
+use crate::metadata::{self, PlaceName};
+use crate::progress;
+use crate::thumbnails;
+use crate::time::now_unix;
+
+const NAME_MAX: usize = 80;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeopleGroup {
+    pub id: Uuid,
+    pub name: String,
+    pub note: Option<String>,
+    pub members: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumSummary {
+    pub id: Uuid,
+    pub name: String,
+    pub event_id: Option<Uuid>,
+    pub picture_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlbumDetails {
+    pub id: Uuid,
+    pub name: String,
+    /// The event this album belongs to, such as one person's pictures of a wedding.
+    pub event_id: Option<Uuid>,
+    pub pictures: Vec<Uuid>,
+    /// Whole events whose pictures are part of the album.
+    pub events: Vec<Uuid>,
+    pub latitude: Option<f64>,
+    pub longitude: Option<f64>,
+    pub precision: Option<String>,
+    pub place: PlaceName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletePreview {
+    pub pictures: u32,
+    /// Other albums that also contain pictures about to be deleted.
+    pub other_albums: Vec<String>,
+    /// Albums that will be removed because this event was all they contained.
+    pub removed_albums: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeywordCount {
+    pub keyword: String,
+    pub count: u32,
+}
+
+pub fn list_groups(conn: &Connection) -> Result<Vec<PeopleGroup>> {
+    let mut statement =
+        conn.prepare("SELECT id, name, note FROM people_group ORDER BY name COLLATE NOCASE, id")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, name, note)| {
+            let id = parse_id(&id)?;
+            Ok(PeopleGroup {
+                members: member_ids(conn, id)?,
+                id,
+                name,
+                note,
+            })
+        })
+        .collect()
+}
+
+pub fn create_group(conn: &Connection, name: &str, note: Option<&str>) -> Result<PeopleGroup> {
+    let name = required_name(name)?;
+    let id = Uuid::new_v4();
+    conn.execute(
+        "INSERT INTO people_group (id, name, note, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![id.to_string(), name, clean_note(note), now_unix()],
+    )?;
+    tracing::info!(%id, "people group created");
+    group(conn, id)
+}
+
+pub fn update_group(
+    conn: &Connection,
+    id: Uuid,
+    name: &str,
+    note: Option<&str>,
+) -> Result<PeopleGroup> {
+    let name = required_name(name)?;
+    let updated = conn.execute(
+        "UPDATE people_group SET name = ?2, note = ?3 WHERE id = ?1",
+        params![id.to_string(), name, clean_note(note)],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::GroupNotFound(id));
+    }
+    tracing::info!(%id, "people group updated");
+    group(conn, id)
+}
+
+pub fn set_group_members(conn: &Connection, id: Uuid, members: &[Uuid]) -> Result<PeopleGroup> {
+    group(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM people_group_member WHERE group_id = ?1",
+        params![id.to_string()],
+    )?;
+    for person in members {
+        let found: Option<i64> = tx
+            .query_row(
+                "SELECT 1 FROM person WHERE id = ?1",
+                params![person.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if found.is_none() {
+            return Err(CoreError::PersonNotFound(*person));
+        }
+        tx.execute(
+            "INSERT INTO people_group_member (group_id, person_id) VALUES (?1, ?2)",
+            params![id.to_string(), person.to_string()],
+        )?;
+    }
+    tx.commit()?;
+    tracing::info!(%id, members = members.len(), "people group members saved");
+    group(conn, id)
+}
+
+pub fn delete_group(conn: &Connection, id: Uuid) -> Result<()> {
+    let removed = conn.execute(
+        "DELETE FROM people_group WHERE id = ?1",
+        params![id.to_string()],
+    )?;
+    if removed == 0 {
+        return Err(CoreError::GroupNotFound(id));
+    }
+    tracing::info!(%id, "people group deleted");
+    Ok(())
+}
+
+pub fn set_event_people(conn: &Connection, event_id: Uuid, people: &[Uuid]) -> Result<()> {
+    catalog::event(conn, event_id)?;
+    replace_links(
+        conn,
+        "DELETE FROM event_person WHERE event_id = ?1",
+        "INSERT INTO event_person (event_id, person_id) VALUES (?1, ?2)",
+        "SELECT 1 FROM person WHERE id = ?1",
+        event_id,
+        people,
+        CoreError::PersonNotFound,
+    )?;
+    tracing::info!(%event_id, people = people.len(), "event people saved");
+    Ok(())
+}
+
+pub fn set_event_groups(conn: &Connection, event_id: Uuid, groups: &[Uuid]) -> Result<()> {
+    catalog::event(conn, event_id)?;
+    replace_links(
+        conn,
+        "DELETE FROM event_group WHERE event_id = ?1",
+        "INSERT INTO event_group (event_id, group_id) VALUES (?1, ?2)",
+        "SELECT 1 FROM people_group WHERE id = ?1",
+        event_id,
+        groups,
+        CoreError::GroupNotFound,
+    )?;
+    tracing::info!(%event_id, groups = groups.len(), "event groups saved");
+    Ok(())
+}
+
+pub fn event_people(conn: &Connection, event_id: Uuid) -> Result<Vec<Uuid>> {
+    id_list(
+        conn,
+        "SELECT person_id FROM event_person WHERE event_id = ?1",
+        event_id,
+    )
+}
+
+pub fn event_groups(conn: &Connection, event_id: Uuid) -> Result<Vec<Uuid>> {
+    id_list(
+        conn,
+        "SELECT group_id FROM event_group WHERE event_id = ?1",
+        event_id,
+    )
+}
+
+pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
+    let mut statement =
+        conn.prepare("SELECT id, name, event_id FROM album ORDER BY name COLLATE NOCASE, id")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, name, event_id)| {
+            let id = parse_id(&id)?;
+            let event_id = event_id.as_deref().map(parse_id).transpose()?;
+            Ok(AlbumSummary {
+                picture_count: album_picture_ids(conn, id)?.len() as u32,
+                event_id,
+                id,
+                name,
+            })
+        })
+        .collect()
+}
+
+pub fn create_album(conn: &Connection, name: &str) -> Result<AlbumDetails> {
+    let name = required_name(name)?;
+    let id = Uuid::new_v4();
+    conn.execute(
+        "INSERT INTO album (id, name, created_at) VALUES (?1, ?2, ?3)",
+        params![id.to_string(), name, now_unix()],
+    )?;
+    tracing::info!(%id, "album created");
+    album(conn, id)
+}
+
+pub fn rename_album(conn: &Connection, id: Uuid, name: &str) -> Result<AlbumDetails> {
+    let name = required_name(name)?;
+    let updated = conn.execute(
+        "UPDATE album SET name = ?2 WHERE id = ?1",
+        params![id.to_string(), name],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::AlbumNotFound(id));
+    }
+    album(conn, id)
+}
+
+/// Links the album to one event (several albums may share that event) without adding its pictures.
+pub fn set_album_link(conn: &Connection, id: Uuid, event_id: Option<Uuid>) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    if let Some(event_id) = event_id {
+        catalog::event(conn, event_id)?;
+    }
+    conn.execute(
+        "UPDATE album SET event_id = ?2 WHERE id = ?1",
+        params![id.to_string(), event_id.map(|value| value.to_string())],
+    )?;
+    tracing::info!(%id, linked = event_id.is_some(), "album event link saved");
+    album(conn, id)
+}
+
+pub fn set_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM album_picture WHERE album_id = ?1",
+        params![id.to_string()],
+    )?;
+    for picture in pictures {
+        if !catalog::picture_exists(&tx, *picture)? {
+            return Err(CoreError::PictureNotFound(*picture));
+        }
+        tx.execute(
+            "INSERT INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            params![id.to_string(), picture.to_string()],
+        )?;
+    }
+    tx.commit()?;
+    tracing::info!(%id, pictures = pictures.len(), "album pictures saved");
+    album(conn, id)
+}
+
+pub fn set_album_events(conn: &Connection, id: Uuid, events: &[Uuid]) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM album_event WHERE album_id = ?1",
+        params![id.to_string()],
+    )?;
+    for event_id in events {
+        catalog::event(&tx, *event_id)?;
+        tx.execute(
+            "INSERT INTO album_event (album_id, event_id) VALUES (?1, ?2)",
+            params![id.to_string(), event_id.to_string()],
+        )?;
+    }
+    tx.commit()?;
+    tracing::info!(%id, events = events.len(), "album events saved");
+    album(conn, id)
+}
+
+pub fn set_album_place(
+    conn: &Connection,
+    id: Uuid,
+    place: Option<EventPlace<'_>>,
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let located = place.is_some();
+    let updated = match place {
+        Some(place) => conn.execute(
+            "UPDATE album SET latitude = ?2, longitude = ?3, location_precision = ?4,
+                    place_location = ?5, place_city = ?6, place_region = ?7, place_country = ?8
+             WHERE id = ?1",
+            params![
+                id.to_string(),
+                place.latitude,
+                place.longitude,
+                place.precision,
+                place.place.location,
+                place.place.city,
+                place.place.region,
+                place.place.country,
+            ],
+        )?,
+        None => conn.execute(
+            "UPDATE album SET latitude = NULL, longitude = NULL, location_precision = NULL,
+                    place_location = NULL, place_city = NULL, place_region = NULL, place_country = NULL
+             WHERE id = ?1",
+            params![id.to_string()],
+        )?,
+    };
+    if updated == 0 {
+        return Err(CoreError::AlbumNotFound(id));
+    }
+    tracing::info!(%id, located, "album location saved");
+    album(conn, id)
+}
+
+pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
+    conn.query_row(
+        "SELECT name, event_id, latitude, longitude, location_precision,
+                place_location, place_city, place_region, place_country
+         FROM album WHERE id = ?1",
+        params![id.to_string()],
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, Option<f64>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ))
+        },
+    )
+    .optional()?
+    .ok_or(CoreError::AlbumNotFound(id))
+    .and_then(
+        |(name, event_id, latitude, longitude, precision, location, city, region, country)| {
+            let mut details = AlbumDetails {
+                id,
+                name,
+                event_id: event_id.as_deref().map(parse_id).transpose()?,
+                pictures: Vec::new(),
+                events: Vec::new(),
+                latitude,
+                longitude,
+                precision,
+                place: PlaceName {
+                    location,
+                    city,
+                    region,
+                    country,
+                },
+            };
+            details.pictures = direct_pictures(conn, id)?;
+            details.events = id_list(
+                conn,
+                "SELECT event_id FROM album_event WHERE album_id = ?1",
+                id,
+            )?;
+            Ok(details)
+        },
+    )
+}
+
+/// Pictures in the album: the ones added on their own, plus every picture of an included event.
+pub fn album_picture_ids(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
+    album(conn, id)?;
+    let mut statement = conn.prepare(
+        "SELECT picture_id FROM album_picture WHERE album_id = ?1
+         UNION
+         SELECT p.id FROM picture p
+         JOIN album_event ae ON ae.event_id = p.event_id
+         WHERE ae.album_id = ?1",
+    )?;
+    let ids = statement
+        .query_map(params![id.to_string()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.into_iter().map(|value| parse_id(&value)).collect()
+}
+
+pub fn keywords(conn: &Connection) -> Result<Vec<KeywordCount>> {
+    let mut statement = conn.prepare(
+        "SELECT keyword, COUNT(*) FROM picture_keyword
+         GROUP BY keyword COLLATE NOCASE ORDER BY keyword COLLATE NOCASE",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok(KeywordCount {
+                keyword: row.get(0)?,
+                count: row.get::<_, i64>(1)? as u32,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+pub fn preview_pictures(conn: &Connection, pictures: &[Uuid]) -> Result<DeletePreview> {
+    Ok(DeletePreview {
+        pictures: existing_count(conn, pictures)?,
+        other_albums: albums_containing(conn, pictures, None)?,
+        removed_albums: Vec::new(),
+    })
+}
+
+pub fn preview_album(conn: &Connection, id: Uuid) -> Result<DeletePreview> {
+    let details = album(conn, id)?;
+    let pictures = album_picture_ids(conn, id)?;
+    Ok(DeletePreview {
+        pictures: pictures.len() as u32,
+        other_albums: albums_containing(conn, &pictures, Some(id))?,
+        removed_albums: vec![details.name],
+    })
+}
+
+pub fn preview_event(conn: &Connection, id: Uuid) -> Result<DeletePreview> {
+    catalog::event(conn, id)?;
+    let pictures = catalog::event_picture_ids(conn, id)?;
+    Ok(DeletePreview {
+        pictures: pictures.len() as u32,
+        other_albums: albums_containing(conn, &pictures, None)?,
+        removed_albums: albums_only_for_event(conn, id)?
+            .into_iter()
+            .map(|(_, name)| name)
+            .collect(),
+    })
+}
+
+pub fn delete_pictures(
+    root: &Path,
+    thumbnails_dir: &Path,
+    conn: &mut Connection,
+    pictures: &[Uuid],
+) -> Result<u32> {
+    let total = u32::try_from(pictures.len()).unwrap_or(u32::MAX);
+    if total > 0 {
+        progress::report(0, total);
+    }
+    let mut removed = 0;
+    for id in pictures {
+        if !catalog::picture_exists(conn, *id)? {
+            continue;
+        }
+        for version in catalog::versions(conn, *id)? {
+            remove_library_file(root, &version.path);
+            let thumb = thumbnails::thumbnail_path(thumbnails_dir, version.id);
+            let _ = std::fs::remove_file(thumb);
+        }
+        let _ = std::fs::remove_file(thumbnails::thumbnail_path(thumbnails_dir, *id));
+        conn.execute("DELETE FROM picture WHERE id = ?1", params![id.to_string()])?;
+        removed += 1;
+        progress::report(removed, total);
+        tracing::info!(picture = %id, "picture deleted");
+    }
+    let events = catalog::delete_empty_events(conn)?;
+    tracing::debug!(pictures = removed, events, "delete finished");
+    Ok(removed)
+}
+
+pub fn delete_album(
+    root: &Path,
+    thumbnails_dir: &Path,
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<u32> {
+    let pictures = album_picture_ids(conn, id)?;
+    let removed = delete_pictures(root, thumbnails_dir, conn, &pictures)?;
+    conn.execute("DELETE FROM album WHERE id = ?1", params![id.to_string()])?;
+    tracing::info!(%id, pictures = removed, "album deleted");
+    Ok(removed)
+}
+
+pub fn delete_event(
+    root: &Path,
+    thumbnails_dir: &Path,
+    conn: &mut Connection,
+    id: Uuid,
+) -> Result<u32> {
+    catalog::event(conn, id)?;
+    let doomed = albums_only_for_event(conn, id)?;
+    let pictures = catalog::event_picture_ids(conn, id)?;
+    let removed = delete_pictures(root, thumbnails_dir, conn, &pictures)?;
+    conn.execute("DELETE FROM event WHERE id = ?1", params![id.to_string()])?;
+    for (album_id, _) in &doomed {
+        conn.execute(
+            "DELETE FROM album WHERE id = ?1",
+            params![album_id.to_string()],
+        )?;
+    }
+    tracing::info!(%id, pictures = removed, albums = doomed.len(), "event deleted");
+    Ok(removed)
+}
+
+fn albums_only_for_event(conn: &Connection, event_id: Uuid) -> Result<Vec<(Uuid, String)>> {
+    let mut statement = conn.prepare(
+        "SELECT a.id, a.name FROM album a
+         WHERE (a.event_id = ?1 OR EXISTS (
+                    SELECT 1 FROM album_event ae WHERE ae.album_id = a.id AND ae.event_id = ?1))
+           AND NOT EXISTS (
+                SELECT 1 FROM album_picture ap
+                JOIN picture p ON p.id = ap.picture_id
+                WHERE ap.album_id = a.id AND p.event_id != ?1)
+           AND NOT EXISTS (
+                SELECT 1 FROM album_event ae WHERE ae.album_id = a.id AND ae.event_id != ?1)
+         ORDER BY name COLLATE NOCASE",
+    )?;
+    let rows = statement
+        .query_map(params![event_id.to_string()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, name)| Ok((parse_id(&id)?, name)))
+        .collect()
+}
+
+fn albums_containing(
+    conn: &Connection,
+    pictures: &[Uuid],
+    except: Option<Uuid>,
+) -> Result<Vec<String>> {
+    if pictures.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; pictures.len()].join(", ");
+    let mut sql = format!(
+        "SELECT DISTINCT a.name FROM album a
+         WHERE (EXISTS (SELECT 1 FROM album_picture ap
+                        WHERE ap.album_id = a.id AND ap.picture_id IN ({marks}))
+            OR EXISTS (SELECT 1 FROM album_event ae
+                       JOIN picture p ON p.event_id = ae.event_id
+                       WHERE ae.album_id = a.id AND p.id IN ({marks})))"
+    );
+    let mut args = pictures
+        .iter()
+        .map(|id| id.to_string())
+        .chain(pictures.iter().map(|id| id.to_string()))
+        .collect::<Vec<_>>();
+    if let Some(album) = except {
+        sql.push_str(" AND a.id != ?");
+        args.push(album.to_string());
+    }
+    sql.push_str(" ORDER BY a.name COLLATE NOCASE");
+    let mut statement = conn.prepare(&sql)?;
+    let names = statement
+        .query_map(rusqlite::params_from_iter(args.iter()), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
+}
+
+fn existing_count(conn: &Connection, pictures: &[Uuid]) -> Result<u32> {
+    let mut count = 0;
+    for id in pictures {
+        if catalog::picture_exists(conn, *id)? {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn remove_library_file(root: &Path, relative: &str) {
+    let Some(path) = inside_library(root, relative) else {
+        tracing::warn!(relative, "skipped a picture path outside the library");
+        return;
+    };
+    if path.is_file()
+        && let Err(error) = std::fs::remove_file(&path)
+    {
+        tracing::error!(path = %path.display(), %error, "could not delete a library file");
+        return;
+    }
+    for sidecar in [metadata::sidecar_path(&path), path.with_extension("xmp")] {
+        if sidecar.is_file() {
+            let _ = std::fs::remove_file(sidecar);
+        }
+    }
+    remove_empty_folders(root, path.parent().unwrap_or(root));
+}
+
+fn inside_library(root: &Path, relative: &str) -> Option<PathBuf> {
+    if relative.split('/').any(|part| part == ".." || part == ".") {
+        return None;
+    }
+    let path = layout::library_path(root, relative);
+    path.starts_with(root).then_some(path)
+}
+
+fn remove_empty_folders(root: &Path, folder: &Path) {
+    let mut current = Some(folder);
+    while let Some(dir) = current.filter(|dir| *dir != root && dir.starts_with(root)) {
+        if !dir.exists() {
+            current = dir.parent();
+            continue;
+        }
+        let empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+        if !empty || std::fs::remove_dir(dir).is_err() {
+            return;
+        }
+        current = dir.parent();
+    }
+}
+
+fn group(conn: &Connection, id: Uuid) -> Result<PeopleGroup> {
+    conn.query_row(
+        "SELECT name, note FROM people_group WHERE id = ?1",
+        params![id.to_string()],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+    )
+    .optional()?
+    .ok_or(CoreError::GroupNotFound(id))
+    .and_then(|(name, note)| {
+        Ok(PeopleGroup {
+            members: member_ids(conn, id)?,
+            id,
+            name,
+            note,
+        })
+    })
+}
+
+fn member_ids(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
+    id_list(
+        conn,
+        "SELECT person_id FROM people_group_member WHERE group_id = ?1",
+        id,
+    )
+}
+
+fn direct_pictures(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
+    id_list(
+        conn,
+        "SELECT picture_id FROM album_picture WHERE album_id = ?1",
+        id,
+    )
+}
+
+fn id_list(conn: &Connection, sql: &str, id: Uuid) -> Result<Vec<Uuid>> {
+    let mut statement = conn.prepare(sql)?;
+    let ids = statement
+        .query_map(params![id.to_string()], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ids.into_iter().map(|value| parse_id(&value)).collect()
+}
+
+fn replace_links(
+    conn: &Connection,
+    delete_sql: &str,
+    insert_sql: &str,
+    exists_sql: &str,
+    event_id: Uuid,
+    ids: &[Uuid],
+    missing: impl Fn(Uuid) -> CoreError,
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(delete_sql, params![event_id.to_string()])?;
+    for id in ids {
+        let found: Option<i64> = tx
+            .query_row(exists_sql, params![id.to_string()], |row| row.get(0))
+            .optional()?;
+        if found.is_none() {
+            return Err(missing(*id));
+        }
+        tx.execute(insert_sql, params![event_id.to_string(), id.to_string()])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+fn required_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > NAME_MAX {
+        return Err(CoreError::InvalidName);
+    }
+    Ok(name.to_owned())
+}
+
+fn clean_note(note: Option<&str>) -> Option<String> {
+    note.map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn parse_id(text: &str) -> Result<Uuid> {
+    Uuid::parse_str(text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+            .into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use crate::catalog::{self, NewPicture, NewVersion};
+    use crate::dates::PartialDate;
+    use crate::db::open_in_memory;
+    use crate::formats::Format;
+    use crate::geo::{self, MapFilter};
+    use crate::layout::{self, EventKey};
+    use crate::metadata::PlaceName;
+
+    use super::*;
+
+    fn add_picture(conn: &mut Connection, folder: &str, year: i32, hash: &str) -> Uuid {
+        let key = EventKey {
+            date: PartialDate::day(year, 6, 1),
+            label: Some("Trip".into()),
+        };
+        let event_id = catalog::find_or_create_event(conn, &key, folder).unwrap();
+        let id = Uuid::new_v4();
+        catalog::insert_picture(
+            conn,
+            &NewPicture {
+                id,
+                event_id,
+                date: PartialDate::day(year, 6, 1),
+                time: None,
+                description: None,
+                gps: None,
+                place: &PlaceName::default(),
+                camera_make: None,
+                camera_model: None,
+                keywords: &[],
+                has_thumbnail: true,
+            },
+            &NewVersion {
+                picture_id: id,
+                path: &format!("{folder}/{hash}.jpg"),
+                format: Format::Jpeg,
+                image_hash: hash,
+                file_hash: hash,
+                file_size: 1,
+                dimensions: None,
+                orientation: None,
+                source_path: Some("C:/import/source.jpg"),
+                file_modified: Some(1),
+                kind: "original",
+                tool: None,
+                notes: None,
+                perceptual_hash: None,
+            },
+        )
+        .unwrap();
+        id
+    }
+
+    fn person(conn: &Connection, name: &str) -> Uuid {
+        let id = Uuid::new_v4();
+        conn.execute(
+            "INSERT INTO person (id, display_name, given_name, nicknames, created_at)
+             VALUES (?1, ?2, ?2, '[]', 0)",
+            params![id.to_string(), name],
+        )
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn an_assigned_event_without_pictures_is_kept() {
+        let conn = open_in_memory().unwrap();
+        let event_id = catalog::find_or_create_event(
+            &conn,
+            &EventKey {
+                date: PartialDate::day(2024, 1, 1),
+                label: Some("Wedding".into()),
+            },
+            "2024/2024-01-01 Wedding",
+        )
+        .unwrap();
+        let rose = person(&conn, "Rose");
+        set_event_people(&conn, event_id, &[rose]).unwrap();
+        assert_eq!(catalog::delete_empty_events(&conn).unwrap(), 0);
+        let gallery = catalog::gallery(&conn).unwrap();
+        assert_eq!(gallery.len(), 1);
+        assert!(gallery[0].pictures.is_empty());
+    }
+
+    #[test]
+    fn an_album_can_hold_pictures_and_a_whole_event() {
+        let mut conn = open_in_memory().unwrap();
+        let first = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "aaa");
+        let second = add_picture(&mut conn, "2021/2021-06-01 Trip", 2021, "bbb");
+        let event_id = catalog::picture_details(&conn, second).unwrap().event_id;
+        let album = create_album(&conn, "Family").unwrap();
+        set_album_pictures(&conn, album.id, &[first]).unwrap();
+        set_album_events(&conn, album.id, &[event_id]).unwrap();
+        let mut ids = album_picture_ids(&conn, album.id).unwrap();
+        ids.sort();
+        let mut expected = vec![first, second];
+        expected.sort();
+        assert_eq!(ids, expected);
+        let path = catalog::picture_details(&conn, first).unwrap().versions[0]
+            .path
+            .clone();
+        assert!(path.contains("2020"));
+    }
+
+    #[test]
+    fn album_location_is_only_a_fallback() {
+        let mut conn = open_in_memory().unwrap();
+        let bare = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "aaa");
+        let owned = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "bbb");
+        conn.execute(
+            "UPDATE picture SET latitude = 10, longitude = 20 WHERE id = ?1",
+            params![owned.to_string()],
+        )
+        .unwrap();
+        let album = create_album(&conn, "Vittel").unwrap();
+        set_album_pictures(&conn, album.id, &[bare, owned]).unwrap();
+        let place = PlaceName {
+            country: Some("France".into()),
+            city: Some("Vittel".into()),
+            ..PlaceName::default()
+        };
+        set_album_place(
+            &conn,
+            album.id,
+            Some(EventPlace {
+                latitude: 48.2,
+                longitude: 5.9,
+                precision: "city",
+                place: &place,
+            }),
+        )
+        .unwrap();
+        let view = geo::map_pictures(&conn, &MapFilter::default()).unwrap();
+        let bare_pin = view.pictures.iter().find(|p| p.id == bare).unwrap();
+        let owned_pin = view.pictures.iter().find(|p| p.id == owned).unwrap();
+        assert_eq!(bare_pin.latitude, Some(48.2));
+        assert_eq!(owned_pin.latitude, Some(10.0));
+    }
+
+    #[test]
+    fn deleting_a_picture_removes_only_library_files() {
+        let root = std::env::temp_dir().join(format!("memora-delete-{}", Uuid::new_v4()));
+        let thumbs = root.join("thumbs");
+        fs::create_dir_all(&thumbs).unwrap();
+        let mut conn = open_in_memory().unwrap();
+        let id = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "aaa");
+        let relative = catalog::picture_details(&conn, id).unwrap().versions[0]
+            .path
+            .clone();
+        let library_file = layout::library_path(&root, &relative);
+        fs::create_dir_all(library_file.parent().unwrap()).unwrap();
+        fs::write(&library_file, b"picture").unwrap();
+        let outside = root
+            .parent()
+            .unwrap()
+            .join(format!("memora-source-{}.jpg", id));
+        fs::write(&outside, b"source").unwrap();
+        delete_pictures(&root, &thumbs, &mut conn, &[id]).unwrap();
+        assert!(!library_file.exists());
+        assert!(outside.exists());
+        assert!(!catalog::picture_exists(&conn, id).unwrap());
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn deleting_an_event_removes_an_album_that_only_contained_it() {
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "aaa");
+        let event_id = catalog::picture_details(&conn, picture).unwrap().event_id;
+        let created = create_album(&conn, "Wedding").unwrap();
+        set_album_link(&conn, created.id, Some(event_id)).unwrap();
+        let root = std::env::temp_dir().join(format!("memora-event-{}", Uuid::new_v4()));
+        let removed = delete_event(&root, &root, &mut conn, event_id).unwrap();
+        assert_eq!(removed, 1);
+        assert!(album(&conn, created.id).is_err());
+        assert!(catalog::event(&conn, event_id).is_err());
+    }
+
+    #[test]
+    fn an_event_end_does_not_rename_its_folder() {
+        let conn = open_in_memory().unwrap();
+        let event_id = catalog::find_or_create_event(
+            &conn,
+            &EventKey {
+                date: PartialDate::day(2024, 7, 1),
+                label: Some("Holiday".into()),
+            },
+            "2024/2024-07-01 Holiday",
+        )
+        .unwrap();
+        catalog::set_event_end(&conn, event_id, PartialDate::day(2024, 7, 14)).unwrap();
+        let event = catalog::event(&conn, event_id).unwrap();
+        assert_eq!(event.end, PartialDate::day(2024, 7, 14));
+        assert_eq!(event.folder, "2024/2024-07-01 Holiday");
+        assert!(catalog::set_event_end(&conn, event_id, PartialDate::day(2024, 6, 1)).is_err());
+    }
+}

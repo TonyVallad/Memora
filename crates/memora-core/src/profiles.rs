@@ -255,6 +255,38 @@ pub fn set_map_strip_height(conn: &Connection, id: Uuid, height: i64) -> Result<
     get(conn, id)
 }
 
+const VIEW_PLACES: &[&str] = &["gallery", "search", "album", "event", "person"];
+const VIEW_MODES: &[&str] = &["grid", "map", "timeline"];
+
+pub fn view_modes(
+    conn: &Connection,
+    id: Uuid,
+) -> Result<std::collections::HashMap<String, String>> {
+    get(conn, id)?;
+    let mut statement =
+        conn.prepare("SELECT place, mode FROM profile_view WHERE profile_id = ?1")?;
+    let rows = statement
+        .query_map(params![id.to_string()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().collect())
+}
+
+pub fn set_view_mode(conn: &Connection, id: Uuid, place: &str, mode: &str) -> Result<()> {
+    get(conn, id)?;
+    if !VIEW_PLACES.contains(&place) || !VIEW_MODES.contains(&mode) {
+        return Err(CoreError::InvalidName);
+    }
+    conn.execute(
+        "INSERT INTO profile_view (profile_id, place, mode) VALUES (?1, ?2, ?3)
+         ON CONFLICT(profile_id, place) DO UPDATE SET mode = excluded.mode",
+        params![id.to_string(), place, mode],
+    )?;
+    tracing::info!(%id, place, mode, "picture view saved");
+    Ok(())
+}
+
 pub fn mark_used(conn: &Connection, id: Uuid) -> Result<UserProfile> {
     let changed = conn.execute(
         "UPDATE user_profile SET last_used_at = ?1 WHERE id = ?2",

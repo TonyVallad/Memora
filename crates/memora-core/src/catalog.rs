@@ -60,6 +60,7 @@ pub struct GalleryEvent {
     pub id: Uuid,
     pub label: Option<String>,
     pub date: Option<PartialDate>,
+    pub end: Option<PartialDate>,
     pub pictures: Vec<PictureThumb>,
 }
 
@@ -192,8 +193,17 @@ pub fn insert_picture(
 /// chronological order inside each event.
 pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
     let mut stmt = conn.prepare(
-        "SELECT e.id, e.label, e.date_precision, e.date_year, e.date_month, e.date_day, p.id, p.has_thumbnail
-         FROM picture p JOIN event e ON e.id = p.event_id
+        "SELECT e.id, e.label,
+                e.date_precision, e.date_year, e.date_month, e.date_day,
+                e.end_precision, e.end_year, e.end_month, e.end_day,
+                p.id, p.has_thumbnail
+         FROM event e
+         LEFT JOIN picture p ON p.event_id = e.id
+         WHERE p.id IS NOT NULL
+            OR EXISTS (SELECT 1 FROM event_person ep WHERE ep.event_id = e.id)
+            OR EXISTS (SELECT 1 FROM event_group eg WHERE eg.event_id = e.id)
+            OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.event_id = e.id)
+            OR EXISTS (SELECT 1 FROM album a WHERE a.event_id = e.id)
          ORDER BY e.sort_key IS NULL, e.sort_key DESC, e.folder,
                   p.sort_key IS NULL, p.sort_key, p.imported_at, p.id",
     )?;
@@ -202,17 +212,27 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
 
     while let Some(row) = rows.next()? {
         let event_id = parse_uuid(&row.get::<_, String>(0)?)?;
-        let picture = PictureThumb {
-            id: parse_uuid(&row.get::<_, String>(6)?)?,
-            has_thumbnail: row.get(7)?,
-        };
+        let picture = row
+            .get::<_, Option<String>>(10)?
+            .map(|id| {
+                Ok::<_, rusqlite::Error>(PictureThumb {
+                    id: parse_uuid(&id)?,
+                    has_thumbnail: row.get::<_, Option<i64>>(11)?.unwrap_or(0) != 0,
+                })
+            })
+            .transpose()?;
         match events.last_mut() {
-            Some(event) if event.id == event_id => event.pictures.push(picture),
+            Some(event) if event.id == event_id => {
+                if let Some(picture) = picture {
+                    event.pictures.push(picture);
+                }
+            }
             _ => events.push(GalleryEvent {
                 id: event_id,
                 label: row.get(1)?,
                 date: date_from_row(row, 2)?,
-                pictures: vec![picture],
+                end: date_from_row(row, 6)?,
+                pictures: picture.into_iter().collect(),
             }),
         }
     }
@@ -481,24 +501,54 @@ pub struct EventRecord {
     pub id: Uuid,
     pub label: Option<String>,
     pub date: Option<PartialDate>,
+    pub end: Option<PartialDate>,
     pub folder: String,
 }
 
 pub fn event(conn: &Connection, id: Uuid) -> Result<EventRecord> {
     conn.query_row(
-        "SELECT label, date_precision, date_year, date_month, date_day, folder FROM event WHERE id = ?1",
+        "SELECT label, date_precision, date_year, date_month, date_day,
+                end_precision, end_year, end_month, end_day, folder
+         FROM event WHERE id = ?1",
         params![id.to_string()],
         |row| {
             Ok(EventRecord {
                 id,
                 label: row.get(0)?,
                 date: date_from_row(row, 1)?,
-                folder: row.get(5)?,
+                end: date_from_row(row, 5)?,
+                folder: row.get(9)?,
             })
         },
     )
     .optional()?
     .ok_or(CoreError::EventNotFound(id))
+}
+
+/// Sets or clears the event's end date. The folder stays named after the start date.
+pub fn set_event_end(conn: &Connection, id: Uuid, end: Option<PartialDate>) -> Result<()> {
+    let current = event(conn, id)?;
+    if let (Some(start), Some(end_date)) = (current.date, end)
+        && end_date.sort_key(None) < start.sort_key(None)
+    {
+        return Err(CoreError::InvalidDate);
+    }
+    let updated = conn.execute(
+        "UPDATE event SET end_precision = ?2, end_year = ?3, end_month = ?4, end_day = ?5
+         WHERE id = ?1",
+        params![
+            id.to_string(),
+            end.map(|date| date.precision()),
+            end.map(|date| date.year()),
+            end.and_then(|date| date.month_value()),
+            end.and_then(|date| date.day_value()),
+        ],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::EventNotFound(id));
+    }
+    tracing::info!(event_id = %id, ranged = end.is_some(), "event end date saved");
+    Ok(())
 }
 
 pub fn event_id_by_folder(conn: &Connection, folder: &str) -> Result<Option<Uuid>> {
@@ -718,7 +768,12 @@ pub fn delete_version(conn: &Connection, version: &VersionRecord) -> Result<bool
 
 pub fn delete_empty_events(conn: &Connection) -> Result<usize> {
     Ok(conn.execute(
-        "DELETE FROM event WHERE NOT EXISTS (SELECT 1 FROM picture WHERE event_id = event.id)",
+        "DELETE FROM event
+         WHERE NOT EXISTS (SELECT 1 FROM picture WHERE event_id = event.id)
+           AND NOT EXISTS (SELECT 1 FROM event_person WHERE event_id = event.id)
+           AND NOT EXISTS (SELECT 1 FROM event_group WHERE event_id = event.id)
+           AND NOT EXISTS (SELECT 1 FROM album_event WHERE event_id = event.id)
+           AND NOT EXISTS (SELECT 1 FROM album WHERE event_id = event.id)",
         [],
     )?)
 }
@@ -1016,7 +1071,10 @@ fn gps_from_row(row: &Row<'_>, first_column: usize) -> rusqlite::Result<Option<G
         }))
 }
 
-fn date_from_row(row: &Row<'_>, first_column: usize) -> rusqlite::Result<Option<PartialDate>> {
+pub(crate) fn date_from_row(
+    row: &Row<'_>,
+    first_column: usize,
+) -> rusqlite::Result<Option<PartialDate>> {
     let precision: Option<String> = row.get(first_column)?;
     let Some(precision) = precision else {
         return Ok(None);

@@ -1,15 +1,28 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
-import { api, type GalleryEvent, type GalleryView, type PictureThumb } from "../api";
+import {
+  api,
+  type DeletePreview,
+  type GalleryEvent,
+  type GalleryView,
+  type MapStyle,
+  type PictureThumb,
+  type SearchHit,
+  type ViewMode,
+} from "../api";
 import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { EventEditPanel, type EventPanelMode } from "./EventEditPanel";
+import { MapView } from "./MapSection";
 import { Thumbnail } from "./Thumbnail";
+import { TimelineView } from "./TimelineView";
 import { Viewer } from "./Viewer";
+import { rememberView, ViewModeBar } from "./ViewModeBar";
 
 const TILE = 180;
 const GAP = 6;
@@ -50,7 +63,12 @@ function useElementWidth(ref: RefObject<HTMLElement | null>): number {
 }
 
 interface GalleryProps {
+  profileId: string;
   libraryPath: string;
+  mapStyle: MapStyle;
+  onMapStyle: (style: MapStyle) => void;
+  stripHeight: number;
+  onStripHeight: (height: number, commit: boolean) => void;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string, pictureId: string) => void;
   /** Picture to show again after closing a profile that was opened from the viewer. */
@@ -59,7 +77,12 @@ interface GalleryProps {
 }
 
 export function GallerySection({
+  profileId,
   libraryPath,
+  mapStyle,
+  onMapStyle,
+  stripHeight,
+  onStripHeight,
   registerVersionDrop,
   onOpenPerson,
   reopenPictureId,
@@ -68,19 +91,46 @@ export function GallerySection({
   const t = useT();
   const { libraryVersion } = useImport();
   const [view, setView] = useState<GalleryView | null>(null);
+  const [mode, setMode] = useState<ViewMode>("grid");
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [names, setNames] = useState<Record<string, string>>({});
   const { run, error } = useAction();
 
   useEffect(() => {
-    void run(async () => setView(await api.getGallery()));
-  }, [run, libraryVersion]);
+    void run(async () => {
+      const [gallery, found, people, modes] = await Promise.all([
+        api.getGallery(),
+        api.searchPictures({ people: [], matchAllPeople: false }),
+        api.listPeople(),
+        api.viewModes(profileId),
+      ]);
+      setView(gallery);
+      setHits(found.hits);
+      setNames(Object.fromEntries(people.items.map((person) => [person.id, person.displayName])));
+      const saved = modes.gallery;
+      if (saved === "grid" || saved === "map" || saved === "timeline") setMode(saved);
+    });
+  }, [run, libraryVersion, profileId]);
 
   if (error) return <ErrorText error={error} />;
   if (!view) return <p className="muted">{t("loading")}</p>;
-  if (view.total === 0) return <p className="muted">{t("gallery-empty")}</p>;
+  if (view.events.length === 0) return <p className="muted">{t("gallery-empty")}</p>;
   return (
     <GalleryWithPanel
       view={view}
+      hits={hits}
+      names={names}
+      mode={mode}
+      onMode={(next) => {
+        setMode(next);
+        rememberView(profileId, "gallery", next);
+      }}
+      profileId={profileId}
       libraryPath={libraryPath}
+      mapStyle={mapStyle}
+      onMapStyle={onMapStyle}
+      stripHeight={stripHeight}
+      onStripHeight={onStripHeight}
       registerVersionDrop={registerVersionDrop}
       onOpenPerson={onOpenPerson}
       reopenPictureId={reopenPictureId}
@@ -93,13 +143,28 @@ type Selection = { kind: "event"; id: string; mode: EventPanelMode } | null;
 
 function GalleryWithPanel({
   view,
+  hits,
+  names,
+  mode,
+  onMode,
   libraryPath,
+  mapStyle,
+  onMapStyle,
+  stripHeight,
+  onStripHeight,
   registerVersionDrop,
   onOpenPerson,
   reopenPictureId,
   onReopenHandled,
-}: GalleryProps & { view: GalleryView }) {
+}: GalleryProps & {
+  view: GalleryView;
+  hits: SearchHit[];
+  names: Record<string, string>;
+  mode: ViewMode;
+  onMode: (mode: ViewMode) => void;
+}) {
   const [selection, setSelection] = useState<Selection>(null);
+  const t = useT();
   const pictures = view.events.flatMap((event) => event.pictures);
   const reopenIndex = reopenPictureId
     ? pictures.findIndex((picture) => picture.id === reopenPictureId)
@@ -107,21 +172,56 @@ function GalleryWithPanel({
   const [viewerIndex, setViewerIndex] = useState<number | null>(
     reopenIndex >= 0 ? reopenIndex : null,
   );
+  const { refresh } = useImport();
+  const { run, error, busy } = useAction();
+  const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const [pendingEvent, setPendingEvent] = useState<string | null>(null);
   const close = () => setSelection(null);
   const selectedEvent =
     selection?.kind === "event" ? view.events.find((e) => e.id === selection.id) : undefined;
 
   return (
-    <div className="gallery-layout">
+    <div className={mode === "map" ? "gallery-layout map-page" : "gallery-layout"}>
+      <ViewModeBar mode={mode} onChange={onMode} />
       <div className="gallery-main">
-        <GalleryGrid
-          view={view}
-          selectedPictureId={null}
-          onSelectPicture={(id) =>
-            setViewerIndex(pictures.findIndex((picture) => picture.id === id))
-          }
-          onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
-        />
+        {mode === "grid" && (
+          <GalleryGrid
+            view={view}
+            selectedPictureId={null}
+            onSelectPicture={(id) =>
+              setViewerIndex(pictures.findIndex((picture) => picture.id === id))
+            }
+            onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
+            onDeleteEvent={(id) =>
+              void run(async () => {
+                setPendingEvent(id);
+                setPreview(await api.previewDelete({ kind: "event", id }));
+              })
+            }
+          />
+        )}
+        {mode === "timeline" && (
+          <TimelineView
+            hits={hits}
+            events={view.events}
+            thumbnailsDir={view.thumbnailsDir}
+            names={names}
+            onOpen={(id) => setViewerIndex(pictures.findIndex((picture) => picture.id === id))}
+            onRange={() => undefined}
+          />
+        )}
+        {mode === "map" && (
+          <MapView
+            personId={null}
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={onMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={onStripHeight}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => onOpenPerson(id, pictures[viewerIndex ?? 0]?.id ?? "")}
+          />
+        )}
       </div>
       {viewerIndex !== null && pictures.length > 0 && (
         <Viewer
@@ -144,8 +244,39 @@ function GalleryWithPanel({
         <EventEditPanel
           event={selectedEvent}
           mode={selection.mode}
-          onModeChange={(mode) => setSelection({ ...selection, mode })}
+          onModeChange={(next) => setSelection({ ...selection, mode: next })}
           onClose={close}
+        />
+      )}
+      <ErrorText error={error} />
+      {preview && pendingEvent && (
+        <ConfirmDialog
+          title={t("delete-title")}
+          confirmLabel={t("delete-confirm")}
+          busy={busy}
+          onCancel={() => {
+            setPreview(null);
+            setPendingEvent(null);
+          }}
+          onConfirm={() =>
+            void run(async () => {
+              await api.deleteLibraryItems({ kind: "event", id: pendingEvent });
+              setPreview(null);
+              setPendingEvent(null);
+              refresh();
+            })
+          }
+          body={
+            <>
+              <p>{t("delete-pictures", { count: preview.pictures })}</p>
+              {preview.otherAlbums.length > 0 && (
+                <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
+              )}
+              {preview.removedAlbums.length > 0 && (
+                <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
+              )}
+            </>
+          }
         />
       )}
     </div>
@@ -157,9 +288,16 @@ interface GridProps {
   selectedPictureId: string | null;
   onSelectPicture: (id: string) => void;
   onEditEvent: (id: string) => void;
+  onDeleteEvent: (id: string) => void;
 }
 
-function GalleryGrid({ view, selectedPictureId, onSelectPicture, onEditEvent }: GridProps) {
+function GalleryGrid({
+  view,
+  selectedPictureId,
+  onSelectPicture,
+  onEditEvent,
+  onDeleteEvent,
+}: GridProps) {
   const t = useT();
   const language = useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -199,6 +337,7 @@ function GalleryGrid({ view, selectedPictureId, onSelectPicture, onEditEvent }: 
                     event={row.event}
                     dateText={formatPartialDate(row.event.date, language, t)}
                     onEdit={() => onEditEvent(row.event.id)}
+                    onDelete={() => onDeleteEvent(row.event.id)}
                   />
                 ) : (
                   <div className="thumb-row" style={{ gap: GAP }}>
@@ -227,19 +366,25 @@ interface EventHeaderProps {
   event: GalleryEvent;
   dateText: string;
   onEdit: () => void;
+  onDelete: () => void;
 }
 
-function EventHeader({ event, dateText, onEdit }: EventHeaderProps) {
+function EventHeader({ event, dateText, onEdit, onDelete }: EventHeaderProps) {
   const t = useT();
+  const language = useLanguage();
+  const end = event.end ? formatPartialDate(event.end, language, t) : "";
   return (
     <div className="event-header">
       <h3>{event.label ?? dateText}</h3>
       <span className="muted grow">
-        {event.label ? `${dateText} · ` : ""}
+        {event.label ? `${dateText}${end ? ` – ${end}` : ""} · ` : ""}
         {t("picture-count", { count: event.pictures.length })}
       </span>
       <button className="small" onClick={onEdit}>
         {t("event-edit")}
+      </button>
+      <button className="small" onClick={onDelete}>
+        {t("event-delete")}
       </button>
     </div>
   );

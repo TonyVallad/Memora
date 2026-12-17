@@ -8,6 +8,7 @@ mod file_job;
 mod gallery;
 mod import_job;
 mod map;
+mod organize;
 mod people;
 mod rescan_job;
 mod state;
@@ -105,6 +106,34 @@ pub fn run() {
             people::face_attention,
             people::get_face_settings,
             people::set_face_settings,
+            commands::view_modes,
+            commands::set_view_mode,
+            organize::list_groups,
+            organize::create_group,
+            organize::update_group,
+            organize::set_group_members,
+            organize::delete_group,
+            organize::event_assignments,
+            organize::set_event_people,
+            organize::set_event_groups,
+            organize::set_event_end,
+            organize::list_albums,
+            organize::get_album,
+            organize::create_album,
+            organize::rename_album,
+            organize::set_album_link,
+            organize::set_album_pictures,
+            organize::set_album_events,
+            organize::place_album,
+            organize::clear_album_location,
+            organize::preview_delete,
+            organize::delete_library_items,
+            organize::list_keywords,
+            organize::rename_keyword,
+            organize::remove_keyword,
+            organize::search_pictures,
+            organize::suggest_search,
+            organize::home_board,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Memora");

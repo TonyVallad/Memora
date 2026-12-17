@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { api, type LibraryChanges, type RecentView } from "../api";
+import { api, type HomeBoard, type LibraryChanges, type RecentView } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
@@ -13,17 +13,26 @@ import { Thumbnail } from "./Thumbnail";
 export function HomeSection({
   onImport,
   onPeople,
+  onSearch,
+  onOpenPerson,
 }: {
   onImport: () => void;
   onPeople: () => void;
+  onSearch: (status: "untaggedFaces" | "noLocation" | "noDate") => void;
+  onOpenPerson: (id: string) => void;
 }) {
   const t = useT();
   const { libraryVersion } = useImport();
   const [view, setView] = useState<RecentView | null>(null);
+  const [board, setBoard] = useState<HomeBoard | null>(null);
   const { run, error } = useAction();
 
   useEffect(() => {
-    void run(async () => setView(await api.getRecentPictures()));
+    void run(async () => {
+      const [recent, home] = await Promise.all([api.getRecentPictures(), api.homeBoard()]);
+      setView(recent);
+      setBoard(home);
+    });
   }, [run, libraryVersion]);
 
   if (error) return <ErrorText error={error} />;
@@ -33,6 +42,71 @@ export function HomeSection({
     <div className="home">
       <OutsideChanges />
       <FaceAttention onReview={onPeople} />
+      {board && (
+        <div className="home-board">
+          <button type="button" onClick={() => onSearch("noDate")}>
+            {t("home-missing-date", { count: board.missingDate })}
+          </button>
+          <button type="button" onClick={() => onSearch("noLocation")}>
+            {t("home-missing-location", { count: board.missingLocation })}
+          </button>
+          <button type="button" onClick={() => onSearch("untaggedFaces")}>
+            {t("home-untagged")}
+          </button>
+          <button type="button" onClick={onPeople}>
+            {t("nav-people")}
+          </button>
+          <button type="button" onClick={onImport}>
+            {t("nav-import")}
+          </button>
+        </div>
+      )}
+      {board && board.featured.length > 0 && (
+        <>
+          <h3>{t("home-featured")}</h3>
+          <div className="chip-row">
+            {board.featured.map((person) => (
+              <button
+                key={person.id}
+                type="button"
+                className="chip"
+                onClick={() => onOpenPerson(person.id)}
+              >
+                {person.displayName}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {board && board.recentlyTagged.length > 0 && (
+        <>
+          <h3>{t("home-recent-people")}</h3>
+          <div className="chip-row">
+            {board.recentlyTagged.map((person) => (
+              <button
+                key={person.id}
+                type="button"
+                className="chip"
+                onClick={() => onOpenPerson(person.id)}
+              >
+                {person.displayName}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {board && view && board.recentVersions.length > 0 && (
+        <>
+          <h3>{t("home-recent-versions")}</h3>
+          <div className="recent-grid">
+            {board.recentVersions.map((picture) => (
+              <div key={picture.id} className="tile">
+                <Thumbnail picture={picture} thumbnailsDir={view.thumbnailsDir} />
+              </div>
+            ))}
+          </div>
+        </>
+      )}
       <NearDuplicates />
       {view.total === 0 ? (
         <div className="empty-state">

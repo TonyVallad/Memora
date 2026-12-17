@@ -181,19 +181,19 @@ Each **picture** is a group of one or more **versions** of the same image.
 - **Clustering**: nearby pins are grouped into a counter bubble that splits apart as you zoom in.
 - Clicking a pin/cluster shows a thumbnail strip of the pictures taken there; clicking a thumbnail opens the viewer.
 - Under the map, the pictures whose location falls inside the current view are shown in a row. They share one height and keep their own proportions. The top edge of that row can be dragged to make them taller or shorter, and that height is remembered for the profile. The row stops growing once the map is as short as it can be. Pictures outside the view are not shown there. With the pointer over that row, the mouse wheel scrolls it sideways.
-- **Scope**: the whole library, or one person from their profile (pictures they are tagged in). An album and a search will open this same map once those exist.
-- **Filters**: a year range, with pictures that have no date included or left out, people (a picture of any of the chosen people), one keyword, and a version type. An album filter arrives with albums. The filters sit in a panel on the right of the map. An arrow at the middle of the map's right edge opens and closes that panel.
+- **Scope**: the whole library, one person from their profile (pictures they are tagged in), one album, or the current search. A search for several people can require every one of them.
+- **Filters**: a year range, with pictures that have no date included or left out, people (a picture of any of the chosen people, unless the search requires all of them), one keyword, a place, a version type, and pictures that still have an unnamed face, no location, or no date. The filters sit in a panel on the right of the map. An arrow at the middle of the map's right edge opens and closes that panel.
 - The base map is streets, satellite, dark or grey, chosen from a menu on the map. The choice is remembered for the profile until it is changed again. The count of pictures on the map is shown on the map.
 - Place names come from an offline list of towns and cities of 1,000 people or more: the nearest one, or a search that matches the start of a name. Nothing about a picture is sent away to find the name. Streets are loaded from OpenStreetMap as you pan. Satellite, dark and grey are loaded from Esri.
 - An event's location is set from the event editor, by searching for a place. Precision is exact, city, region or country. Exact keeps the point. City stores the centre of the nearest city. Region and country keep the point and record only that broader place. A place chosen from search is stored at the city's point, and choosing exact for a search is saved as a city. The point where the equator meets the prime meridian cannot be saved, because a reading of 0, 0 is treated as no location. The location is stored on the event, not in the picture files, and it never changes a picture that already has a location. On the map a picture with its own location stays there. A picture with none is shown at its event's location. That borrowed point is not written into the picture, so moving the event location moves only the pictures that were using it.
-- An album will have a location in the same way once albums exist. It is used only for a picture that has no location of its own and whose event has none.
+- An album's location is set the same way, from the album. It is used only for a picture that has no location of its own and whose event has none. When several albums could place that picture, the album that was created first is the one used. The point is not written into the picture.
 - Optional: heatmap view, and a "timeline playback" that animates pins by date.
 
 ### Timeline view
 
 A chronological view of pictures, available wherever a set of pictures is shown.
 
-- **Where**: whole gallery, search results, albums (manual and smart), events, and person profiles.
+- **Where**: the gallery (every event together), search results, albums and person profiles. Smart albums are not built yet.
 - **Same view switcher everywhere**: every set of pictures can be shown as **Grid**, **Map** or **Timeline**. The chosen view is remembered per place (for example "person profiles open in timeline") in the user profile's UI state.
 - **Time axis** that zooms from decades down to years, months and days. Zoomed out, it shows how many pictures each period has; zoomed in, it shows thumbnails at their date.
 - **Events** appear as labeled bands over their date, or over the whole range when the event has a start and an end (e.g. "2023-07-01 Holidays in Italy").
@@ -204,8 +204,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 **In a person profile**, the timeline also shows:
 
-- **Life events** as markers: birth, marriage, children's births, moves, death (from the person and the family tree), and every event assigned to this person or to a group they belong to. An assigned event is shown even when it has no pictures (a wedding with no photos still appears). Events that do have pictures are shown as well, whether or not this person is tagged in every picture.
-- **The person's age** at the date of each picture, when the birth date is known (e.g. "age 34").
+- **Life events** as markers: birth, marriage, children's births, moves, death (from the person and the family tree), and every event assigned to this person or to a group they belong to. An assigned event is shown even when it has no pictures (a wedding with no photos still appears). Events that do have pictures are shown as well, whether or not this person is tagged in every picture. Markers that come from the family tree, and the age at each picture, arrive with the genealogy tree. Birth and death already stored on the person can be shown before that.
 - The same **face crop / full image toggle** as the profile's picture grid.
 
 **With several people** (for example a search for "Rose AND Paul"), the timeline can optionally show **one lane per person**, to compare their lives side by side.
@@ -222,7 +221,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
   - Status ("untagged faces", "no location", "no date").
 - **Combinable filters** shown as removable chips.
 - Results can be shown as a **grid**, **on the map** or **on a timeline**.
-- Save searches as **smart albums** that update automatically.
+- Saving a search as a **smart album** is left for later. It is not part of the album list yet.
 
 ### People & face recognition
 
@@ -325,7 +324,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 - An album can be linked to an event. Several albums can be linked to the same event, so each person's pictures of that event stay separate: for one wedding, "My pictures", "Seb's pictures" and "Professional photographer's pictures" are different albums of that wedding. Opening the event shows those albums separately.
 - An album can also include whole events (every picture of those events) and individual pictures, when it is a collection rather than one person's pictures of a single event.
 - A picture can belong to any number of albums, or to none. It still lives in one event folder. Putting a picture in an album does not move the file.
-- An album can have a location, stored on the album. It never replaces a location already on a picture or on that picture's event. On the map it is used only for a picture that has no location of its own and whose event has none.
+- An album can have a location, stored on the album. It never replaces a location already on a picture or on that picture's event. On the map it is used only for a picture that has no location of its own and whose event has none. If several albums could place that picture, the oldest album (the one created first) wins.
 - Manual albums and smart albums (saved searches) can be shown as a grid, a map or a timeline.
 - Free-form tags/keywords.
 

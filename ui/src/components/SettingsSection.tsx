@@ -4,6 +4,7 @@ import {
   api,
   LANGUAGES,
   METADATA_WRITING_MODES,
+  type KeywordCount,
   type Language,
   type MetadataWriting,
   type Theme,
@@ -98,7 +99,67 @@ export function SettingsSection({ profile, profiles, libraryPath, onChanged }: P
         )}
         {faces.error && <ErrorText error={faces.error} />}
       </section>
+
+      <KeywordSettings />
     </div>
+  );
+}
+
+function KeywordSettings() {
+  const t = useT();
+  const { libraryVersion, refresh } = useImport();
+  const [keywords, setKeywords] = useState<KeywordCount[]>([]);
+  const [renames, setRenames] = useState<Record<string, string>>({});
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    void run(async () => setKeywords(await api.listKeywords()));
+  }, [run, libraryVersion]);
+
+  return (
+    <section>
+      <h3>{t("keywords-title")}</h3>
+      <p className="muted">{t("keywords-hint")}</p>
+      <ErrorText error={error} />
+      {keywords.map((item) => (
+        <div key={item.keyword} className="row">
+          <span>
+            {item.keyword} <span className="muted">{item.count}</span>
+          </span>
+          <input
+            value={renames[item.keyword] ?? item.keyword}
+            aria-label={t("keywords-rename")}
+            onChange={(event) =>
+              setRenames((current) => ({ ...current, [item.keyword]: event.target.value }))
+            }
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await api.renameKeyword(item.keyword, renames[item.keyword] ?? item.keyword);
+                refresh();
+              })
+            }
+          >
+            {t("keywords-rename")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await api.removeKeyword(item.keyword);
+                refresh();
+              })
+            }
+          >
+            {t("keywords-remove")}
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 

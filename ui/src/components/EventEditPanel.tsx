@@ -56,7 +56,9 @@ export function EventEditPanel({ event, mode, onModeChange, onClose }: Props) {
       {mode === "event" ? (
         <>
           <EventForm key={event.id} event={event} onDone={onClose} />
+          <EventEndForm key={`${event.id}-end`} event={event} />
           <EventLocationFields key={`${event.id}-location`} eventId={event.id} />
+          <EventAssignment key={`${event.id}-people`} eventId={event.id} />
         </>
       ) : (
         <BulkForm key={event.id} event={event} />
@@ -232,6 +234,113 @@ function EventLocationFields({ eventId }: { eventId: string }) {
           {t("event-location-clear")}
         </button>
       )}
+    </div>
+  );
+}
+
+function EventEndForm({ event }: { event: GalleryEvent }) {
+  const t = useT();
+  const { refresh } = useImport();
+  const [date, setDate] = useState(() => toDateDraft(event.end, null));
+  const [invalid, setInvalid] = useState(false);
+  const { run, error, busy } = useAction();
+
+  const save = () => {
+    const parsed = fromDateDraft(date);
+    setInvalid(parsed === "invalid");
+    if (parsed === "invalid") return;
+    void run(async () => {
+      await api.setEventEnd(event.id, parsed.date);
+      refresh();
+    });
+  };
+
+  return (
+    <div className="editor">
+      <label className="field">
+        <span>{t("event-end")}</span>
+        <DateInput value={date} onChange={setDate} disabled={busy} />
+      </label>
+      <p className="muted hint">{t("event-end-hint")}</p>
+      {invalid && <p className="error">{t("edit-error-invalidDate")}</p>}
+      <ErrorText error={error} />
+      <button type="button" onClick={save} disabled={busy}>
+        {t("settings-save")}
+      </button>
+    </div>
+  );
+}
+
+function EventAssignment({ eventId }: { eventId: string }) {
+  const t = useT();
+  const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
+  const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
+  const [chosenPeople, setChosenPeople] = useState<string[]>([]);
+  const [chosenGroups, setChosenGroups] = useState<string[]>([]);
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    void run(async () => {
+      const [known, listed, assigned] = await Promise.all([
+        api.listPeople(),
+        api.listGroups(),
+        api.eventAssignments(eventId),
+      ]);
+      setPeople(known.items.map((person) => ({ id: person.id, name: person.displayName })));
+      setGroups(listed.map((group) => ({ id: group.id, name: group.name })));
+      setChosenPeople(assigned.people);
+      setChosenGroups(assigned.groups);
+    });
+  }, [run, eventId]);
+
+  const togglePerson = (id: string) => {
+    const next = chosenPeople.includes(id)
+      ? chosenPeople.filter((item) => item !== id)
+      : [...chosenPeople, id];
+    setChosenPeople(next);
+    void run(async () => api.setEventPeople(eventId, next));
+  };
+
+  const toggleGroup = (id: string) => {
+    const next = chosenGroups.includes(id)
+      ? chosenGroups.filter((item) => item !== id)
+      : [...chosenGroups, id];
+    setChosenGroups(next);
+    void run(async () => api.setEventGroups(eventId, next));
+  };
+
+  return (
+    <div className="editor">
+      <fieldset>
+        <legend>{t("event-people")}</legend>
+        {people.map((person) => (
+          <label key={person.id} className="check">
+            <input
+              type="checkbox"
+              checked={chosenPeople.includes(person.id)}
+              disabled={busy}
+              onChange={() => togglePerson(person.id)}
+            />
+            {person.name}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset>
+        <legend>{t("event-groups")}</legend>
+        {groups.map((group) => (
+          <label key={group.id} className="check">
+            <input
+              type="checkbox"
+              checked={chosenGroups.includes(group.id)}
+              disabled={busy}
+              onChange={() => toggleGroup(group.id)}
+            />
+            {group.name}
+          </label>
+        ))}
+      </fieldset>
+      <p className="muted hint">{t("event-assign-hint")}</p>
+      <ErrorText error={error} />
     </div>
   );
 }
