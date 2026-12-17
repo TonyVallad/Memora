@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 
-import { api, type RecentView } from "../api";
+import { api, type LibraryChanges, type RecentView } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { RescanStatus } from "./RescanStatus";
 import { Thumbnail } from "./Thumbnail";
 
 export function HomeSection({ onImport }: { onImport: () => void }) {
@@ -20,28 +21,68 @@ export function HomeSection({ onImport }: { onImport: () => void }) {
   if (error) return <ErrorText error={error} />;
   if (!view) return <p className="muted">{t("loading")}</p>;
 
-  if (view.total === 0) {
-    return (
-      <div className="empty-state">
-        <p className="muted">{t("home-empty")}</p>
-        <button className="primary" onClick={onImport}>
-          {t("nav-import")}
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="home">
-      <p className="muted">{t("picture-count", { count: view.total })}</p>
-      <h3>{t("home-recent-title")}</h3>
-      <div className="recent-grid">
-        {view.pictures.map((p) => (
-          <div key={p.id} className="tile">
-            <Thumbnail picture={p} thumbnailsDir={view.thumbnailsDir} />
+      <OutsideChanges />
+      {view.total === 0 ? (
+        <div className="empty-state">
+          <p className="muted">{t("home-empty")}</p>
+          <button className="primary" onClick={onImport}>
+            {t("nav-import")}
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="muted">{t("picture-count", { count: view.total })}</p>
+          <h3>{t("home-recent-title")}</h3>
+          <div className="recent-grid">
+            {view.pictures.map((p) => (
+              <div key={p.id} className="tile">
+                <Thumbnail picture={p} thumbnailsDir={view.thumbnailsDir} />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Offers a rescan when files in the library folder changed outside Memora. */
+function OutsideChanges() {
+  const t = useT();
+  const { libraryVersion, progress, rescan } = useImport();
+  const [changes, setChanges] = useState<LibraryChanges | null>(null);
+  const busy = progress !== null || rescan.progress !== null;
+
+  useEffect(() => {
+    if (busy) return;
+    let cancelled = false;
+    api
+      .checkLibraryChanges()
+      .then((c) => {
+        if (!cancelled) setChanges(c);
+      })
+      .catch((e: unknown) => console.error("[library changes]", e));
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryVersion, busy]);
+
+  const hasChanges = changes && changes.changed + changes.added + changes.missing > 0;
+  if (!hasChanges && !rescan.progress && !rescan.summary && !rescan.error) return null;
+
+  return (
+    <div className="home-banner">
+      {hasChanges && !rescan.progress && (
+        <div className="banner">
+          <span className="grow">{t("home-changes", { ...changes })}</span>
+          <button className="primary" onClick={() => void rescan.start()} disabled={busy}>
+            {t("home-changes-rescan")}
+          </button>
+        </div>
+      )}
+      <RescanStatus />
     </div>
   );
 }

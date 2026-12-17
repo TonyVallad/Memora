@@ -9,7 +9,8 @@ use memora_core::import::{self, ImportPhase, ImportProgress, LibraryPaths};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{CommandError, CommandResult};
-use crate::state::AppState;
+use crate::rescan_job::{RescanJobs, ensure_idle};
+use crate::state::{AppState, LibraryAccess};
 
 pub const PROGRESS_EVENT: &str = "import-progress";
 pub const FINISHED_EVENT: &str = "import-finished";
@@ -48,20 +49,15 @@ pub fn start_import(
     app: AppHandle,
     state: State<'_, AppState>,
     jobs: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
     sources: Vec<String>,
 ) -> CommandResult<()> {
-    if jobs.is_running() {
-        return Err(CommandError::ImportRunning);
-    }
-    let (root, thumbnails_dir, mut conn) = {
-        let inner = state.lock();
-        let library = inner.library()?;
-        (
-            library.root().to_path_buf(),
-            library.thumbnails_dir(),
-            library.open_connection()?,
-        )
-    };
+    ensure_idle(&jobs, &rescans)?;
+    let LibraryAccess {
+        root,
+        thumbnails_dir,
+        mut conn,
+    } = state.lock().library_access()?;
     let sources: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new(initial_progress()));

@@ -1,0 +1,745 @@
+//! Editing picture and event metadata.
+//!
+//! Picture files are written first (following the library's metadata writing setting), then
+//! the database is updated to match. If a write fails part-way, the versions already written
+//! are recorded so the index keeps tracking the real files.
+
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::catalog::{self, EventRecord, PictureDetails, VersionInfo};
+use crate::dates::{PartialDate, TimeOfDay};
+use crate::error::{CoreError, Result};
+use crate::layout::{self, EventKey};
+use crate::metadata::{self, GpsPosition, PlaceName, WritableMetadata, WriteMode, WriteResult};
+use crate::settings;
+
+/// What to do with one field.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(tag = "op", content = "value", rename_all = "camelCase")]
+pub enum FieldChange<T> {
+    #[default]
+    Keep,
+    Set(T),
+    Clear,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DateTaken {
+    pub date: PartialDate,
+    pub time: Option<TimeOfDay>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(tag = "op", content = "value", rename_all = "camelCase")]
+pub enum KeywordChange {
+    #[default]
+    Keep,
+    Set(Vec<String>),
+    /// Removes, then adds (for editing many pictures with different keywords).
+    Change {
+        #[serde(default)]
+        add: Vec<String>,
+        #[serde(default)]
+        remove: Vec<String>,
+    },
+}
+
+/// An edit applied to one picture or to every picture of an event.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MetadataPatch {
+    pub date: FieldChange<DateTaken>,
+    pub gps: FieldChange<GpsPosition>,
+    pub place: FieldChange<PlaceName>,
+    pub description: FieldChange<String>,
+    pub keywords: KeywordChange,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkEditSummary {
+    pub edited: usize,
+    pub unchanged: usize,
+    pub failed: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventChange {
+    pub label: Option<String>,
+    pub date: Option<PartialDate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventEditResult {
+    /// Pictures whose date followed the event's date.
+    pub pictures: BulkEditSummary,
+    pub folder: String,
+}
+
+enum Outcome {
+    Edited,
+    Unchanged,
+}
+
+pub fn edit_picture(
+    root: &Path,
+    conn: &mut Connection,
+    id: Uuid,
+    patch: &MetadataPatch,
+) -> Result<PictureDetails> {
+    validate(patch)?;
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    apply_to_picture(root, conn, id, patch, mode)?;
+    catalog::picture_details(conn, id)
+}
+
+/// Applies the same edit to every picture of an event. Failures are counted, not fatal.
+pub fn edit_event_pictures(
+    root: &Path,
+    conn: &mut Connection,
+    event_id: Uuid,
+    patch: &MetadataPatch,
+) -> Result<BulkEditSummary> {
+    validate(patch)?;
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    let ids = catalog::event_picture_ids(conn, event_id)?;
+    tracing::info!(%event_id, pictures = ids.len(), "bulk edit started");
+    let summary = apply_to_pictures(root, conn, &ids, |_| Some(patch.clone()), mode);
+    tracing::info!(?summary, "bulk edit finished");
+    Ok(summary)
+}
+
+/// Renames and/or re-dates an event. Pictures dated like the event (or undated) follow the
+/// new date; the event folder is renamed to match.
+pub fn edit_event(
+    root: &Path,
+    conn: &mut Connection,
+    event_id: Uuid,
+    change: &EventChange,
+) -> Result<EventEditResult> {
+    if change.date.is_some_and(|d| !is_valid_date(d)) {
+        return Err(CoreError::InvalidDate);
+    }
+    let event = catalog::event(conn, event_id)?;
+    let key = EventKey {
+        date: change.date,
+        label: change
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned),
+    };
+    let folder = layout::event_folder(&key);
+    ensure_folder_free(root, conn, &event, &folder)?;
+
+    let pictures = if key.date == event.date {
+        BulkEditSummary::default()
+    } else {
+        redate_pictures(root, conn, &event, key.date)?
+    };
+    move_event(root, conn, &event, &key, &folder)?;
+    tracing::info!(%event_id, from = %event.folder, to = %folder, ?pictures, "event edited");
+    Ok(EventEditResult { pictures, folder })
+}
+
+/// Pure: the picture's metadata after the edit.
+pub fn apply(patch: &MetadataPatch, current: &WritableMetadata) -> WritableMetadata {
+    let (date, time) = match &patch.date {
+        FieldChange::Keep => (current.date, current.time),
+        FieldChange::Set(taken) => (Some(taken.date), taken.time),
+        FieldChange::Clear => (None, None),
+    };
+    WritableMetadata {
+        picture_id: current.picture_id,
+        date,
+        time,
+        gps: changed(&patch.gps, current.gps),
+        place: changed(&patch.place, Some(current.place.clone())).unwrap_or_default(),
+        description: changed(&patch.description, current.description.clone()),
+        keywords: apply_keywords(&patch.keywords, &current.keywords),
+    }
+}
+
+fn changed<T: Clone>(change: &FieldChange<T>, current: Option<T>) -> Option<T> {
+    match change {
+        FieldChange::Keep => current,
+        FieldChange::Set(value) => Some(value.clone()),
+        FieldChange::Clear => None,
+    }
+}
+
+/// Keyword matching ignores case; existing spellings are kept.
+fn apply_keywords(change: &KeywordChange, current: &[String]) -> Vec<String> {
+    let contains = |list: &[String], keyword: &str| {
+        list.iter()
+            .any(|k| k.trim().to_lowercase() == keyword.trim().to_lowercase())
+    };
+    let KeywordChange::Change { add, remove } = change else {
+        return match change {
+            KeywordChange::Set(keywords) => keywords.clone(),
+            _ => current.to_vec(),
+        };
+    };
+    let mut keywords: Vec<String> = current
+        .iter()
+        .filter(|k| !contains(remove, k))
+        .cloned()
+        .collect();
+    for keyword in add {
+        if !contains(&keywords, keyword) {
+            keywords.push(keyword.clone());
+        }
+    }
+    keywords
+}
+
+fn validate(patch: &MetadataPatch) -> Result<()> {
+    let FieldChange::Set(taken) = &patch.date else {
+        return Ok(());
+    };
+    let time_ok = taken
+        .time
+        .is_none_or(|t| t.hour < 24 && t.minute < 60 && t.second < 60);
+    if !is_valid_date(taken.date) || !time_ok {
+        return Err(CoreError::InvalidDate);
+    }
+    Ok(())
+}
+
+fn is_valid_date(date: PartialDate) -> bool {
+    PartialDate::from_parts(
+        date.precision(),
+        date.year(),
+        date.month_value(),
+        date.day_value(),
+    ) == Some(date)
+        && (1..=9999).contains(&date.year())
+}
+
+fn apply_to_pictures(
+    root: &Path,
+    conn: &mut Connection,
+    ids: &[Uuid],
+    patch_for: impl Fn(&PictureDetails) -> Option<MetadataPatch>,
+    mode: Option<WriteMode>,
+) -> BulkEditSummary {
+    let mut summary = BulkEditSummary::default();
+    for &id in ids {
+        let outcome = catalog::picture_details(conn, id).and_then(|details| {
+            let Some(patch) = patch_for(&details) else {
+                return Ok(Outcome::Unchanged);
+            };
+            apply_to_picture(root, conn, id, &patch, mode)
+        });
+        match outcome {
+            Ok(Outcome::Edited) => summary.edited += 1,
+            Ok(Outcome::Unchanged) => summary.unchanged += 1,
+            Err(e) => {
+                tracing::error!(picture = %id, error = %e, "could not edit picture");
+                summary.failed += 1;
+            }
+        }
+    }
+    summary
+}
+
+fn apply_to_picture(
+    root: &Path,
+    conn: &mut Connection,
+    id: Uuid,
+    patch: &MetadataPatch,
+    mode: Option<WriteMode>,
+) -> Result<Outcome> {
+    let details = catalog::picture_details(conn, id)?;
+    let current = details.writable().normalized();
+    let updated = apply(patch, &current).normalized();
+    if updated.matches(&current) {
+        return Ok(Outcome::Unchanged);
+    }
+
+    let (written, failure) = write_files(root, &details.versions, &updated, mode);
+    let tx = conn.transaction()?;
+    for file in &written {
+        catalog::update_version_file(
+            &tx,
+            file.version_id,
+            &file.result.file_hash,
+            None,
+            file.result.file_size,
+            file.file_modified,
+        )?;
+    }
+    if let Some(error) = failure {
+        tx.commit()?;
+        return Err(error);
+    }
+    catalog::update_picture_fields(&tx, id, &updated)?;
+    tx.commit()?;
+    tracing::debug!(picture = %id, files = written.len(), "picture edited");
+    Ok(Outcome::Edited)
+}
+
+struct FileWrite {
+    version_id: Uuid,
+    result: WriteResult,
+    file_modified: Option<i64>,
+}
+
+/// Writes every version file; stops at the first failure. `mode: None` writes nothing.
+fn write_files(
+    root: &Path,
+    versions: &[VersionInfo],
+    metadata: &WritableMetadata,
+    mode: Option<WriteMode>,
+) -> (Vec<FileWrite>, Option<CoreError>) {
+    let Some(mode) = mode else {
+        return (Vec::new(), None);
+    };
+    let mut written = Vec::new();
+    for version in versions {
+        let path = layout::library_path(root, &version.path);
+        match metadata::write(&path, metadata, mode) {
+            Ok(result) => written.push(FileWrite {
+                version_id: version.id,
+                file_modified: metadata::file_stamp(&path),
+                result,
+            }),
+            Err(e) => {
+                tracing::error!(path = %path.display(), error = %e, "could not write metadata");
+                return (written, Some(e));
+            }
+        }
+    }
+    (written, None)
+}
+
+fn redate_pictures(
+    root: &Path,
+    conn: &mut Connection,
+    event: &EventRecord,
+    date: Option<PartialDate>,
+) -> Result<BulkEditSummary> {
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    let ids = catalog::event_picture_ids(conn, event.id)?;
+    let patch_for = |details: &PictureDetails| {
+        let follows_event = details.date.is_none() || details.date == event.date;
+        if !follows_event {
+            return None;
+        }
+        let date = match date {
+            Some(date) => FieldChange::Set(DateTaken {
+                date,
+                time: details.time,
+            }),
+            None => FieldChange::Clear,
+        };
+        Some(MetadataPatch {
+            date,
+            ..MetadataPatch::default()
+        })
+    };
+    Ok(apply_to_pictures(root, conn, &ids, patch_for, mode))
+}
+
+fn ensure_folder_free(
+    root: &Path,
+    conn: &Connection,
+    event: &EventRecord,
+    folder: &str,
+) -> Result<()> {
+    if folder == event.folder {
+        return Ok(());
+    }
+    let taken_in_db =
+        catalog::event_id_by_folder(conn, folder)?.is_some_and(|other| other != event.id);
+    let case_only_rename = folder.to_lowercase() == event.folder.to_lowercase();
+    let taken_on_disk = !case_only_rename && layout::library_path(root, folder).exists();
+    if taken_in_db || taken_on_disk {
+        return Err(CoreError::EventFolderTaken(folder.to_owned()));
+    }
+    Ok(())
+}
+
+fn move_event(
+    root: &Path,
+    conn: &mut Connection,
+    event: &EventRecord,
+    key: &EventKey,
+    folder: &str,
+) -> Result<()> {
+    if folder == event.folder {
+        return catalog::update_event(conn, event.id, key, folder);
+    }
+    let from = layout::library_path(root, &event.folder);
+    let to = layout::library_path(root, folder);
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| CoreError::io(parent, e))?;
+    }
+    if catalog::has_nested_event_folders(conn, &event.folder)? {
+        move_files(root, conn, event, key, folder)?;
+    } else {
+        rename_folder(conn, event, key, folder, &from, &to)?;
+    }
+    remove_empty_folders(root, &from);
+    Ok(())
+}
+
+/// Renames the whole folder, so any other files in it (notes, unsupported files) follow.
+fn rename_folder(
+    conn: &mut Connection,
+    event: &EventRecord,
+    key: &EventKey,
+    folder: &str,
+    from: &Path,
+    to: &Path,
+) -> Result<()> {
+    let moved = from.is_dir();
+    if moved {
+        std::fs::rename(from, to).map_err(|e| CoreError::io(from, e))?;
+    }
+    let mut record = || -> Result<()> {
+        let tx = conn.transaction()?;
+        catalog::update_event(&tx, event.id, key, folder)?;
+        let paths = catalog::move_version_paths(&tx, &event.folder, folder)?;
+        tx.commit()?;
+        tracing::debug!(paths, "event folder renamed");
+        Ok(())
+    };
+    record().inspect_err(|_| {
+        if moved && let Err(e) = std::fs::rename(to, from) {
+            tracing::error!(error = %e, "could not move the event folder back");
+        }
+    })
+}
+
+/// Moves the event's picture files (and their sidecars) one by one, for folders that also
+/// hold other events (the plain `Undated` folder).
+fn move_files(
+    root: &Path,
+    conn: &mut Connection,
+    event: &EventRecord,
+    key: &EventKey,
+    folder: &str,
+) -> Result<()> {
+    let target = layout::library_path(root, folder);
+    std::fs::create_dir_all(&target).map_err(|e| CoreError::io(&target, e))?;
+    let mut moves: Vec<(Uuid, String)> = Vec::new();
+    for picture_id in catalog::event_picture_ids(conn, event.id)? {
+        for version in catalog::versions(conn, picture_id)? {
+            let source = layout::library_path(root, &version.path);
+            let name = source
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("picture");
+            let name = layout::unique_file_name(name, |n| target.join(n).exists());
+            move_with_sidecars(&source, &target.join(&name))?;
+            moves.push((version.id, format!("{folder}/{name}")));
+        }
+    }
+    let tx = conn.transaction()?;
+    catalog::update_event(&tx, event.id, key, folder)?;
+    for (version_id, path) in &moves {
+        catalog::set_version_path(&tx, *version_id, path)?;
+    }
+    tx.commit()?;
+    tracing::debug!(files = moves.len(), "event files moved");
+    Ok(())
+}
+
+fn move_with_sidecars(source: &Path, destination: &Path) -> Result<()> {
+    std::fs::rename(source, destination).map_err(|e| CoreError::io(source, e))?;
+    let sidecars: [(PathBuf, PathBuf); 2] = [
+        (
+            metadata::sidecar_path(source),
+            metadata::sidecar_path(destination),
+        ),
+        (
+            source.with_extension("xmp"),
+            destination.with_extension("xmp"),
+        ),
+    ];
+    for (from, to) in sidecars.iter().filter(|(from, _)| from.is_file()) {
+        std::fs::rename(from, to).map_err(|e| CoreError::io(from, e))?;
+    }
+    Ok(())
+}
+
+/// Removes `folder` and its parents up to the library root while they are empty.
+fn remove_empty_folders(root: &Path, folder: &Path) {
+    let mut current = Some(folder);
+    while let Some(dir) = current.filter(|d| *d != root && d.starts_with(root)) {
+        if !dir.exists() {
+            current = dir.parent();
+            continue;
+        }
+        let is_empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+        if !is_empty || std::fs::remove_dir(dir).is_err() {
+            return;
+        }
+        tracing::debug!(path = %dir.display(), "empty folder removed");
+        current = dir.parent();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicBool;
+
+    use image::{Rgb, RgbImage};
+
+    use super::*;
+    use crate::db;
+    use crate::import::{LibraryPaths, run_import};
+    use crate::settings::{MetadataWriting, set_metadata_writing};
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        library: PathBuf,
+        conn: Connection,
+    }
+
+    fn fixture(sources: &[(&str, u8)]) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let library = dir.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        for (path, shade) in sources {
+            let path = layout::library_path(&source, path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            RgbImage::from_pixel(16, 8, Rgb([*shade, 0, 0]))
+                .save(&path)
+                .unwrap();
+        }
+        let mut conn = db::open(&dir.path().join("test.db")).unwrap();
+        let thumbnails = library.join(".memora").join("thumbnails");
+        let paths = LibraryPaths {
+            root: &library,
+            thumbnails_dir: &thumbnails,
+        };
+        run_import(
+            &paths,
+            &mut conn,
+            &[source],
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        Fixture {
+            _dir: dir,
+            library,
+            conn,
+        }
+    }
+
+    fn only_event(f: &Fixture) -> catalog::GalleryEvent {
+        let mut gallery = catalog::gallery(&f.conn).unwrap();
+        assert_eq!(gallery.len(), 1);
+        gallery.remove(0)
+    }
+
+    fn day(year: i32, month: u8, day: u8) -> PartialDate {
+        PartialDate::day(year, month, day).unwrap()
+    }
+
+    fn written_metadata(f: &Fixture, details: &PictureDetails) -> metadata::ImageMetadata {
+        let path = layout::library_path(&f.library, &details.versions[0].path);
+        let bytes = std::fs::read(&path).unwrap();
+        let sidecar = std::fs::read_to_string(metadata::sidecar_path(&path)).ok();
+        metadata::read_with_sidecar(&bytes, sidecar.as_deref())
+    }
+
+    #[test]
+    fn apply_changes_only_requested_fields() {
+        let current = WritableMetadata {
+            description: Some("Old".into()),
+            keywords: vec!["Beach".into(), "Summer".into()],
+            ..Default::default()
+        };
+        let patch = MetadataPatch {
+            description: FieldChange::Clear,
+            keywords: KeywordChange::Change {
+                add: vec!["beach".into(), "Family".into()],
+                remove: vec!["SUMMER".into()],
+            },
+            ..Default::default()
+        };
+        let updated = apply(&patch, &current);
+        assert_eq!(updated.description, None);
+        assert_eq!(updated.keywords, ["Beach", "Family"]);
+    }
+
+    #[test]
+    fn patches_deserialize_from_the_ui_format() {
+        let patch: MetadataPatch = serde_json::from_str(
+            r#"{"description":{"op":"clear"},"keywords":{"op":"change","value":{"add":["A"]}}}"#,
+        )
+        .unwrap();
+        assert_eq!(patch.description, FieldChange::Clear);
+        assert_eq!(patch.date, FieldChange::Keep);
+        assert_eq!(
+            patch.keywords,
+            KeywordChange::Change {
+                add: vec!["A".into()],
+                remove: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn rejects_impossible_dates() {
+        let patch = MetadataPatch {
+            date: FieldChange::Set(DateTaken {
+                date: PartialDate::Day {
+                    year: 2023,
+                    month: 2,
+                    day: 30,
+                },
+                time: None,
+            }),
+            ..Default::default()
+        };
+        assert!(matches!(validate(&patch), Err(CoreError::InvalidDate)));
+    }
+
+    #[test]
+    fn editing_a_picture_writes_the_file_and_the_index() {
+        let mut f = fixture(&[("a.png", 1)]);
+        let id = only_event(&f).pictures[0].id;
+        let patch = MetadataPatch {
+            description: FieldChange::Set("Grandma's garden".into()),
+            keywords: KeywordChange::Set(vec!["Family".into()]),
+            ..Default::default()
+        };
+
+        let details = edit_picture(&f.library, &mut f.conn, id, &patch).unwrap();
+
+        assert_eq!(details.description.as_deref(), Some("Grandma's garden"));
+        assert_eq!(details.keywords, ["Family"]);
+        let written = written_metadata(&f, &details);
+        assert_eq!(written.description.as_deref(), Some("Grandma's garden"));
+        assert_eq!(written.picture_id, Some(id));
+    }
+
+    #[test]
+    fn database_only_mode_leaves_files_untouched() {
+        let mut f = fixture(&[("a.png", 1)]);
+        set_metadata_writing(&f.conn, MetadataWriting::DatabaseOnly).unwrap();
+        let id = only_event(&f).pictures[0].id;
+        let path = layout::library_path(
+            &f.library,
+            &catalog::picture_details(&f.conn, id).unwrap().versions[0].path,
+        );
+        let before = std::fs::read(&path).unwrap();
+        let patch = MetadataPatch {
+            description: FieldChange::Set("Hello".into()),
+            ..Default::default()
+        };
+
+        let details = edit_picture(&f.library, &mut f.conn, id, &patch).unwrap();
+
+        assert_eq!(details.description.as_deref(), Some("Hello"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn bulk_edit_applies_to_every_picture_of_the_event() {
+        let mut f = fixture(&[("2020-05-01 Trip/a.png", 1), ("2020-05-01 Trip/b.png", 2)]);
+        let event = only_event(&f);
+        let patch = MetadataPatch {
+            keywords: KeywordChange::Change {
+                add: vec!["Trip".into()],
+                remove: vec![],
+            },
+            ..Default::default()
+        };
+
+        let summary = edit_event_pictures(&f.library, &mut f.conn, event.id, &patch).unwrap();
+        let again = edit_event_pictures(&f.library, &mut f.conn, event.id, &patch).unwrap();
+
+        assert_eq!((summary.edited, summary.failed), (2, 0));
+        assert_eq!(again.unchanged, 2);
+    }
+
+    #[test]
+    fn editing_an_event_renames_its_folder_and_redates_pictures() {
+        let mut f = fixture(&[("2020-05-01 Trip/a.png", 1)]);
+        let event = only_event(&f);
+        let change = EventChange {
+            label: Some("Lake trip".into()),
+            date: Some(day(2021, 6, 2)),
+        };
+
+        let result = edit_event(&f.library, &mut f.conn, event.id, &change).unwrap();
+
+        assert_eq!(result.folder, "2021/2021-06-02 Lake trip");
+        assert!(
+            !f.library.join("2020").exists(),
+            "empty year folder removed"
+        );
+        let details = catalog::picture_details(&f.conn, event.pictures[0].id).unwrap();
+        assert_eq!(details.date, Some(day(2021, 6, 2)));
+        assert_eq!(details.event_label.as_deref(), Some("Lake trip"));
+        assert!(
+            details.versions[0]
+                .path
+                .starts_with("2021/2021-06-02 Lake trip/")
+        );
+        assert_eq!(written_metadata(&f, &details).date, Some(day(2021, 6, 2)));
+    }
+
+    #[test]
+    fn dating_the_undated_folder_keeps_nested_events_in_place() {
+        let mut f = fixture(&[("loose.png", 1), ("2020-05-01 Trip/x.png", 2)]);
+        let gallery = catalog::gallery(&f.conn).unwrap();
+        let trip = gallery.iter().find(|e| e.label.is_some()).unwrap().id;
+        let plain = gallery.iter().find(|e| e.label.is_none()).unwrap().id;
+        let undate = EventChange {
+            label: Some("Trip".into()),
+            date: None,
+        };
+        edit_event(&f.library, &mut f.conn, trip, &undate).unwrap();
+        let change = EventChange {
+            label: None,
+            date: Some(PartialDate::Year { year: 1990 }),
+        };
+
+        edit_event(&f.library, &mut f.conn, plain, &change).unwrap();
+
+        assert!(
+            f.library
+                .join("1990")
+                .join("1990")
+                .join("loose.png")
+                .is_file()
+        );
+        assert!(
+            f.library
+                .join("Undated")
+                .join("Trip")
+                .join("x.png")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn refuses_to_merge_into_an_existing_event_folder() {
+        let mut f = fixture(&[("2020-05-01 A/a.png", 1), ("2020-05-01 B/b.png", 2)]);
+        let gallery = catalog::gallery(&f.conn).unwrap();
+        let change = EventChange {
+            label: Some("B".into()),
+            date: Some(day(2020, 5, 1)),
+        };
+
+        let result = edit_event(&f.library, &mut f.conn, gallery[0].id, &change);
+
+        assert!(matches!(result, Err(CoreError::EventFolderTaken(_))));
+    }
+}

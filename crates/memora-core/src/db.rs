@@ -78,6 +78,17 @@ const MIGRATIONS: &[&str] = &[
         keyword     TEXT NOT NULL,
         PRIMARY KEY (picture_id, keyword)
     );",
+    // 3: place names, file modification times (outside-change detection), library settings
+    "ALTER TABLE picture ADD COLUMN place_location TEXT;
+    ALTER TABLE picture ADD COLUMN place_city TEXT;
+    ALTER TABLE picture ADD COLUMN place_region TEXT;
+    ALTER TABLE picture ADD COLUMN place_country TEXT;
+    ALTER TABLE version ADD COLUMN file_modified INTEGER;
+
+    CREATE TABLE library_setting (
+        key    TEXT PRIMARY KEY NOT NULL,
+        value  TEXT NOT NULL
+    );",
 ];
 
 pub fn schema_version() -> u32 {

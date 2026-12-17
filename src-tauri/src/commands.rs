@@ -8,8 +8,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
-use crate::error::{CommandError, CommandResult};
+use crate::error::CommandResult;
 use crate::import_job::ImportJobs;
+use crate::rescan_job::{RescanJobs, ensure_idle};
 use crate::state::{AppState, Inner};
 
 #[derive(Debug, Serialize)]
@@ -59,11 +60,10 @@ pub fn open_library(
     app: AppHandle,
     state: State<'_, AppState>,
     jobs: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
     path: String,
 ) -> CommandResult<AppStatus> {
-    if jobs.is_running() {
-        return Err(CommandError::ImportRunning);
-    }
+    ensure_idle(&jobs, &rescans)?;
     let path = PathBuf::from(path);
     let mut inner = state.lock();
 

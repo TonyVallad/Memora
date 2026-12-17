@@ -15,6 +15,11 @@ pub enum CommandError {
     ProfileNameTaken,
     ImportRunning,
     ImportSourceInsideLibrary { path: String },
+    RescanRunning,
+    PictureNotFound,
+    EventNotFound,
+    EventFolderTaken { folder: String },
+    InvalidDate,
     Internal { message: String },
 }
 
@@ -32,12 +37,24 @@ impl From<CoreError> for CommandError {
             CoreError::ImportSourceInsideLibrary(path) => Self::ImportSourceInsideLibrary {
                 path: path.display().to_string(),
             },
+            CoreError::PictureNotFound(_) => Self::PictureNotFound,
+            CoreError::EventNotFound(_) => Self::EventNotFound,
+            CoreError::EventFolderTaken(folder) => Self::EventFolderTaken { folder },
+            CoreError::InvalidDate => Self::InvalidDate,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {
                     message: other.to_string(),
                 }
             }
+        }
+    }
+}
+
+impl CommandError {
+    pub fn internal(error: impl std::fmt::Display) -> Self {
+        Self::Internal {
+            message: error.to_string(),
         }
     }
 }

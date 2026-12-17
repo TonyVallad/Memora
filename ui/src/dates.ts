@@ -1,5 +1,86 @@
-import type { Language, PartialDate } from "./api";
+import type { Language, PartialDate, TimeOfDay } from "./api";
 import type { Translate } from "./i18n";
+
+export type DatePrecision = "unknown" | "day" | "month" | "year" | "decade";
+export const DATE_PRECISIONS: DatePrecision[] = ["day", "month", "year", "decade", "unknown"];
+
+/** Form state of a date input: text fields, as typed. */
+export interface DateDraft {
+  precision: DatePrecision;
+  /** `YYYY-MM-DD`, from a date input. */
+  day: string;
+  year: string;
+  month: string;
+  decade: string;
+  /** `HH:MM` or `HH:MM:SS`, from a time input; only used with an exact day. */
+  time: string;
+}
+
+const pad = (n: number, width = 2): string => String(n).padStart(width, "0");
+
+export function toDateDraft(date: PartialDate | null, time: TimeOfDay | null): DateDraft {
+  const draft: DateDraft = {
+    precision: date?.precision ?? "unknown",
+    day: "",
+    year: "",
+    month: "1",
+    decade: "",
+    time: time ? `${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}` : "",
+  };
+  if (!date) return draft;
+  switch (date.precision) {
+    case "day":
+      return { ...draft, day: `${pad(date.year, 4)}-${pad(date.month)}-${pad(date.day)}` };
+    case "month":
+      return { ...draft, year: String(date.year), month: String(date.month) };
+    case "year":
+      return { ...draft, year: String(date.year) };
+    case "decade":
+      return { ...draft, decade: String(date.decade) };
+  }
+}
+
+export type DraftResult = { date: PartialDate | null; time: TimeOfDay | null } | "invalid";
+
+/** Reads a draft back. Exact validity (e.g. February 30) is checked by the backend. */
+export function fromDateDraft(draft: DateDraft): DraftResult {
+  const integer = (text: string): number | null => (/^\d{1,4}$/.test(text) ? Number(text) : null);
+  switch (draft.precision) {
+    case "unknown":
+      return { date: null, time: null };
+    case "day": {
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.day);
+      if (!match) return "invalid";
+      const [, year, month, day] = match.map(Number) as [number, number, number, number];
+      return { date: { precision: "day", year, month, day }, time: parseTime(draft.time) };
+    }
+    case "month": {
+      const year = integer(draft.year);
+      const month = integer(draft.month);
+      if (year === null || month === null) return "invalid";
+      return { date: { precision: "month", year, month }, time: null };
+    }
+    case "year": {
+      const year = integer(draft.year);
+      return year === null ? "invalid" : { date: { precision: "year", year }, time: null };
+    }
+    case "decade": {
+      const decade = integer(draft.decade);
+      if (decade === null) return "invalid";
+      return { date: { precision: "decade", decade: decade - (decade % 10) }, time: null };
+    }
+  }
+}
+
+function parseTime(text: string): TimeOfDay | null {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (!match) return null;
+  return { hour: Number(match[1]), minute: Number(match[2]), second: Number(match[3] ?? 0) };
+}
+
+export function formatTime(time: TimeOfDay): string {
+  return `${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}`;
+}
 
 export function formatPartialDate(
   date: PartialDate | null,

@@ -1,0 +1,634 @@
+//! Reconciling the database with the library folder after changes made outside Memora.
+//!
+//! - Files whose size and modification time (including their sidecar's) are unchanged are
+//!   skipped without being read.
+//! - Changed files are re-read and their metadata re-indexed.
+//! - Files that disappeared from one place and appeared in another (same image hash) are
+//!   treated as moved.
+//! - New files are adopted; files that are gone are removed from the index.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use rusqlite::Connection;
+use serde::Serialize;
+use uuid::Uuid;
+use walkdir::WalkDir;
+
+use crate::catalog::{self, NewPicture, NewVersion, VersionRecord};
+use crate::dates::parse_date_prefix;
+use crate::error::Result;
+use crate::formats::{self, Format};
+use crate::import::{LibraryPaths, decode};
+use crate::layout::{self, EventKey, FolderHint, UNDATED_FOLDER};
+use crate::metadata::{self, ImageMetadata, WritableMetadata};
+use crate::{fingerprint, thumbnails};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RescanPhase {
+    Scanning,
+    Checking,
+    Done,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescanProgress {
+    pub phase: RescanPhase,
+    pub total: usize,
+    pub processed: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescanSummary {
+    pub unchanged: usize,
+    pub updated: usize,
+    pub moved: usize,
+    pub added: usize,
+    pub removed: usize,
+    /// Library-relative paths of files that could not be read.
+    pub failed: Vec<String>,
+    pub cancelled: bool,
+}
+
+/// What changed in the library folder, from file sizes and dates only (nothing is read).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryChanges {
+    pub changed: usize,
+    pub added: usize,
+    pub missing: usize,
+}
+
+impl LibraryChanges {
+    pub fn is_empty(&self) -> bool {
+        self.changed == 0 && self.added == 0 && self.missing == 0
+    }
+}
+
+struct LibraryFile {
+    /// Relative to the library root, with `/` separators.
+    relative: String,
+    path: PathBuf,
+}
+
+struct FileState {
+    size: u64,
+    stamp: Option<i64>,
+}
+
+struct Analyzed {
+    format: Format,
+    size: u64,
+    file_hash: String,
+    image_hash: String,
+    metadata: ImageMetadata,
+    dimensions: Option<(u32, u32)>,
+    thumbnail: Option<image::DynamicImage>,
+    stamp: Option<i64>,
+}
+
+pub fn check_library_changes(root: &Path, conn: &Connection) -> Result<LibraryChanges> {
+    let files = list_library_files(root);
+    let mut known = versions_by_path(catalog::all_versions(conn)?);
+    let mut changes = LibraryChanges::default();
+    for file in &files {
+        match known.remove(&file.relative) {
+            Some(version) if looks_changed(&version, &file_state(&file.path)) => {
+                changes.changed += 1;
+            }
+            Some(_) => {}
+            None => changes.added += 1,
+        }
+    }
+    changes.missing = known.len();
+    tracing::debug!(?changes, "library change check finished");
+    Ok(changes)
+}
+
+pub fn rescan(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&RescanProgress),
+) -> Result<RescanSummary> {
+    tracing::info!(root = %library.root.display(), "rescan started");
+    let mut progress = RescanProgress {
+        phase: RescanPhase::Scanning,
+        total: 0,
+        processed: 0,
+    };
+    on_progress(&progress);
+
+    let files = list_library_files(library.root);
+    let mut known = versions_by_path(catalog::all_versions(conn)?);
+    progress.total = files.len();
+    progress.phase = RescanPhase::Checking;
+    tracing::debug!(files = files.len(), known = known.len(), "library scanned");
+    on_progress(&progress);
+
+    let mut summary = RescanSummary::default();
+    let mut new_files = Vec::new();
+    for file in files {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        match known.remove(&file.relative) {
+            Some(version) => refresh_known(library.root, conn, &file, &version, &mut summary)?,
+            None => new_files.push(file),
+        }
+        progress.processed += 1;
+        on_progress(&progress);
+    }
+
+    summary.cancelled = cancel.load(Ordering::Relaxed);
+    if !summary.cancelled {
+        let mut missing: Vec<VersionRecord> = known.into_values().collect();
+        adopt_new_files(library, conn, new_files, &mut missing, &mut summary)?;
+        remove_missing(library, conn, &missing, &mut summary)?;
+    }
+
+    progress.phase = if summary.cancelled {
+        RescanPhase::Cancelled
+    } else {
+        RescanPhase::Done
+    };
+    on_progress(&progress);
+    tracing::info!(
+        unchanged = summary.unchanged,
+        updated = summary.updated,
+        moved = summary.moved,
+        added = summary.added,
+        removed = summary.removed,
+        failed = summary.failed.len(),
+        cancelled = summary.cancelled,
+        "rescan finished"
+    );
+    Ok(summary)
+}
+
+/// Supported picture files in the library; `.memora`, hidden folders and hidden or temporary
+/// files are left out.
+fn list_library_files(root: &Path) -> Vec<LibraryFile> {
+    WalkDir::new(root)
+        .follow_links(false)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| entry.depth() == 0 || !is_hidden(entry.file_name()))
+        .filter_map(|entry| {
+            entry
+                .inspect_err(|e| tracing::warn!(error = %e, "could not read library entry"))
+                .ok()
+        })
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| formats::has_supported_extension(entry.path()))
+        .filter_map(|entry| {
+            let relative = relative_path(root, entry.path())?;
+            Some(LibraryFile {
+                relative,
+                path: entry.into_path(),
+            })
+        })
+        .collect()
+}
+
+fn is_hidden(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_none_or(|n| n.starts_with('.'))
+}
+
+fn relative_path(root: &Path, path: &Path) -> Option<String> {
+    let parts: Option<Vec<&str>> = path
+        .strip_prefix(root)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_str())
+        .collect();
+    Some(parts?.join("/"))
+}
+
+fn versions_by_path(versions: Vec<VersionRecord>) -> HashMap<String, VersionRecord> {
+    versions.into_iter().map(|v| (v.path.clone(), v)).collect()
+}
+
+fn file_state(path: &Path) -> FileState {
+    FileState {
+        size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        stamp: metadata::file_stamp(path),
+    }
+}
+
+/// Like `!is_unchanged`, but files without a recorded modification time (imported before it
+/// was tracked) only count as changed if their size differs.
+fn looks_changed(version: &VersionRecord, state: &FileState) -> bool {
+    version.file_size != state.size
+        || version
+            .file_modified
+            .is_some_and(|stamp| Some(stamp) != state.stamp)
+}
+
+fn is_unchanged(version: &VersionRecord, state: &FileState) -> bool {
+    version.file_size == state.size
+        && version.file_modified.is_some()
+        && version.file_modified == state.stamp
+}
+
+/// The event a library folder stands for: `2023/2023-11-15 Label` → that date and label,
+/// `Undated/Label` → undated with that label, `Undated` → undated.
+pub fn event_for_folder(folder: &str) -> EventKey {
+    let name = folder.rsplit('/').next().unwrap_or(folder);
+    if let Some((date, rest)) = parse_date_prefix(name) {
+        return EventKey {
+            date: Some(date),
+            label: (!rest.is_empty()).then(|| rest.to_owned()),
+        };
+    }
+    let label = (!name.is_empty() && name != UNDATED_FOLDER).then(|| name.to_owned());
+    EventKey { date: None, label }
+}
+
+fn folder_of(relative: &str) -> &str {
+    relative.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+fn analyze(file: &LibraryFile, with_thumbnail: bool) -> Option<Analyzed> {
+    let bytes = std::fs::read(&file.path)
+        .inspect_err(|e| tracing::warn!(path = %file.relative, error = %e, "could not read file"))
+        .ok()?;
+    let format = formats::detect(&bytes)?;
+    let sidecar = metadata::read_sidecar(&file.path);
+    let metadata = metadata::read_with_sidecar(&bytes, sidecar.as_deref());
+    let structural = fingerprint::structural_image_hash(format, &bytes);
+    let decoded = (with_thumbnail || structural.is_none())
+        .then(|| decode(format, &bytes, &file.path))
+        .flatten();
+    let image_hash = structural
+        .or_else(|| {
+            decoded
+                .as_ref()
+                .map(|img| fingerprint::pixel_hash(img.width(), img.height(), img.as_bytes()))
+        })
+        .unwrap_or_else(|| fingerprint::whole_file_image_hash(&bytes));
+    Some(Analyzed {
+        format,
+        size: bytes.len() as u64,
+        file_hash: fingerprint::file_hash(&bytes),
+        image_hash,
+        dimensions: decoded.as_ref().map(|img| (img.width(), img.height())),
+        thumbnail: decoded
+            .as_ref()
+            .map(|img| thumbnails::make_thumbnail(img, metadata.orientation)),
+        metadata,
+        stamp: metadata::file_stamp(&file.path),
+    })
+}
+
+fn refresh_known(
+    root: &Path,
+    conn: &mut Connection,
+    file: &LibraryFile,
+    version: &VersionRecord,
+    summary: &mut RescanSummary,
+) -> Result<()> {
+    if is_unchanged(version, &file_state(&file.path)) {
+        summary.unchanged += 1;
+        return Ok(());
+    }
+    let Some(analyzed) = analyze(file, false) else {
+        summary.failed.push(file.relative.clone());
+        return Ok(());
+    };
+    reindex(conn, version, file, &analyzed)?;
+    tracing::debug!(path = %file.relative, root = %root.display(), "changed file re-indexed");
+    summary.updated += 1;
+    Ok(())
+}
+
+/// Stores what was read from a version's file. Only the primary version's metadata
+/// describes the picture.
+fn reindex(
+    conn: &mut Connection,
+    version: &VersionRecord,
+    file: &LibraryFile,
+    analyzed: &Analyzed,
+) -> Result<()> {
+    let is_primary = catalog::versions(conn, version.picture_id)?
+        .iter()
+        .any(|v| v.id == version.id && v.is_primary);
+    let tx = conn.transaction()?;
+    catalog::update_version_file(
+        &tx,
+        version.id,
+        &analyzed.file_hash,
+        Some(&analyzed.image_hash),
+        analyzed.size,
+        analyzed.stamp,
+    )?;
+    if is_primary {
+        let fields = fields_from_file(
+            &analyzed.metadata,
+            folder_of(&file.relative),
+            version.picture_id,
+        );
+        catalog::update_picture_fields(&tx, version.picture_id, &fields)?;
+        catalog::update_camera(
+            &tx,
+            version.picture_id,
+            analyzed.metadata.camera_make.as_deref(),
+            analyzed.metadata.camera_model.as_deref(),
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// The picture's indexed fields: its file metadata, with the folder's date when the file
+/// has none (like on import).
+fn fields_from_file(metadata: &ImageMetadata, folder: &str, picture_id: Uuid) -> WritableMetadata {
+    let key = event_for_folder(folder);
+    let hint = key.date.map(|date| FolderHint {
+        date,
+        label: key.label.clone(),
+    });
+    WritableMetadata {
+        picture_id: Some(picture_id),
+        date: layout::picture_date(metadata.date, hint.as_ref()),
+        ..WritableMetadata::from_metadata(metadata)
+    }
+    .normalized()
+}
+
+fn adopt_new_files(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    files: Vec<LibraryFile>,
+    missing: &mut Vec<VersionRecord>,
+    summary: &mut RescanSummary,
+) -> Result<()> {
+    for file in files {
+        let Some(analyzed) = analyze(&file, true) else {
+            summary.failed.push(file.relative.clone());
+            continue;
+        };
+        let moved_from = missing
+            .iter()
+            .position(|v| v.image_hash == analyzed.image_hash)
+            .map(|index| missing.swap_remove(index));
+        match moved_from {
+            Some(version) => {
+                follow_move(conn, &version, &file, &analyzed)?;
+                summary.moved += 1;
+            }
+            None => {
+                add_picture(library, conn, &file, analyzed)?;
+                summary.added += 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn follow_move(
+    conn: &mut Connection,
+    version: &VersionRecord,
+    file: &LibraryFile,
+    analyzed: &Analyzed,
+) -> Result<()> {
+    let folder = folder_of(&file.relative);
+    let event_id = catalog::find_or_create_event(conn, &event_for_folder(folder), folder)?;
+    catalog::move_version(conn, version, &file.relative, event_id)?;
+    reindex(conn, version, file, analyzed)?;
+    tracing::debug!(from = %version.path, to = %file.relative, "moved file followed");
+    Ok(())
+}
+
+fn add_picture(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    file: &LibraryFile,
+    analyzed: Analyzed,
+) -> Result<()> {
+    let folder = folder_of(&file.relative);
+    let picture_id = match analyzed.metadata.picture_id {
+        Some(id) if !catalog::picture_exists(conn, id)? => id,
+        _ => Uuid::new_v4(),
+    };
+    let fields = fields_from_file(&analyzed.metadata, folder, picture_id);
+    let has_thumbnail = analyzed.thumbnail.as_ref().is_some_and(|thumb| {
+        let path = thumbnails::thumbnail_path(library.thumbnails_dir, picture_id);
+        thumbnails::save(thumb, &path)
+            .inspect_err(|e| tracing::warn!(error = %e, "could not save thumbnail"))
+            .is_ok()
+    });
+    let event_id = catalog::find_or_create_event(conn, &event_for_folder(folder), folder)?;
+    let picture = NewPicture {
+        id: picture_id,
+        event_id,
+        date: fields.date,
+        time: fields.time,
+        description: fields.description.as_deref(),
+        gps: fields.gps,
+        place: &fields.place,
+        camera_make: analyzed.metadata.camera_make.as_deref(),
+        camera_model: analyzed.metadata.camera_model.as_deref(),
+        keywords: &fields.keywords,
+        has_thumbnail,
+    };
+    let version = NewVersion {
+        picture_id,
+        path: &file.relative,
+        format: analyzed.format,
+        image_hash: &analyzed.image_hash,
+        file_hash: &analyzed.file_hash,
+        file_size: analyzed.size,
+        dimensions: analyzed.dimensions,
+        orientation: analyzed.metadata.orientation,
+        source_path: None,
+        file_modified: analyzed.stamp,
+    };
+    catalog::insert_picture(conn, &picture, &version)?;
+    tracing::debug!(path = %file.relative, "new file adopted");
+    Ok(())
+}
+
+fn remove_missing(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    missing: &[VersionRecord],
+    summary: &mut RescanSummary,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let mut removed_pictures = Vec::new();
+    for version in missing {
+        if catalog::delete_version(&tx, version)? {
+            removed_pictures.push(version.picture_id);
+        }
+        tracing::debug!(path = %version.path, "missing file removed from the index");
+    }
+    let events = catalog::delete_empty_events(&tx)?;
+    tx.commit()?;
+    for id in removed_pictures {
+        let _ = std::fs::remove_file(thumbnails::thumbnail_path(library.thumbnails_dir, id));
+    }
+    summary.removed = missing.len();
+    tracing::debug!(versions = missing.len(), events, "missing files removed");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{Rgb, RgbImage};
+
+    use super::*;
+    use crate::dates::PartialDate;
+    use crate::db;
+
+    struct Fixture {
+        _dir: tempfile::TempDir,
+        library: PathBuf,
+        thumbnails: PathBuf,
+        conn: Connection,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let library = dir.path().join("library");
+            std::fs::create_dir_all(&library).unwrap();
+            Self {
+                thumbnails: library.join(".memora").join("thumbnails"),
+                conn: db::open(&dir.path().join("test.db")).unwrap(),
+                library,
+                _dir: dir,
+            }
+        }
+
+        fn write(&self, relative: &str, shade: u8) -> PathBuf {
+            let path = layout::library_path(&self.library, relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            RgbImage::from_pixel(16, 8, Rgb([shade, 0, 0]))
+                .save(&path)
+                .unwrap();
+            path
+        }
+
+        fn rescan(&mut self) -> RescanSummary {
+            let paths = LibraryPaths {
+                root: &self.library,
+                thumbnails_dir: &self.thumbnails,
+            };
+            rescan(&paths, &mut self.conn, &AtomicBool::new(false), &mut |_| {}).unwrap()
+        }
+
+        fn paths(&self) -> Vec<String> {
+            let mut paths: Vec<String> = catalog::all_versions(&self.conn)
+                .unwrap()
+                .into_iter()
+                .map(|v| v.path)
+                .collect();
+            paths.sort();
+            paths
+        }
+    }
+
+    #[test]
+    fn reads_events_from_folder_names() {
+        let day = event_for_folder("2023/2023-11-15 Tony's Birthday");
+        assert_eq!(day.date, PartialDate::day(2023, 11, 15));
+        assert_eq!(day.label.as_deref(), Some("Tony's Birthday"));
+        assert_eq!(
+            event_for_folder("Undated/Trip").label.as_deref(),
+            Some("Trip")
+        );
+        assert_eq!(
+            event_for_folder("Undated"),
+            EventKey {
+                date: None,
+                label: None
+            }
+        );
+    }
+
+    #[test]
+    fn builds_the_index_from_the_folder() {
+        let mut f = Fixture::new();
+        f.write("2020/2020-05-01 Trip/a.png", 1);
+        f.write(".memora/thumbnails/ignored.png", 2);
+
+        let first = f.rescan();
+        let second = f.rescan();
+
+        assert_eq!(first.added, 1);
+        assert_eq!((second.added, second.unchanged), (0, 1));
+        let gallery = catalog::gallery(&f.conn).unwrap();
+        assert_eq!(gallery[0].label.as_deref(), Some("Trip"));
+        let details = catalog::picture_details(&f.conn, gallery[0].pictures[0].id).unwrap();
+        assert_eq!(details.date, PartialDate::day(2020, 5, 1));
+    }
+
+    #[test]
+    fn follows_moves_and_forgets_deleted_files() {
+        let mut f = Fixture::new();
+        let a = f.write("2020/2020-05-01 Trip/a.png", 1);
+        let b = f.write("2020/2020-05-01 Trip/b.png", 2);
+        f.rescan();
+        let picture_a = catalog::all_versions(&f.conn)
+            .unwrap()
+            .into_iter()
+            .find(|v| v.path.ends_with("a.png"))
+            .unwrap()
+            .picture_id;
+
+        let moved = layout::library_path(&f.library, "2021/2021-01-01 Other/a.png");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::rename(&a, &moved).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        let summary = f.rescan();
+
+        assert_eq!((summary.moved, summary.removed), (1, 1));
+        assert_eq!(f.paths(), ["2021/2021-01-01 Other/a.png"]);
+        let details = catalog::picture_details(&f.conn, picture_a).unwrap();
+        assert_eq!(details.event_label.as_deref(), Some("Other"));
+        assert_eq!(
+            catalog::gallery(&f.conn).unwrap().len(),
+            1,
+            "empty event removed"
+        );
+    }
+
+    #[test]
+    fn notices_sidecar_changes() {
+        let mut f = Fixture::new();
+        let a = f.write("Undated/a.png", 1);
+        f.rescan();
+        let sidecar = metadata::sidecar_path(&a);
+        std::fs::write(
+            &sidecar,
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:description><rdf:Alt><rdf:li xml:lang="x-default">Edited elsewhere</rdf:li></rdf:Alt></dc:description></rdf:Description>
+</rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&sidecar)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+
+        assert_eq!(
+            check_library_changes(&f.library, &f.conn).unwrap().changed,
+            1
+        );
+        let summary = f.rescan();
+
+        assert_eq!(summary.updated, 1);
+        let id = catalog::all_versions(&f.conn).unwrap()[0].picture_id;
+        let details = catalog::picture_details(&f.conn, id).unwrap();
+        assert_eq!(details.description.as_deref(), Some("Edited elsewhere"));
+    }
+}

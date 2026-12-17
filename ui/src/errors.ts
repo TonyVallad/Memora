@@ -14,6 +14,15 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-import-running");
     case "importSourceInsideLibrary":
       return l10n.getString("error-import-source-inside-library");
+    case "rescanRunning":
+      return l10n.getString("error-rescan-running");
+    case "pictureNotFound":
+    case "eventNotFound":
+      return l10n.getString("error-not-found");
+    case "eventFolderTaken":
+      return l10n.getString("error-event-folder-taken", { folder: error.folder });
+    case "invalidDate":
+      return l10n.getString("error-invalid-date");
     case "libraryFolderMissing":
       return l10n.getString("library-missing-body", { path: error.path });
     case "libraryLocked":

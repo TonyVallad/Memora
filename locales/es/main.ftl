@@ -121,3 +121,79 @@ error-database-too-new = Esta biblioteca se creó con una versión más reciente
 error-generic = Algo ha salido mal. Vuelve a intentarlo.
 error-import-running = Ya hay una importación en curso. Espera a que termine o cancélala.
 error-import-source-inside-library = Estas fotos ya están dentro de la carpeta de la biblioteca. Elige fotos de otra ubicación.
+error-rescan-running = Se está comprobando la carpeta de la biblioteca. Espera a que termine o cancélalo.
+error-not-found = Este elemento ya no existe. La vista se actualizará.
+error-event-folder-taken = Otro evento ya usa la carpeta { $folder }. Elige otro nombre u otra fecha.
+error-invalid-date = Esta fecha no existe.
+
+## Picture details and editing
+
+details-title = Detalles
+details-close = Cerrar
+details-edit = Editar
+details-date = Fecha
+details-time = Hora
+details-description = Descripción
+details-keywords = Palabras clave
+details-keywords-hint = Separa las palabras clave con comas
+details-place = Lugar
+details-place-location = Ubicación (calle, edificio…)
+details-place-city = Ciudad
+details-place-region = Región
+details-place-country = País
+details-gps = Posición GPS
+details-latitude = Latitud
+details-longitude = Longitud
+details-camera = Cámara
+details-files = Archivos
+details-not-set = Sin indicar
+date-precision = Precisión de la fecha
+date-precision-day = Día exacto
+date-precision-month = Mes
+date-precision-year = Año
+date-precision-decade = Década
+date-precision-unknown = Desconocida
+date-month = Mes
+date-year = Año
+edit-error-invalidDate = Introduce una fecha completa o elige «Desconocida».
+edit-error-invalidGps = Introduce una latitud entre -90 y 90 y una longitud entre -180 y 180, o deja ambas vacías.
+event-edit = Editar
+event-edit-title = Editar evento
+event-edit-tab-event = Evento
+event-edit-tab-pictures = Todas las fotos
+event-edit-label = Nombre
+event-edit-hint = Las fotos con la misma fecha que el evento toman su nueva fecha. La carpeta del evento se renombra en consecuencia.
+bulk-apply = Cambiar en cada foto
+bulk-edit-hint = { $count ->
+    [one] Los campos marcados se cambian en la foto de este evento. Un valor vacío borra el campo.
+   *[other] Los campos marcados se cambian en las { $count } fotos de este evento. Un valor vacío borra el campo.
+}
+bulk-keywords-add = Añadir palabras clave
+bulk-keywords-remove = Quitar palabras clave
+bulk-edit-result = { $edited } editadas, { $unchanged } sin cambios, { $failed } con error.
+bulk-edit-save = { $count ->
+    [one] Aplicar a 1 foto
+   *[other] Aplicar a { $count } fotos
+}
+
+## Metadata settings and rescan
+
+settings-metadata = Información de las fotos
+settings-metadata-writing = Dónde se guardan tus cambios
+settings-metadata-writing-inFile = En los archivos de las fotos (recomendado)
+settings-metadata-writing-sidecarOnly = En archivos .xmp junto a las fotos
+settings-metadata-writing-databaseOnly = Solo en Memora
+settings-metadata-writing-inFile-hint = Las fechas, lugares, descripciones y palabras clave viajan con tus fotos y otros programas pueden leerlos. La imagen en sí nunca se modifica.
+settings-metadata-writing-sidecarOnly-hint = Los archivos de las fotos nunca se tocan. Conserva los archivos .xmp junto a las fotos al copiarlas.
+settings-metadata-writing-databaseOnly-hint = Los cambios solo se guardan en la base de datos de Memora y se pierden si se reconstruye a partir de los archivos.
+settings-rescan = Comprobar la carpeta de la biblioteca
+settings-rescan-hint = Actualiza Memora después de que se hayan añadido, movido, editado o eliminado fotos de la carpeta de la biblioteca con otros programas.
+rescan-scanning = Listando archivos…
+rescan-cancelled = Comprobación cancelada.
+rescan-result = Biblioteca comprobada: { $updated } actualizadas, { $moved } movidas, { $added } añadidas, { $removed } quitadas.
+rescan-failed = { $count ->
+    [one] No se pudo leer 1 archivo.
+   *[other] No se pudieron leer { $count } archivos.
+}
+home-changes = Se modificaron fotos de la carpeta de la biblioteca fuera de Memora ({ $changed } modificadas, { $added } nuevas, { $missing } que faltan).
+home-changes-rescan = Actualizar ahora

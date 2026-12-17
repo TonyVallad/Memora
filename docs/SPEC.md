@@ -114,7 +114,10 @@ Rules:
 - **Versions are stored next to their original** with the version type as a suffix (`.colorized`, `.restored`, `.upscaled`…), so they stay together in Windows Explorer too.
 - The `.memora` folder lives inside the library, so the **whole library can be backed up or moved as one folder**.
 - When an event's date or label changes, or a picture moves to another event, **Memora renames/moves the folders and files itself**. Characters not allowed in Windows/Linux file names (`: ? * / \ " < > |`) are replaced.
-- Changes made to the library folder outside Memora are detected at startup (or with "Rescan library") and offered for reconciliation.
+- Changing an event's date also changes the date of its pictures that were dated like the event (or undated); pictures with their own, different date keep it. Two events can't share a folder: choosing the name and date of an existing event is refused.
+- When the plain `Undated` folder gets a date, only its own pictures move: labelled undated events inside it (`Undated/Grandma's shoebox`) stay where they are.
+- Changes made to the library folder outside Memora are detected when the Home screen opens (from file sizes and modification dates, so nothing is read) and offered for reconciliation; "Check library folder" in Settings does the same on demand.
+- Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); new files are added to the event of their folder (reusing the picture id stored in the file if there is one); files that are gone are removed from the library, and events left empty are removed. Deleting the database and rescanning rebuilds the library from the files.
 
 ### Metadata stored in picture files
 
@@ -140,7 +143,9 @@ Rules:
 - When reading, **XMP takes priority over EXIF** for the date, location and description (XMP can hold partial dates, and it is what Memora and photo software keep up to date), and a sidecar takes priority over the file. Scanners often put the scanning date in EXIF, so XMP `xmp:CreateDate` is not used as a date taken.
 - Marking a picture as undated doesn't delete the camera's EXIF date: Memora writes `memora:DatePrecision="unknown"` in XMP, which hides it.
 - Data that doesn't belong in a picture stays in the database only: genealogy tree, person profiles (birth date, biography…), face recognition data, albums.
-- Setting: "Write metadata to files" (on by default), with a choice between "inside the file" and "sidecar files only" for people who prefer never to touch their originals.
+- Setting (library-wide, shared by all profiles): where edits are saved: "in the picture files" (default), "in .xmp files next to the pictures" for people who prefer never to touch their originals, or "only in Memora" (edits are then lost if the database is rebuilt).
+- The picture id is written into a file the first time the picture is edited, not on import (import copies files byte for byte).
+- Editing can be done on one picture (details panel) or on all pictures of an event at once: only the ticked fields change, keywords can be added and removed without replacing the others.
 
 ### Image versions & comparison
 
@@ -329,7 +334,7 @@ Each household has its own install and library (possibly used by several user pr
 **Library settings** (shared by all profiles):
 
 - Library folder on local disk (chosen at first launch, can be moved later).
-- Metadata write-back: on/off, inside the file (default) or sidecar files only (see "Metadata stored in picture files").
+- Metadata write-back: inside the file (default), sidecar files only, or database only (see "Metadata stored in picture files").
 - User profiles management.
 - Backup / export of the database (people, tags, versions, metadata).
 - Face recognition settings (threshold, re-run analysis).

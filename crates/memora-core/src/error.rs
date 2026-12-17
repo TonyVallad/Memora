@@ -43,6 +43,18 @@ pub enum CoreError {
 
     #[error("cannot import from inside the library folder: {0}")]
     ImportSourceInsideLibrary(PathBuf),
+
+    #[error("picture not found: {0}")]
+    PictureNotFound(Uuid),
+
+    #[error("event not found: {0}")]
+    EventNotFound(Uuid),
+
+    #[error("another event already uses the folder {0}")]
+    EventFolderTaken(String),
+
+    #[error("invalid date")]
+    InvalidDate,
 }
 
 impl CoreError {

@@ -82,7 +82,7 @@ CI (`.github/workflows/ci.yml`) runs all checks on Windows and Linux; run them l
 ## Project layout
 
 - `crates/memora-core/`: domain logic (library, database, profiles…), with unit tests next to the code and integration tests in `tests/`.
-- `src-tauri/`: Tauri app; `commands.rs` (library and profiles), `import_job.rs` (background import and its events) and `gallery.rs` expose core functions to the UI; `error.rs` converts errors into kinds the UI translates.
+- `src-tauri/`: Tauri app; `commands.rs` (library and profiles), `import_job.rs` / `rescan_job.rs` (background jobs and their events), `gallery.rs` and `editing.rs` (details, edits, settings) expose core functions to the UI; `error.rs` converts errors into kinds the UI translates.
 - `ui/src/`: React app; `api.ts` mirrors the Rust commands and types, `components/` holds screens and widgets, `import/ImportProvider.tsx` holds the import state shared by all screens.
 - `locales/<lang>/main.ftl`: translations. A test fails if a locale is missing a message.
 - Database migrations: append to `MIGRATIONS` in `crates/memora-core/src/db.rs`; never edit a released one.

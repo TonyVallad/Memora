@@ -6,6 +6,8 @@ import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { ErrorText } from "./ErrorText";
+import { EventEditPanel, type EventPanelMode } from "./EventEditPanel";
+import { PictureDetailsPanel } from "./PictureDetailsPanel";
 import { Thumbnail } from "./Thumbnail";
 import { useAction } from "../useAction";
 
@@ -60,10 +62,55 @@ export function GallerySection() {
   if (error) return <ErrorText error={error} />;
   if (!view) return <p className="muted">{t("loading")}</p>;
   if (view.total === 0) return <p className="muted">{t("gallery-empty")}</p>;
-  return <GalleryGrid view={view} />;
+  return <GalleryWithPanel view={view} />;
 }
 
-function GalleryGrid({ view }: { view: GalleryView }) {
+type Selection =
+  { kind: "picture"; id: string } | { kind: "event"; id: string; mode: EventPanelMode } | null;
+
+function GalleryWithPanel({ view }: { view: GalleryView }) {
+  const [selection, setSelection] = useState<Selection>(null);
+  const close = () => setSelection(null);
+  const selectedEvent =
+    selection?.kind === "event" ? view.events.find((e) => e.id === selection.id) : undefined;
+
+  return (
+    <div className="gallery-layout">
+      <div className="gallery-main">
+        <GalleryGrid
+          view={view}
+          selectedPictureId={selection?.kind === "picture" ? selection.id : null}
+          onSelectPicture={(id) => setSelection({ kind: "picture", id })}
+          onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
+        />
+      </div>
+      {selection?.kind === "picture" && (
+        <PictureDetailsPanel
+          pictureId={selection.id}
+          thumbnailsDir={view.thumbnailsDir}
+          onClose={close}
+        />
+      )}
+      {selection?.kind === "event" && selectedEvent && (
+        <EventEditPanel
+          event={selectedEvent}
+          mode={selection.mode}
+          onModeChange={(mode) => setSelection({ ...selection, mode })}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+}
+
+interface GridProps {
+  view: GalleryView;
+  selectedPictureId: string | null;
+  onSelectPicture: (id: string) => void;
+  onEditEvent: (id: string) => void;
+}
+
+function GalleryGrid({ view, selectedPictureId, onSelectPicture, onEditEvent }: GridProps) {
   const t = useT();
   const language = useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -102,13 +149,19 @@ function GalleryGrid({ view }: { view: GalleryView }) {
                   <EventHeader
                     event={row.event}
                     dateText={formatPartialDate(row.event.date, language, t)}
+                    onEdit={() => onEditEvent(row.event.id)}
                   />
                 ) : (
                   <div className="thumb-row" style={{ gap: GAP }}>
                     {row.pictures.map((p) => (
-                      <div key={p.id} className="tile" style={{ width: TILE, height: TILE }}>
+                      <button
+                        key={p.id}
+                        className={p.id === selectedPictureId ? "tile selected" : "tile"}
+                        style={{ width: TILE, height: TILE }}
+                        onClick={() => onSelectPicture(p.id)}
+                      >
                         <Thumbnail picture={p} thumbnailsDir={view.thumbnailsDir} />
-                      </div>
+                      </button>
                     ))}
                   </div>
                 )}
@@ -121,15 +174,24 @@ function GalleryGrid({ view }: { view: GalleryView }) {
   );
 }
 
-function EventHeader({ event, dateText }: { event: GalleryEvent; dateText: string }) {
+interface EventHeaderProps {
+  event: GalleryEvent;
+  dateText: string;
+  onEdit: () => void;
+}
+
+function EventHeader({ event, dateText, onEdit }: EventHeaderProps) {
   const t = useT();
   return (
     <div className="event-header">
       <h3>{event.label ?? dateText}</h3>
-      <span className="muted">
+      <span className="muted grow">
         {event.label ? `${dateText} · ` : ""}
         {t("picture-count", { count: event.pictures.length })}
       </span>
+      <button className="small" onClick={onEdit}>
+        {t("event-edit")}
+      </button>
     </div>
   );
 }

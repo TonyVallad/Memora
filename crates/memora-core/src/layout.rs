@@ -1,7 +1,7 @@
 //! Where pictures go inside the library: `<year>/<date> <label>/<file>` (see SPEC,
 //! "Library folder structure"). Pure functions only.
 
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use crate::dates::{PartialDate, parse_date_prefix};
 
@@ -86,6 +86,14 @@ pub fn event_folder(event: &EventKey) -> String {
         (None, Some(label)) => format!("{UNDATED_FOLDER}/{label}"),
         (None, None) => UNDATED_FOLDER.to_owned(),
     }
+}
+
+/// Absolute path of a library-relative path (`/` separators).
+pub fn library_path(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |path, part| path.join(part))
 }
 
 /// Makes a name valid on both Windows and Linux.

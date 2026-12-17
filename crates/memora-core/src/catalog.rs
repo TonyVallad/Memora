@@ -7,10 +7,10 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::dates::{PartialDate, TimeOfDay};
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::formats::Format;
 use crate::layout::EventKey;
-use crate::metadata::GpsPosition;
+use crate::metadata::{GpsPosition, PlaceName, WritableMetadata};
 use crate::time::now_unix;
 
 pub struct NewPicture<'a> {
@@ -20,6 +20,7 @@ pub struct NewPicture<'a> {
     pub time: Option<TimeOfDay>,
     pub description: Option<&'a str>,
     pub gps: Option<GpsPosition>,
+    pub place: &'a PlaceName,
     pub camera_make: Option<&'a str>,
     pub camera_model: Option<&'a str>,
     pub keywords: &'a [String],
@@ -36,7 +37,9 @@ pub struct NewVersion<'a> {
     pub file_size: u64,
     pub dimensions: Option<(u32, u32)>,
     pub orientation: Option<u8>,
-    pub source_path: &'a str,
+    pub source_path: Option<&'a str>,
+    /// See [`crate::metadata::file_stamp`].
+    pub file_modified: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -120,8 +123,8 @@ pub fn insert_picture(
     tx.execute(
         "INSERT INTO picture (id, event_id, date_precision, date_year, date_month, date_day, taken_time,
                               sort_key, description, latitude, longitude, altitude, camera_make, camera_model,
-                              has_thumbnail, imported_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+                              has_thumbnail, imported_at, place_location, place_city, place_region, place_country)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
         params![
             picture.id.to_string(),
             picture.event_id.to_string(),
@@ -129,9 +132,7 @@ pub fn insert_picture(
             date.map(|d| d.year()),
             date.and_then(|d| d.month_value()),
             date.and_then(|d| d.day_value()),
-            picture
-                .time
-                .map(|t| format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)),
+            picture.time.map(time_text),
             date.map(|d| d.sort_key(picture.time)),
             picture.description,
             picture.gps.map(|g| g.latitude),
@@ -141,12 +142,16 @@ pub fn insert_picture(
             picture.camera_model,
             picture.has_thumbnail,
             now,
+            picture.place.location,
+            picture.place.city,
+            picture.place.region,
+            picture.place.country,
         ],
     )?;
     tx.execute(
         "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash, file_hash, file_size,
-                              width, height, orientation, source_path, created_at)
-         VALUES (?1, ?2, ?3, 'original', 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                              width, height, orientation, source_path, created_at, file_modified)
+         VALUES (?1, ?2, ?3, 'original', 1, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             Uuid::new_v4().to_string(),
             version.picture_id.to_string(),
@@ -160,6 +165,7 @@ pub fn insert_picture(
             version.orientation,
             version.source_path,
             now,
+            version.file_modified,
         ],
     )?;
     for keyword in picture.keywords {
@@ -229,6 +235,430 @@ pub fn picture_count(conn: &Connection) -> Result<u64> {
     Ok(count as u64)
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionInfo {
+    pub id: Uuid,
+    /// Relative to the library root, with `/` separators.
+    pub path: String,
+    pub kind: String,
+    pub is_primary: bool,
+    pub format: String,
+    pub file_size: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureDetails {
+    pub id: Uuid,
+    pub event_id: Uuid,
+    pub event_label: Option<String>,
+    pub event_date: Option<PartialDate>,
+    pub date: Option<PartialDate>,
+    pub time: Option<TimeOfDay>,
+    pub gps: Option<GpsPosition>,
+    pub place: PlaceName,
+    pub description: Option<String>,
+    pub keywords: Vec<String>,
+    pub camera_make: Option<String>,
+    pub camera_model: Option<String>,
+    pub has_thumbnail: bool,
+    pub versions: Vec<VersionInfo>,
+}
+
+impl PictureDetails {
+    /// The metadata Memora writes for this picture.
+    pub fn writable(&self) -> WritableMetadata {
+        WritableMetadata {
+            picture_id: Some(self.id),
+            date: self.date,
+            time: self.time,
+            gps: self.gps,
+            place: self.place.clone(),
+            description: self.description.clone(),
+            keywords: self.keywords.clone(),
+        }
+    }
+}
+
+pub fn picture_details(conn: &Connection, id: Uuid) -> Result<PictureDetails> {
+    let details = conn
+        .query_row(
+            "SELECT p.event_id, e.label, e.date_precision, e.date_year, e.date_month, e.date_day,
+                    p.date_precision, p.date_year, p.date_month, p.date_day, p.taken_time,
+                    p.latitude, p.longitude, p.altitude,
+                    p.place_location, p.place_city, p.place_region, p.place_country,
+                    p.description, p.camera_make, p.camera_model, p.has_thumbnail
+             FROM picture p JOIN event e ON e.id = p.event_id WHERE p.id = ?1",
+            params![id.to_string()],
+            |row| {
+                Ok(PictureDetails {
+                    id,
+                    event_id: parse_uuid(&row.get::<_, String>(0)?)?,
+                    event_label: row.get(1)?,
+                    event_date: date_from_row(row, 2)?,
+                    date: date_from_row(row, 6)?,
+                    time: row
+                        .get::<_, Option<String>>(10)?
+                        .as_deref()
+                        .and_then(parse_time_text),
+                    gps: gps_from_row(row, 11)?,
+                    place: PlaceName {
+                        location: row.get(14)?,
+                        city: row.get(15)?,
+                        region: row.get(16)?,
+                        country: row.get(17)?,
+                    },
+                    description: row.get(18)?,
+                    keywords: Vec::new(),
+                    camera_make: row.get(19)?,
+                    camera_model: row.get(20)?,
+                    has_thumbnail: row.get(21)?,
+                    versions: Vec::new(),
+                })
+            },
+        )
+        .optional()?
+        .ok_or(CoreError::PictureNotFound(id))?;
+    Ok(PictureDetails {
+        keywords: keywords(conn, id)?,
+        versions: versions(conn, id)?,
+        ..details
+    })
+}
+
+fn keywords(conn: &Connection, picture_id: Uuid) -> Result<Vec<String>> {
+    let mut stmt =
+        conn.prepare("SELECT keyword FROM picture_keyword WHERE picture_id = ?1 ORDER BY rowid")?;
+    let keywords = stmt
+        .query_map(params![picture_id.to_string()], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(keywords)
+}
+
+pub fn versions(conn: &Connection, picture_id: Uuid) -> Result<Vec<VersionInfo>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, path, kind, is_primary, format, file_size, width, height
+         FROM version WHERE picture_id = ?1 ORDER BY is_primary DESC, created_at",
+    )?;
+    let versions = stmt
+        .query_map(params![picture_id.to_string()], |row| {
+            Ok(VersionInfo {
+                id: parse_uuid(&row.get::<_, String>(0)?)?,
+                path: row.get(1)?,
+                kind: row.get(2)?,
+                is_primary: row.get(3)?,
+                format: row.get(4)?,
+                file_size: row.get::<_, i64>(5)? as u64,
+                width: row.get(6)?,
+                height: row.get(7)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(versions)
+}
+
+/// Replaces the picture's metadata fields (not its event or camera) and keywords.
+pub fn update_picture_fields(conn: &Connection, id: Uuid, fields: &WritableMetadata) -> Result<()> {
+    let date = fields.date;
+    let changed = conn.execute(
+        "UPDATE picture SET date_precision = ?2, date_year = ?3, date_month = ?4, date_day = ?5,
+                taken_time = ?6, sort_key = ?7, description = ?8, latitude = ?9, longitude = ?10,
+                altitude = ?11, place_location = ?12, place_city = ?13, place_region = ?14,
+                place_country = ?15
+         WHERE id = ?1",
+        params![
+            id.to_string(),
+            date.map(|d| d.precision()),
+            date.map(|d| d.year()),
+            date.and_then(|d| d.month_value()),
+            date.and_then(|d| d.day_value()),
+            fields.time.map(time_text),
+            date.map(|d| d.sort_key(fields.time)),
+            fields.description,
+            fields.gps.map(|g| g.latitude),
+            fields.gps.map(|g| g.longitude),
+            fields.gps.and_then(|g| g.altitude),
+            fields.place.location,
+            fields.place.city,
+            fields.place.region,
+            fields.place.country,
+        ],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::PictureNotFound(id));
+    }
+    conn.execute(
+        "DELETE FROM picture_keyword WHERE picture_id = ?1",
+        params![id.to_string()],
+    )?;
+    for keyword in &fields.keywords {
+        conn.execute(
+            "INSERT OR IGNORE INTO picture_keyword (picture_id, keyword) VALUES (?1, ?2)",
+            params![id.to_string(), keyword],
+        )?;
+    }
+    Ok(())
+}
+
+pub fn update_camera(
+    conn: &Connection,
+    id: Uuid,
+    make: Option<&str>,
+    model: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE picture SET camera_make = ?2, camera_model = ?3 WHERE id = ?1",
+        params![id.to_string(), make, model],
+    )?;
+    Ok(())
+}
+
+pub fn set_has_thumbnail(conn: &Connection, id: Uuid, has_thumbnail: bool) -> Result<()> {
+    conn.execute(
+        "UPDATE picture SET has_thumbnail = ?2 WHERE id = ?1",
+        params![id.to_string(), has_thumbnail],
+    )?;
+    Ok(())
+}
+
+/// Records a version file's new state after Memora (or someone else) changed it.
+/// `image_hash: None` keeps the current one (metadata-only change).
+pub fn update_version_file(
+    conn: &Connection,
+    version_id: Uuid,
+    file_hash: &str,
+    image_hash: Option<&str>,
+    file_size: u64,
+    file_modified: Option<i64>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET file_hash = ?2, image_hash = COALESCE(?3, image_hash), file_size = ?4,
+                file_modified = ?5
+         WHERE id = ?1",
+        params![
+            version_id.to_string(),
+            file_hash,
+            image_hash,
+            file_size as i64,
+            file_modified
+        ],
+    )?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventRecord {
+    pub id: Uuid,
+    pub label: Option<String>,
+    pub date: Option<PartialDate>,
+    pub folder: String,
+}
+
+pub fn event(conn: &Connection, id: Uuid) -> Result<EventRecord> {
+    conn.query_row(
+        "SELECT label, date_precision, date_year, date_month, date_day, folder FROM event WHERE id = ?1",
+        params![id.to_string()],
+        |row| {
+            Ok(EventRecord {
+                id,
+                label: row.get(0)?,
+                date: date_from_row(row, 1)?,
+                folder: row.get(5)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or(CoreError::EventNotFound(id))
+}
+
+pub fn event_id_by_folder(conn: &Connection, folder: &str) -> Result<Option<Uuid>> {
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT id FROM event WHERE folder = ?1",
+            params![folder],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(id.map(|id| parse_uuid(&id)).transpose()?)
+}
+
+pub fn event_picture_ids(conn: &Connection, event_id: Uuid) -> Result<Vec<Uuid>> {
+    let mut stmt = conn.prepare("SELECT id FROM picture WHERE event_id = ?1")?;
+    let ids = stmt
+        .query_map(params![event_id.to_string()], |r| {
+            parse_uuid(&r.get::<_, String>(0)?)
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Changes an event's label, date and folder (version paths are not touched).
+pub fn update_event(conn: &Connection, id: Uuid, key: &EventKey, folder: &str) -> Result<()> {
+    let date = key.date;
+    let changed = conn.execute(
+        "UPDATE event SET label = ?2, date_precision = ?3, date_year = ?4, date_month = ?5,
+                date_day = ?6, sort_key = ?7, folder = ?8
+         WHERE id = ?1",
+        params![
+            id.to_string(),
+            key.label,
+            date.map(|d| d.precision()),
+            date.map(|d| d.year()),
+            date.and_then(|d| d.month_value()),
+            date.and_then(|d| d.day_value()),
+            date.map(|d| d.sort_key(None)),
+            folder,
+        ],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::EventNotFound(id));
+    }
+    Ok(())
+}
+
+/// Rewrites the paths of every version inside `old_folder` after the folder was renamed.
+pub fn move_version_paths(conn: &Connection, old_folder: &str, new_folder: &str) -> Result<usize> {
+    let old_prefix = format!("{old_folder}/");
+    let length = old_prefix.chars().count() as i64;
+    Ok(conn.execute(
+        "UPDATE version SET path = ?2 || substr(path, ?3 + 1) WHERE substr(path, 1, ?3) = ?1",
+        params![old_prefix, format!("{new_folder}/"), length],
+    )?)
+}
+
+pub fn set_version_path(conn: &Connection, version_id: Uuid, path: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET path = ?2 WHERE id = ?1",
+        params![version_id.to_string(), path],
+    )?;
+    Ok(())
+}
+
+/// True if another event's folder is nested inside `folder` (e.g. `Undated/Trip` in `Undated`).
+pub fn has_nested_event_folders(conn: &Connection, folder: &str) -> Result<bool> {
+    let prefix = format!("{folder}/");
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM event WHERE substr(folder, 1, ?2) = ?1 LIMIT 1",
+            params![prefix, prefix.chars().count() as i64],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+/// A version as needed to reconcile the database with the library folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionRecord {
+    pub id: Uuid,
+    pub picture_id: Uuid,
+    pub path: String,
+    pub image_hash: String,
+    pub file_hash: String,
+    pub file_size: u64,
+    pub file_modified: Option<i64>,
+}
+
+pub fn all_versions(conn: &Connection) -> Result<Vec<VersionRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, picture_id, path, image_hash, file_hash, file_size, file_modified FROM version",
+    )?;
+    let versions = stmt
+        .query_map([], |row| {
+            Ok(VersionRecord {
+                id: parse_uuid(&row.get::<_, String>(0)?)?,
+                picture_id: parse_uuid(&row.get::<_, String>(1)?)?,
+                path: row.get(2)?,
+                image_hash: row.get(3)?,
+                file_hash: row.get(4)?,
+                file_size: row.get::<_, i64>(5)? as u64,
+                file_modified: row.get(6)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(versions)
+}
+
+/// Points a version at a file that was moved or renamed outside Memora, and moves its
+/// picture to the event of the new folder.
+pub fn move_version(
+    conn: &Connection,
+    version: &VersionRecord,
+    path: &str,
+    event_id: Uuid,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET path = ?2 WHERE id = ?1",
+        params![version.id.to_string(), path],
+    )?;
+    conn.execute(
+        "UPDATE picture SET event_id = ?2 WHERE id = ?1",
+        params![version.picture_id.to_string(), event_id.to_string()],
+    )?;
+    Ok(())
+}
+
+/// Removes a version; returns true if its picture had no other version and was removed too.
+pub fn delete_version(conn: &Connection, version: &VersionRecord) -> Result<bool> {
+    conn.execute(
+        "DELETE FROM version WHERE id = ?1",
+        params![version.id.to_string()],
+    )?;
+    let removed = conn.execute(
+        "DELETE FROM picture WHERE id = ?1
+         AND NOT EXISTS (SELECT 1 FROM version WHERE picture_id = ?1)",
+        params![version.picture_id.to_string()],
+    )?;
+    Ok(removed > 0)
+}
+
+pub fn delete_empty_events(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute(
+        "DELETE FROM event WHERE NOT EXISTS (SELECT 1 FROM picture WHERE event_id = event.id)",
+        [],
+    )?)
+}
+
+pub fn picture_exists(conn: &Connection, id: Uuid) -> Result<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM picture WHERE id = ?1",
+            params![id.to_string()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+fn time_text(t: TimeOfDay) -> String {
+    format!("{:02}:{:02}:{:02}", t.hour, t.minute, t.second)
+}
+
+fn parse_time_text(text: &str) -> Option<TimeOfDay> {
+    let mut parts = text.split(':').map(|p| p.parse::<u8>().ok());
+    Some(TimeOfDay {
+        hour: parts.next()??,
+        minute: parts.next()??,
+        second: parts.next()??,
+    })
+}
+
+fn gps_from_row(row: &Row<'_>, first_column: usize) -> rusqlite::Result<Option<GpsPosition>> {
+    let latitude: Option<f64> = row.get(first_column)?;
+    let longitude: Option<f64> = row.get(first_column + 1)?;
+    let altitude: Option<f64> = row.get(first_column + 2)?;
+    Ok(latitude
+        .zip(longitude)
+        .map(|(latitude, longitude)| GpsPosition {
+            latitude,
+            longitude,
+            altitude,
+        }))
+}
+
 fn date_from_row(row: &Row<'_>, first_column: usize) -> rusqlite::Result<Option<PartialDate>> {
     let precision: Option<String> = row.get(first_column)?;
     let Some(precision) = precision else {
@@ -267,6 +697,7 @@ mod tests {
             time: None,
             description: None,
             gps: None,
+            place: &PlaceName::default(),
             camera_make: None,
             camera_model: None,
             keywords: &["family".to_owned()],
@@ -282,7 +713,8 @@ mod tests {
             file_size: 1,
             dimensions: Some((10, 10)),
             orientation: None,
-            source_path: "src",
+            source_path: Some("src"),
+            file_modified: Some(1),
         };
         insert_picture(conn, &picture, &version).unwrap();
         id
@@ -343,5 +775,68 @@ mod tests {
         );
         assert_eq!(picture_count(&conn).unwrap(), 1);
         assert_eq!(recent_pictures(&conn, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn details_round_trip_edited_fields() {
+        let mut conn = open_in_memory().unwrap();
+        let key = EventKey {
+            date: None,
+            label: None,
+        };
+        let id = add_picture(&mut conn, &key, "Undated", None, "h1");
+        let fields = WritableMetadata {
+            picture_id: Some(id),
+            date: PartialDate::day(1999, 12, 31),
+            time: Some(TimeOfDay {
+                hour: 23,
+                minute: 59,
+                second: 1,
+            }),
+            gps: Some(GpsPosition {
+                latitude: 48.2,
+                longitude: 6.1,
+                altitude: None,
+            }),
+            place: PlaceName {
+                city: Some("Vittel".into()),
+                ..Default::default()
+            },
+            description: Some("New year".into()),
+            keywords: vec!["Party".into(), "Family".into()],
+        };
+
+        update_picture_fields(&conn, id, &fields).unwrap();
+
+        assert_eq!(picture_details(&conn, id).unwrap().writable(), fields);
+    }
+
+    #[test]
+    fn moving_version_paths_only_touches_that_folder() {
+        let mut conn = open_in_memory().unwrap();
+        let key = EventKey {
+            date: None,
+            label: None,
+        };
+        add_picture(&mut conn, &key, "2025/2025-04-02 Séminaire", None, "a");
+        add_picture(&mut conn, &key, "2025/2025-04-02 Séminaire 2", None, "b");
+
+        let moved =
+            move_version_paths(&conn, "2025/2025-04-02 Séminaire", "2025/2025-04-03 Été").unwrap();
+
+        let mut paths: Vec<_> = all_versions(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|v| v.path)
+            .collect();
+        paths.sort();
+        assert_eq!(moved, 1);
+        assert_eq!(
+            paths,
+            [
+                "2025/2025-04-02 Séminaire 2/b.jpg",
+                "2025/2025-04-03 Été/a.jpg"
+            ]
+        );
     }
 }

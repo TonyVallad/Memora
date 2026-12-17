@@ -61,14 +61,14 @@ Tick tasks (`- [x]`) as they are completed.
 ## Milestone 2 – Metadata in files
 
 - [x] Choose the metadata writer: pure Rust, written in `memora-core` (see ARCHITECTURE)
-- [ ] Write date, GPS, place name, description, keywords
+- [x] Write date, GPS, place name, description, keywords
 - [x] Metadata writer in `memora-core`: XMP merge (JPEG, PNG, WebP), append-only EXIF (JPEG), verified writes, sidecar fallback; tested on real camera files
 - [x] Partial dates written to XMP; EXIF date only when exact
-- [ ] Sidecar `.xmp` fallback (and "sidecar only" setting)
-- [ ] Edit date, location (coordinates / place name), description and keywords from the details panel
-- [ ] Changing an event's date or label renames/moves its folder
-- [ ] "Rescan library": rebuild the database from the files and reconcile outside changes
-- [ ] Detect changes made outside Memora at startup
+- [x] Sidecar `.xmp` fallback (and "sidecar only" setting, plus "database only")
+- [x] Edit date, location (coordinates / place name), description and keywords from the details panel, for one picture or a whole event
+- [x] Changing an event's date or label renames/moves its folder
+- [x] "Rescan library": rebuild the database from the files and reconcile outside changes
+- [x] Detect changes made outside Memora at startup
 
 **Done when**: information edited in Memora is visible in Windows Explorer / other software, and survives deleting and rebuilding the database.
 

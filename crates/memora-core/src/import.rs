@@ -326,7 +326,7 @@ fn analyze(candidate: Candidate, known_hashes: &HashSet<String>) -> AnalyzeResul
     })
 }
 
-fn decode(format: Format, bytes: &[u8], path: &Path) -> Option<DynamicImage> {
+pub(crate) fn decode(format: Format, bytes: &[u8], path: &Path) -> Option<DynamicImage> {
     if !format.is_decodable() {
         return None;
     }
@@ -394,6 +394,7 @@ fn place(
             time: file.metadata.time,
             description: file.metadata.description.as_deref(),
             gps: file.metadata.gps,
+            place: &file.metadata.place,
             camera_make: file.metadata.camera_make.as_deref(),
             camera_model: file.metadata.camera_model.as_deref(),
             keywords: &file.metadata.keywords,
@@ -408,7 +409,8 @@ fn place(
             file_size: file.bytes_len,
             dimensions: file.dimensions,
             orientation: file.metadata.orientation,
-            source_path: &source_text,
+            source_path: Some(&source_text),
+            file_modified: metadata::file_stamp(&destination),
         };
         catalog::insert_picture(conn, &picture, &version)
     });

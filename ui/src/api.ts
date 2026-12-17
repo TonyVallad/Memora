@@ -47,6 +47,11 @@ export type CommandError =
   | { kind: "profileNameTaken" }
   | { kind: "importRunning" }
   | { kind: "importSourceInsideLibrary"; path: string }
+  | { kind: "rescanRunning" }
+  | { kind: "pictureNotFound" }
+  | { kind: "eventNotFound" }
+  | { kind: "eventFolderTaken"; folder: string }
+  | { kind: "invalidDate" }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -123,6 +128,119 @@ export const PICTURE_EXTENSIONS = [
   "heif",
 ];
 
+export interface TimeOfDay {
+  hour: number;
+  minute: number;
+  second: number;
+}
+
+export interface GpsPosition {
+  latitude: number;
+  longitude: number;
+  altitude: number | null;
+}
+
+export interface PlaceName {
+  location: string | null;
+  city: string | null;
+  region: string | null;
+  country: string | null;
+}
+
+export interface VersionInfo {
+  id: string;
+  path: string;
+  kind: string;
+  isPrimary: boolean;
+  format: string;
+  fileSize: number;
+  width: number | null;
+  height: number | null;
+}
+
+export interface PictureDetails {
+  id: string;
+  eventId: string;
+  eventLabel: string | null;
+  eventDate: PartialDate | null;
+  date: PartialDate | null;
+  time: TimeOfDay | null;
+  gps: GpsPosition | null;
+  place: PlaceName;
+  description: string | null;
+  keywords: string[];
+  cameraMake: string | null;
+  cameraModel: string | null;
+  hasThumbnail: boolean;
+  versions: VersionInfo[];
+}
+
+/** Mirrors `FieldChange` in `memora-core/src/editing.rs`. */
+export type FieldChange<T> = { op: "keep" } | { op: "set"; value: T } | { op: "clear" };
+
+export type KeywordChange =
+  | { op: "keep" }
+  | { op: "set"; value: string[] }
+  /** Removes, then adds. */
+  | { op: "change"; value: { add: string[]; remove: string[] } };
+
+/** Fields left out are kept. */
+export interface MetadataPatch {
+  date?: FieldChange<{ date: PartialDate; time: TimeOfDay | null }>;
+  gps?: FieldChange<GpsPosition>;
+  place?: FieldChange<PlaceName>;
+  description?: FieldChange<string>;
+  keywords?: KeywordChange;
+}
+
+export interface BulkEditSummary {
+  edited: number;
+  unchanged: number;
+  failed: number;
+}
+
+export interface EventChange {
+  label: string | null;
+  date: PartialDate | null;
+}
+
+export interface EventEditResult {
+  pictures: BulkEditSummary;
+  folder: string;
+}
+
+export type MetadataWriting = "inFile" | "sidecarOnly" | "databaseOnly";
+export const METADATA_WRITING_MODES: MetadataWriting[] = ["inFile", "sidecarOnly", "databaseOnly"];
+
+export interface LibraryChanges {
+  changed: number;
+  added: number;
+  missing: number;
+}
+
+export type RescanPhase = "scanning" | "checking" | "done" | "cancelled";
+
+export interface RescanProgress {
+  phase: RescanPhase;
+  total: number;
+  processed: number;
+}
+
+export interface RescanSummary {
+  unchanged: number;
+  updated: number;
+  moved: number;
+  added: number;
+  removed: number;
+  failed: string[];
+  cancelled: boolean;
+}
+
+export type RescanFinished = { Ok: RescanSummary } | { Err: CommandError };
+
+export const RESCAN_PROGRESS_EVENT = "rescan-progress";
+export const RESCAN_FINISHED_EVENT = "rescan-finished";
+
 export function asCommandError(error: unknown): CommandError {
   if (typeof error === "object" && error !== null && "kind" in error) {
     return error as CommandError;
@@ -148,4 +266,17 @@ export const api = {
     invoke<UserProfile>("set_profile_language", { id, language }),
   setProfileTheme: (id: string, theme: Theme) =>
     invoke<UserProfile>("set_profile_theme", { id, theme }),
+  getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
+  editPicture: (id: string, patch: MetadataPatch) =>
+    invoke<PictureDetails>("edit_picture", { id, patch }),
+  editEventPictures: (eventId: string, patch: MetadataPatch) =>
+    invoke<BulkEditSummary>("edit_event_pictures", { eventId, patch }),
+  editEvent: (eventId: string, change: EventChange) =>
+    invoke<EventEditResult>("edit_event", { eventId, change }),
+  getMetadataWriting: () => invoke<MetadataWriting>("get_metadata_writing"),
+  setMetadataWriting: (value: MetadataWriting) => invoke<void>("set_metadata_writing", { value }),
+  checkLibraryChanges: () => invoke<LibraryChanges>("check_library_changes"),
+  startRescan: () => invoke<void>("start_rescan"),
+  cancelRescan: () => invoke<void>("cancel_rescan"),
+  getRescanProgress: () => invoke<RescanProgress | null>("get_rescan_progress"),
 };

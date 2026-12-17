@@ -106,7 +106,8 @@ impl WritableMetadata {
         }
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    /// Equal values, with a small tolerance on GPS coordinates.
+    pub fn matches(&self, other: &Self) -> bool {
         self.picture_id == other.picture_id
             && self.date == other.date
             && self.time == other.time

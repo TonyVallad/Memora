@@ -99,6 +99,25 @@ pub fn read_sidecar(picture: &Path) -> Option<String> {
         .find_map(|path| std::fs::read_to_string(path).ok())
 }
 
+/// Latest modification time (Unix milliseconds) of the picture and its sidecars, used to
+/// notice changes made outside Memora without reading every file.
+pub fn file_stamp(picture: &Path) -> Option<i64> {
+    let modified = |path: &Path| {
+        let time = std::fs::metadata(path).ok()?.modified().ok()?;
+        let millis = time.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+        i64::try_from(millis).ok()
+    };
+    let file = modified(picture)?;
+    let sidecars = [sidecar_path(picture), picture.with_extension("xmp")];
+    Some(
+        sidecars
+            .iter()
+            .filter(|p| p.as_path() != picture)
+            .filter_map(|p| modified(p))
+            .fold(file, i64::max),
+    )
+}
+
 fn merge(exif: ImageMetadata, xmp: XmpData) -> ImageMetadata {
     let (date, time) = match xmp.date {
         Some((date, time)) => (Some(date), time),

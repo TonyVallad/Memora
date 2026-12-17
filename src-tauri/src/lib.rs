@@ -1,15 +1,18 @@
 //! Tauri shell: exposes `memora-core` to the UI as commands. No business logic here.
 
 mod commands;
+mod editing;
 mod error;
 mod gallery;
 mod import_job;
+mod rescan_job;
 mod state;
 
 use tauri::Manager;
 use tracing::Level;
 
 use crate::import_job::ImportJobs;
+use crate::rescan_job::RescanJobs;
 use crate::state::AppState;
 
 const CONFIG_FILE: &str = "config.json";
@@ -25,6 +28,7 @@ pub fn run() {
             tracing::debug!(path = %config_path.display(), "app config location");
             app.manage(AppState::load(config_path));
             app.manage(ImportJobs::default());
+            app.manage(RescanJobs::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -43,6 +47,16 @@ pub fn run() {
             import_job::get_import_progress,
             gallery::get_gallery,
             gallery::get_recent_pictures,
+            editing::get_picture_details,
+            editing::edit_picture,
+            editing::edit_event_pictures,
+            editing::edit_event,
+            editing::get_metadata_writing,
+            editing::set_metadata_writing,
+            editing::check_library_changes,
+            rescan_job::start_rescan,
+            rescan_job::cancel_rescan,
+            rescan_job::get_rescan_progress,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Memora");

@@ -121,3 +121,79 @@ error-database-too-new = Questa libreria è stata creata con una versione più r
 error-generic = Si è verificato un errore. Riprova.
 error-import-running = È già in corso un'importazione. Attendi che finisca o annullala.
 error-import-source-inside-library = Queste foto si trovano già nella cartella della libreria. Scegli foto da un'altra posizione.
+error-rescan-running = È in corso il controllo della cartella della libreria. Attendi che finisca o annullalo.
+error-not-found = Questo elemento non esiste più. La vista verrà aggiornata.
+error-event-folder-taken = Un altro evento usa già la cartella { $folder }. Scegli un altro nome o un'altra data.
+error-invalid-date = Questa data non esiste.
+
+## Picture details and editing
+
+details-title = Dettagli
+details-close = Chiudi
+details-edit = Modifica
+details-date = Data
+details-time = Ora
+details-description = Descrizione
+details-keywords = Parole chiave
+details-keywords-hint = Separa le parole chiave con virgole
+details-place = Luogo
+details-place-location = Posizione (via, edificio…)
+details-place-city = Città
+details-place-region = Regione
+details-place-country = Paese
+details-gps = Posizione GPS
+details-latitude = Latitudine
+details-longitude = Longitudine
+details-camera = Fotocamera
+details-files = File
+details-not-set = Non indicato
+date-precision = Precisione della data
+date-precision-day = Giorno esatto
+date-precision-month = Mese
+date-precision-year = Anno
+date-precision-decade = Decennio
+date-precision-unknown = Sconosciuta
+date-month = Mese
+date-year = Anno
+edit-error-invalidDate = Inserisci una data completa oppure scegli «Sconosciuta».
+edit-error-invalidGps = Inserisci una latitudine tra -90 e 90 e una longitudine tra -180 e 180, oppure lascia vuoti entrambi.
+event-edit = Modifica
+event-edit-title = Modifica evento
+event-edit-tab-event = Evento
+event-edit-tab-pictures = Tutte le foto
+event-edit-label = Nome
+event-edit-hint = Le foto con la stessa data dell'evento prendono la sua nuova data. La cartella dell'evento viene rinominata di conseguenza.
+bulk-apply = Cambia su ogni foto
+bulk-edit-hint = { $count ->
+    [one] I campi selezionati vengono modificati sulla foto di questo evento. Un valore vuoto cancella il campo.
+   *[other] I campi selezionati vengono modificati su tutte le { $count } foto di questo evento. Un valore vuoto cancella il campo.
+}
+bulk-keywords-add = Aggiungi parole chiave
+bulk-keywords-remove = Rimuovi parole chiave
+bulk-edit-result = { $edited } modificate, { $unchanged } invariate, { $failed } non riuscite.
+bulk-edit-save = { $count ->
+    [one] Applica a 1 foto
+   *[other] Applica a { $count } foto
+}
+
+## Metadata settings and rescan
+
+settings-metadata = Informazioni delle foto
+settings-metadata-writing = Dove vengono salvate le modifiche
+settings-metadata-writing-inFile = Nei file delle foto (consigliato)
+settings-metadata-writing-sidecarOnly = In file .xmp accanto alle foto
+settings-metadata-writing-databaseOnly = Solo in Memora
+settings-metadata-writing-inFile-hint = Date, luoghi, descrizioni e parole chiave viaggiano con le foto e altri programmi possono leggerli. L'immagine non viene mai modificata.
+settings-metadata-writing-sidecarOnly-hint = I file delle foto non vengono mai toccati. Conserva i file .xmp insieme alle foto quando le copi.
+settings-metadata-writing-databaseOnly-hint = Le modifiche vengono conservate solo nel database di Memora e vanno perse se viene ricostruito dai file.
+settings-rescan = Controlla la cartella della libreria
+settings-rescan-hint = Aggiorna Memora dopo che foto della cartella della libreria sono state aggiunte, spostate, modificate o eliminate con altri programmi.
+rescan-scanning = Elenco dei file…
+rescan-cancelled = Controllo annullato.
+rescan-result = Libreria controllata: { $updated } aggiornate, { $moved } spostate, { $added } aggiunte, { $removed } rimosse.
+rescan-failed = { $count ->
+    [one] Non è stato possibile leggere 1 file.
+   *[other] Non è stato possibile leggere { $count } file.
+}
+home-changes = Alcune foto della cartella della libreria sono state modificate fuori da Memora ({ $changed } modificate, { $added } nuove, { $missing } mancanti).
+home-changes-rescan = Aggiorna ora

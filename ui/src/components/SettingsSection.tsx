@@ -1,6 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { api, LANGUAGES, type Language, type Theme, type UserProfile } from "../api";
+import {
+  api,
+  LANGUAGES,
+  METADATA_WRITING_MODES,
+  type Language,
+  type MetadataWriting,
+  type Theme,
+  type UserProfile,
+} from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
@@ -8,6 +16,7 @@ import { Avatar } from "./Avatar";
 import { ErrorText } from "./ErrorText";
 import { LibraryChooser } from "./LibraryChooser";
 import { NameForm } from "./NameForm";
+import { RescanStatus } from "./RescanStatus";
 
 // Language names are shown in their own language, whatever the UI language.
 const LANGUAGE_NAMES: Record<Language, string> = {
@@ -26,7 +35,8 @@ interface Props {
 
 export function SettingsSection({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
-  const importRunning = useImport().progress !== null;
+  const { progress, rescan } = useImport();
+  const importRunning = progress !== null;
 
   return (
     <div className="settings">
@@ -50,11 +60,61 @@ export function SettingsSection({ profile, profiles, libraryPath, onChanged }: P
         </div>
         <LibraryChooser
           label={t("settings-library-change")}
-          disabled={importRunning}
+          disabled={importRunning || rescan.progress !== null}
           onOpened={onChanged}
         />
       </section>
+
+      <section>
+        <h3>{t("settings-metadata")}</h3>
+        <MetadataWritingSetting />
+        <p className="muted">{t("settings-rescan-hint")}</p>
+        <button
+          onClick={() => void rescan.start()}
+          disabled={importRunning || rescan.progress !== null}
+        >
+          {t("settings-rescan")}
+        </button>
+        <RescanStatus />
+      </section>
     </div>
+  );
+}
+
+function MetadataWritingSetting() {
+  const t = useT();
+  const [value, setValue] = useState<MetadataWriting | null>(null);
+  const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    void run(async () => setValue(await api.getMetadataWriting()));
+  }, [run]);
+
+  const change = (next: MetadataWriting) =>
+    run(async () => {
+      await api.setMetadataWriting(next);
+      setValue(next);
+    });
+
+  return (
+    <>
+      <label className="field wide">
+        <span>{t("settings-metadata-writing")}</span>
+        <select
+          value={value ?? ""}
+          onChange={(e) => void change(e.target.value as MetadataWriting)}
+          disabled={busy || value === null}
+        >
+          {METADATA_WRITING_MODES.map((mode) => (
+            <option key={mode} value={mode}>
+              {t(`settings-metadata-writing-${mode}`)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value && <p className="muted hint">{t(`settings-metadata-writing-${value}-hint`)}</p>}
+      <ErrorText error={error} />
+    </>
   );
 }
 

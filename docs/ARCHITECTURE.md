@@ -59,8 +59,11 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
 | `formats` | Picture format detection from file contents |
 | `fingerprint` | File hash and metadata-independent image hash (see below) |
 | `thumbnails` | Thumbnail decoding, resizing and cache paths |
-| `catalog` | Events, pictures and versions in the database; gallery queries |
-| `metadata` | Reading (and from milestone 2, writing) EXIF / IPTC / XMP, sidecar fallback |
+| `catalog` | Events, pictures and versions in the database; gallery and details queries |
+| `metadata` | Reading and writing EXIF / XMP, sidecar fallback, file modification stamps |
+| `editing` | Picture and event edits: files first, then the index; event folder renames |
+| `rescan` | Reconciling the index with the library folder (changes, moves, new and missing files) |
+| `settings` | Library-wide settings stored in the database (metadata writing mode) |
 | `versions` | Picture groups, version types, primary version |
 | `faces` | Face detection, embeddings, matching, clustering, suggestions |
 | `people` | Persons, person profiles, face tags |
@@ -113,6 +116,14 @@ Library choices for the UI (zoom/compare viewer, tree graph layout, state manage
 - **Album / Tag**.
 
 Approximate dates are stored as a value plus a precision (day, month, year, decade, unknown) everywhere they appear.
+
+Each version records its file's size, hash and **modification stamp** (latest modification time of the file and its sidecars, in milliseconds). Comparing size and stamp is how changes made outside Memora are noticed without reading files; versions imported before stamps existed (`NULL`) are compared by size only until the next rescan.
+
+## Library jobs
+
+Imports, rescans and edits all change the library, so the Tauri layer runs at most one at a time (`ImportRunning` / `RescanRunning` errors). Imports and rescans run on their own thread and report progress as events; edits run on a blocking task. Each uses its own database connection so the UI stays responsive.
+
+Editing writes the files first, then updates the database in one transaction. If a write fails part-way, the versions already written are still recorded (their new hash and stamp), so the index keeps tracking the real files and a rescan can finish the job.
 
 ## Cross-platform (Linux readiness)
 

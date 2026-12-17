@@ -121,3 +121,79 @@ error-database-too-new = Cette photothèque a été créée par une version plus
 error-generic = Une erreur est survenue. Veuillez réessayer.
 error-import-running = Une importation est déjà en cours. Attendez qu'elle se termine ou annulez-la.
 error-import-source-inside-library = Ces photos se trouvent déjà dans le dossier de la photothèque. Choisissez des photos situées ailleurs.
+error-rescan-running = Le dossier de la photothèque est en cours de vérification. Attendez la fin ou annulez-la.
+error-not-found = Cet élément n'existe plus. L'affichage va être actualisé.
+error-event-folder-taken = Un autre événement utilise déjà le dossier { $folder }. Choisissez un autre nom ou une autre date.
+error-invalid-date = Cette date n'existe pas.
+
+## Picture details and editing
+
+details-title = Détails
+details-close = Fermer
+details-edit = Modifier
+details-date = Date
+details-time = Heure
+details-description = Description
+details-keywords = Mots-clés
+details-keywords-hint = Séparez les mots-clés par des virgules
+details-place = Lieu
+details-place-location = Endroit (rue, bâtiment…)
+details-place-city = Ville
+details-place-region = Région
+details-place-country = Pays
+details-gps = Position GPS
+details-latitude = Latitude
+details-longitude = Longitude
+details-camera = Appareil
+details-files = Fichiers
+details-not-set = Non renseigné
+date-precision = Précision de la date
+date-precision-day = Jour exact
+date-precision-month = Mois
+date-precision-year = Année
+date-precision-decade = Décennie
+date-precision-unknown = Inconnue
+date-month = Mois
+date-year = Année
+edit-error-invalidDate = Saisissez une date complète, ou choisissez « Inconnue ».
+edit-error-invalidGps = Saisissez une latitude entre -90 et 90 et une longitude entre -180 et 180, ou laissez les deux vides.
+event-edit = Modifier
+event-edit-title = Modifier l'événement
+event-edit-tab-event = Événement
+event-edit-tab-pictures = Toutes les photos
+event-edit-label = Nom
+event-edit-hint = Les photos datées comme l'événement prennent sa nouvelle date. Le dossier de l'événement est renommé en conséquence.
+bulk-apply = Modifier sur chaque photo
+bulk-edit-hint = { $count ->
+    [one] Les champs cochés sont modifiés sur la photo de cet événement. Une valeur vide efface le champ.
+   *[other] Les champs cochés sont modifiés sur les { $count } photos de cet événement. Une valeur vide efface le champ.
+}
+bulk-keywords-add = Ajouter des mots-clés
+bulk-keywords-remove = Retirer des mots-clés
+bulk-edit-result = { $edited } modifiées, { $unchanged } inchangées, { $failed } en échec.
+bulk-edit-save = { $count ->
+    [one] Appliquer à 1 photo
+   *[other] Appliquer à { $count } photos
+}
+
+## Metadata settings and rescan
+
+settings-metadata = Informations des photos
+settings-metadata-writing = Où vos modifications sont enregistrées
+settings-metadata-writing-inFile = Dans les fichiers des photos (recommandé)
+settings-metadata-writing-sidecarOnly = Dans des fichiers .xmp à côté des photos
+settings-metadata-writing-databaseOnly = Uniquement dans Memora
+settings-metadata-writing-inFile-hint = Les dates, lieux, descriptions et mots-clés accompagnent vos photos et d'autres logiciels peuvent les lire. L'image elle-même n'est jamais modifiée.
+settings-metadata-writing-sidecarOnly-hint = Les fichiers des photos ne sont jamais touchés. Gardez les fichiers .xmp avec les photos quand vous les copiez.
+settings-metadata-writing-databaseOnly-hint = Les modifications ne sont conservées que dans la base de données de Memora et sont perdues si elle est reconstruite à partir des fichiers.
+settings-rescan = Vérifier le dossier de la photothèque
+settings-rescan-hint = Met Memora à jour après que des photos du dossier de la photothèque ont été ajoutées, déplacées, modifiées ou supprimées avec un autre logiciel.
+rescan-scanning = Liste des fichiers…
+rescan-cancelled = Vérification annulée.
+rescan-result = Photothèque vérifiée : { $updated } mises à jour, { $moved } déplacées, { $added } ajoutées, { $removed } retirées.
+rescan-failed = { $count ->
+    [one] 1 fichier n'a pas pu être lu.
+   *[other] { $count } fichiers n'ont pas pu être lus.
+}
+home-changes = Des photos du dossier de la photothèque ont été modifiées en dehors de Memora ({ $changed } modifiées, { $added } nouvelles, { $missing } manquantes).
+home-changes-rescan = Mettre à jour

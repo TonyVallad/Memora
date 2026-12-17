@@ -4,6 +4,7 @@ pub mod app_config;
 pub mod catalog;
 pub mod dates;
 pub mod db;
+pub mod editing;
 pub mod error;
 pub mod fingerprint;
 pub mod formats;
@@ -13,9 +14,12 @@ pub mod library;
 pub mod lock;
 pub mod metadata;
 pub mod profiles;
+pub mod rescan;
+pub mod settings;
 pub mod thumbnails;
 
 mod time;
 
 pub use error::{CoreError, Result};
 pub use library::Library;
+pub use rusqlite::Connection;

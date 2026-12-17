@@ -121,3 +121,79 @@ error-database-too-new = This library was created by a newer version of Memora. 
 error-generic = Something went wrong. Please try again.
 error-import-running = An import is already in progress. Wait for it to finish or cancel it.
 error-import-source-inside-library = These pictures are already inside the library folder. Choose pictures from somewhere else.
+error-rescan-running = The library folder is being checked. Wait for it to finish or cancel it.
+error-not-found = This item no longer exists. The view will refresh.
+error-event-folder-taken = Another event already uses the folder { $folder }. Choose a different name or date.
+error-invalid-date = This date doesn't exist.
+
+## Picture details and editing
+
+details-title = Details
+details-close = Close
+details-edit = Edit
+details-date = Date
+details-time = Time
+details-description = Description
+details-keywords = Keywords
+details-keywords-hint = Separate keywords with commas
+details-place = Place
+details-place-location = Location (street, building…)
+details-place-city = City
+details-place-region = Region
+details-place-country = Country
+details-gps = GPS position
+details-latitude = Latitude
+details-longitude = Longitude
+details-camera = Camera
+details-files = Files
+details-not-set = Not set
+date-precision = Date precision
+date-precision-day = Exact day
+date-precision-month = Month
+date-precision-year = Year
+date-precision-decade = Decade
+date-precision-unknown = Unknown
+date-month = Month
+date-year = Year
+edit-error-invalidDate = Enter a complete date, or choose "Unknown".
+edit-error-invalidGps = Enter a latitude between -90 and 90 and a longitude between -180 and 180, or leave both empty.
+event-edit = Edit
+event-edit-title = Edit event
+event-edit-tab-event = Event
+event-edit-tab-pictures = All pictures
+event-edit-label = Name
+event-edit-hint = Pictures dated like the event follow its new date. The event folder is renamed to match.
+bulk-apply = Change on every picture
+bulk-edit-hint = { $count ->
+    [one] Ticked fields are changed on the picture of this event. An empty value clears the field.
+   *[other] Ticked fields are changed on all { $count } pictures of this event. An empty value clears the field.
+}
+bulk-keywords-add = Add keywords
+bulk-keywords-remove = Remove keywords
+bulk-edit-result = { $edited } edited, { $unchanged } unchanged, { $failed } failed.
+bulk-edit-save = { $count ->
+    [one] Apply to 1 picture
+   *[other] Apply to { $count } pictures
+}
+
+## Metadata settings and rescan
+
+settings-metadata = Picture information
+settings-metadata-writing = Where your edits are saved
+settings-metadata-writing-inFile = In the picture files (recommended)
+settings-metadata-writing-sidecarOnly = In .xmp files next to the pictures
+settings-metadata-writing-databaseOnly = Only in Memora
+settings-metadata-writing-inFile-hint = Dates, places, descriptions and keywords travel with your pictures and other software can read them. The image itself is never changed.
+settings-metadata-writing-sidecarOnly-hint = Picture files are never touched. Keep the .xmp files with the pictures when copying them.
+settings-metadata-writing-databaseOnly-hint = Edits are only kept in Memora's database and are lost if it is rebuilt from the files.
+settings-rescan = Check library folder
+settings-rescan-hint = Updates Memora after pictures in the library folder were added, moved, edited or deleted with other software.
+rescan-scanning = Listing files…
+rescan-cancelled = Check cancelled.
+rescan-result = Library checked: { $updated } updated, { $moved } moved, { $added } added, { $removed } removed.
+rescan-failed = { $count ->
+    [one] 1 file could not be read.
+   *[other] { $count } files could not be read.
+}
+home-changes = Pictures in the library folder were changed outside Memora ({ $changed } changed, { $added } new, { $missing } missing).
+home-changes-rescan = Update now
