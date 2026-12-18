@@ -171,6 +171,36 @@ pub fn set_profile_map_style(
 }
 
 #[tauri::command]
+pub fn set_preview_size(
+    state: State<'_, AppState>,
+    id: Uuid,
+    kind: String,
+    size: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_preview_size(
+        inner.library()?.conn(),
+        id,
+        &kind,
+        size,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_collection_tab(
+    state: State<'_, AppState>,
+    id: Uuid,
+    tab: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_collection_tab(
+        inner.library()?.conn(),
+        id,
+        &tab,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_profile_map_strip_height(
     state: State<'_, AppState>,
     id: Uuid,

@@ -25,9 +25,17 @@ pub fn is_face_scan_running() -> bool {
     RUNNING.load(Ordering::Relaxed)
 }
 
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FaceJobKind {
+    Scan,
+    Match,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FaceScanProgress {
+    pub kind: FaceJobKind,
     pub total: u32,
     pub processed: u32,
 }
@@ -65,6 +73,7 @@ pub fn start_face_scan(
     RUNNING.store(true, Ordering::Relaxed);
     *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
     *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(FaceScanProgress {
+        kind: FaceJobKind::Scan,
         total: 0,
         processed: 0,
     });
@@ -112,6 +121,7 @@ fn run(
         "face scan started"
     );
     let progress = FaceScanProgress {
+        kind: FaceJobKind::Scan,
         total: pending.len() as u32,
         processed: 0,
     };
@@ -128,6 +138,7 @@ fn run(
             people::write_picture_people(root, conn, version.picture_id)?;
         }
         let progress = FaceScanProgress {
+            kind: FaceJobKind::Scan,
             total: pending.len() as u32,
             processed: (index + 1) as u32,
         };
@@ -138,6 +149,77 @@ fn run(
         }
     }
     tracing::info!("face scan finished");
+    Ok(())
+}
+
+/// Matches faces that are already detected to people who have been tagged.
+#[tauri::command]
+pub fn start_face_match(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    faces: State<'_, FaceJobs>,
+) -> CommandResult<()> {
+    ensure_idle(&imports, &rescans)?;
+    if is_face_scan_running() {
+        return Err(CommandError::FaceScanRunning);
+    }
+    let access = state.lock().library_access()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = faces.progress.clone();
+    let cancel_slot = faces.cancel.clone();
+    RUNNING.store(true, Ordering::Relaxed);
+    *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+    *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(FaceScanProgress {
+        kind: FaceJobKind::Match,
+        total: 0,
+        processed: 0,
+    });
+
+    std::thread::Builder::new()
+        .name("face-match".into())
+        .spawn(move || {
+            let _guard = RunningGuard;
+            let result = run_match(&app, &access.conn, &cancel, |update| {
+                *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(update.clone());
+            });
+            if let Err(error) = &result {
+                tracing::error!(?error, "face match failed");
+            }
+            *progress.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let _ = app.emit(FINISHED_EVENT, &result);
+        })
+        .map_err(|error| {
+            RUNNING.store(false, Ordering::Relaxed);
+            CommandError::internal(error)
+        })?;
+    Ok(())
+}
+
+fn run_match(
+    app: &AppHandle,
+    conn: &memora_core::Connection,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(&FaceScanProgress),
+) -> CommandResult<()> {
+    let mut last_emit = Instant::now();
+    people::match_known_faces(conn, |processed, total| {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let progress = FaceScanProgress {
+            kind: FaceJobKind::Match,
+            total,
+            processed,
+        };
+        report(&progress);
+        if last_emit.elapsed() >= PROGRESS_INTERVAL || processed == total {
+            let _ = app.emit(PROGRESS_EVENT, &progress);
+            last_emit = Instant::now();
+        }
+    })?;
     Ok(())
 }
 

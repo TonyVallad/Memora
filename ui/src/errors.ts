@@ -47,6 +47,8 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-unsupported-picture");
     case "invalidName":
       return l10n.getString("error-invalid-name");
+    case "importChoice":
+      return l10n.getString("error-import-choice");
     case "relationshipCycle":
       return l10n.getString("error-relationship-cycle");
     case "relationshipExists":

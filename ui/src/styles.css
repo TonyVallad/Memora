@@ -266,6 +266,20 @@ code {
   font-weight: 600;
 }
 
+button.nav-item.nav-import {
+  margin-bottom: 0.7rem;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+button.nav-item.nav-import:hover:not(:disabled),
+button.nav-item.nav-import.active {
+  background: var(--accent);
+  filter: brightness(1.08);
+}
+
 .main {
   display: flex;
   flex-direction: column;
@@ -304,7 +318,8 @@ code {
 }
 
 /* The profile map fills the page, so the picture row sits on the bottom edge. */
-.content:has(.profile-map-page) {
+.content:has(.profile-map-page),
+.content:has(.profile-tree-page) {
   display: flex;
   flex-direction: column;
   padding-bottom: 0;
@@ -357,6 +372,278 @@ code {
   display: grid;
   gap: 0.1rem;
   font-size: 0.9em;
+}
+
+.import-review {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.import-recap {
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.import-recap li {
+  margin: 0.1rem 0;
+}
+
+.import-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.5rem 0;
+}
+
+.import-pick {
+  position: relative;
+  width: 96px;
+}
+
+.import-pick .thumb,
+.import-pick .thumb.placeholder {
+  width: 96px;
+  height: 96px;
+}
+
+.import-pick input {
+  position: absolute;
+  top: 0.3rem;
+  left: 0.3rem;
+  z-index: 1;
+}
+
+.event-years {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.event-list {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event-list button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: min(40rem, 100%);
+  text-align: start;
+}
+
+.collection-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  overflow: auto;
+}
+
+.collection-page.open {
+  overflow: hidden;
+}
+
+.collection {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+.collection-head {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.collection-title h3,
+.collection-title p {
+  margin: 0;
+}
+
+.collection-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.75rem;
+}
+
+.collection-cover {
+  display: block;
+  flex-shrink: 0;
+  width: 7.5rem;
+  height: 7.5rem;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.collection-card .collection-cover {
+  width: 4.5rem;
+  height: 3.4rem;
+}
+
+.collection-cover .thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.collection-card {
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.collection-card-text {
+  display: flex;
+  flex: 1;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.page-tools,
+.viewer-toolbar,
+.profile-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.page-tools {
+  margin-bottom: 0.75rem;
+}
+
+.page-tools form {
+  margin-right: auto;
+}
+
+.size-slider {
+  width: 7rem;
+  margin-left: auto;
+}
+
+.back-button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.card-grid {
+  --card: 160px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--card));
+  gap: 0.85rem 0.75rem;
+  align-content: start;
+}
+
+.preview-card {
+  display: grid;
+  justify-items: center;
+  gap: 0.25rem;
+  width: var(--card);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.preview-frame {
+  display: block;
+  width: var(--card);
+  height: var(--card);
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.preview-frame .thumb,
+.preview-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.preview-frame .face-crop {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+
+.preview-card.selected .preview-frame {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.collection-bar,
+.collection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.collection-bar .tabs {
+  margin-bottom: 0;
+}
+
+.collection-body {
+  display: flex;
+  flex: 1;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.collection-main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.collection-main.map {
+  display: flex;
+  flex-direction: column;
+}
+
+.tile-wrap {
+  position: relative;
+}
+
+.tile-mark {
+  position: absolute;
+  top: 0.35rem;
+  left: 0.35rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  pointer-events: none;
+}
+
+.tile-mark.on {
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .library-chooser {
@@ -430,6 +717,33 @@ code {
   object-fit: cover;
 }
 
+.gallery .tile,
+.recent-grid .tile,
+.timeline-pictures .tile,
+.timeline-tray .tile {
+  width: auto;
+  height: var(--thumb, 180px);
+  padding: 0;
+  border: 0;
+  line-height: 0;
+  background: transparent;
+}
+
+.gallery .tile .thumb,
+.recent-grid .tile .thumb,
+.timeline-pictures .tile .thumb,
+.timeline-tray .tile .thumb,
+.picture-hover .thumb {
+  width: auto;
+  height: 100%;
+  object-fit: contain;
+}
+
+.picture-hover {
+  display: block;
+  height: 100%;
+}
+
 .thumb.placeholder {
   display: grid;
   place-items: center;
@@ -439,14 +753,8 @@ code {
   text-align: center;
 }
 
-.recent-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 6px;
-}
-
 .recent-grid .tile {
-  aspect-ratio: 1;
+  aspect-ratio: auto;
 }
 
 .empty-state {
@@ -466,6 +774,14 @@ code {
 }
 
 /* Gallery with a side panel */
+
+.gallery-screen {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  gap: 0.5rem;
+}
 
 .gallery-layout {
   display: flex;
@@ -605,21 +921,164 @@ fieldset.field legend {
 
 .tabs {
   display: flex;
-  gap: 0.25rem;
-  margin-bottom: 1rem;
+  align-items: flex-end;
+  gap: 2px;
+  margin-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
 }
 
-.tab {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
+.page-tools:has(> .tabs),
+.collection-bar,
+.people-bar {
+  border-bottom: 1px solid var(--border);
 }
 
-.tab.active {
-  border-bottom-color: var(--accent);
+.collection-bar {
+  align-items: flex-end;
+}
+
+.page-tools:has(> .tabs) {
+  align-items: flex-end;
+}
+
+.page-tools:has(> .tabs) .tabs,
+.collection-bar .tabs,
+.people-bar .tabs {
+  flex: 1;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+button.tab {
+  position: relative;
+  margin: 0 0 -1px;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+button.tab:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bg-elevated) 70%, transparent);
+  color: inherit;
+}
+
+button.tab.active {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: inherit;
   font-weight: 600;
+}
+
+button.tab.active:hover:not(:disabled) {
+  background: var(--bg-elevated);
+}
+
+.page-tools .tabs,
+.people-bar .tabs,
+.collection-bar .tabs {
+  margin-bottom: 0;
+}
+
+.people-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+
+.attention-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  margin-left: 0.4rem;
+}
+
+.attention-count {
+  color: #ff9f1a;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.attention-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #ff9f1a;
+}
+
+.add-person {
+  display: grid;
+  place-items: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  margin-bottom: 0.15rem;
+  padding: 0;
+}
+
+.add-person-icon {
+  width: 1.2rem;
+  height: 1.2rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.face-preview {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  padding: 0.3rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+}
+
+.face-preview-frame {
+  position: relative;
+  display: block;
+  line-height: 0;
+}
+
+.face-preview-frame img {
+  display: block;
+  max-width: min(36rem, 62vw);
+  max-height: 70vh;
+  width: auto;
+  height: auto;
+}
+
+.face-preview-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid #6cb6ff;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.45),
+    0 0 12px rgba(108, 182, 255, 0.85);
+}
+
+.face-preview-names {
+  margin: 0.35rem 0.15rem 0.1rem;
+  max-width: min(36rem, 62vw);
+  font-size: 0.85rem;
+}
+
+.face-preview-crop .face-crop {
+  width: 16rem;
+  height: 16rem;
+}
+
+.face-preview-crop .face-crop img {
+  max-width: none;
+  max-height: none;
 }
 
 .bulk-field {
@@ -1018,10 +1477,31 @@ fieldset.field legend {
 
 .near-list {
   display: grid;
-  gap: 0.75rem;
+  gap: 1.25rem;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.near-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+.near-shot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: min(280px, 100%);
+}
+
+.near-frame {
+  width: 100%;
+  height: 220px;
+  object-fit: contain;
+  background: var(--bg);
+  border-radius: var(--radius);
 }
 
 .people-grid,
@@ -1167,20 +1647,8 @@ fieldset.field legend {
   box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
 }
 
-.profile-close {
-  position: absolute;
-  top: 0;
-  right: 0;
-  border: 0;
-  background: transparent;
-  color: var(--danger);
-  font-size: 1.6rem;
-  line-height: 1;
-  cursor: pointer;
-}
-
 .profile-tabs {
-  justify-content: center;
+  justify-content: flex-start;
   margin-bottom: 1rem;
 }
 
@@ -1250,15 +1718,77 @@ fieldset.field legend {
   text-align: start;
 }
 
+.review-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.review-entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
 .review-row,
 .field-row {
   display: flex;
   gap: 0.5rem;
   align-items: center;
+  justify-content: flex-start;
+}
+
+.review-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+}
+
+.review-name:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+.icon-check,
+.icon-cross {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+}
+
+.icon-cross {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.mark-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .review-row .face-crop {
   width: 72px;
+}
+
+.review-row .suggest-person {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.review-row .suggest-person .face-crop {
+  width: 28px;
+  height: 28px;
 }
 
 .face-layer {
@@ -1297,7 +1827,10 @@ button.face-box.suggested:hover:not(:disabled) {
 
 .face-box.selected,
 button.face-box.selected:hover:not(:disabled),
-button.face-box.selected:focus-visible {
+button.face-box.selected:focus-visible,
+.face-box.highlighted,
+button.face-box.highlighted:hover:not(:disabled),
+button.face-box.highlighted:focus-visible {
   border-color: #6cb6ff;
   background: transparent;
   box-shadow: 0 0 0 2px #6cb6ff;
@@ -1311,6 +1844,110 @@ button.face-box.selected:focus-visible {
   font-size: 0.75rem;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.face-label.suggested,
+.suggested-name,
+button.suggested-name,
+button.suggest-chip {
+  color: #ff9f1a;
+}
+
+button.suggested-name,
+button.suggest-chip {
+  border-color: #ff9f1a;
+  background: transparent;
+}
+
+.people-tagged {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.people-tagged-card {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 0.2rem;
+  width: 5.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  cursor: pointer;
+}
+
+.people-tagged-card .face-crop {
+  width: 5.5rem;
+  height: 5.5rem;
+  aspect-ratio: auto;
+}
+
+.people-tagged-card .person-name,
+.people-tagged-card .tree-kin,
+.people-tagged-card .muted {
+  font-size: 0.8rem;
+  line-height: 1.2;
+}
+
+.people-tagged-card button,
+.person-card button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.people-scan {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.people-scan > button:first-child {
+  flex: 1;
+}
+
+.untagged-section {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.untagged-section h4 {
+  margin: 0 0 0.75rem;
+}
+
+.untagged-list {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.untagged-face {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 0.35rem 0.5rem;
+  align-items: center;
+}
+
+.untagged-face .face-crop {
+  width: 72px;
+}
+
+.untagged-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.untagged-form {
+  grid-column: 1 / -1;
 }
 
 .face-tag {
@@ -1349,11 +1986,53 @@ button.face-box.selected:focus-visible {
   min-width: 0;
 }
 
-.person-profile.profile-map-page {
+.person-profile.profile-map-page,
+.person-profile.profile-tree-page {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
+}
+
+.profile-tree {
+  display: flex;
+  flex: 1;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.profile-tree-board {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.profile-tree-board .tree-board {
+  flex: 1;
+  min-height: 0;
+}
+
+.profile-tree-board .tree-viewport {
+  min-height: 0;
+}
+
+.profile-tree-side {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 0.45rem;
+  width: 18rem;
+  overflow: auto;
+}
+
+.profile-residences {
+  margin-top: 1.5rem;
+}
+
+.profile-residences h3,
+.profile-tree-side h3 {
+  margin: 0 0 0.75rem;
 }
 
 .person-profile .settings {
@@ -1789,9 +2468,34 @@ button.face-box.selected:focus-visible {
 .search-suggestions button,
 .map-places button {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
   width: 100%;
   text-align: left;
+}
+
+.search-suggestions .face-crop,
+.suggest-cover {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+.suggest-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.suggest-heading h3 {
+  margin: 0;
+}
+
+.suggest-heading .suggest-cover {
+  width: 2.25rem;
+  height: 2.25rem;
 }
 
 .chip-row {
@@ -1815,7 +2519,13 @@ button.face-box.selected:focus-visible {
 }
 
 .timeline-column {
-  min-width: 7rem;
+  min-width: calc(var(--thumb, 180px) + 0.6rem);
+}
+
+.timeline-pictures .tile,
+.timeline-tray .tile {
+  width: auto;
+  height: var(--thumb, 180px);
 }
 
 .timeline-column.selected {
@@ -1842,6 +2552,14 @@ button.face-box.selected:focus-visible {
   gap: 0.4rem;
 }
 
+.recent-grid.sized {
+  --thumb: 180px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+}
+
 .home-board,
 .album-list {
   display: flex;
@@ -1859,7 +2577,7 @@ button.face-box.selected:focus-visible {
   align-items: center;
   justify-content: center;
   background: rgb(0 0 0 / 45%);
-  z-index: 20;
+  z-index: 60;
 }
 
 .modal {
@@ -1942,6 +2660,9 @@ button.face-box.selected:focus-visible {
   border-radius: var(--radius);
   background: var(--bg);
   cursor: grab;
+  user-select: none;
+  isolation: isolate;
+  contain: paint;
 }
 
 .tree-board.compact .tree-viewport {
@@ -1958,13 +2679,53 @@ button.face-box.selected:focus-visible {
 
 .tree-lines {
   position: absolute;
-  overflow: visible;
+  overflow: hidden;
   pointer-events: none;
 }
 
 .tree-link {
+  fill: none;
   stroke: var(--text-muted);
   stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tree-union {
+  position: absolute;
+  z-index: 3;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: inherit;
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.tree-union svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+
+.tree-union.empty {
+  opacity: 0.35;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  justify-content: center;
+}
+
+.tree-union.empty:hover,
+.tree-union.empty:focus-visible {
+  opacity: 1;
 }
 
 .tree-link.partner {
@@ -1987,11 +2748,74 @@ button.face-box.selected:focus-visible {
   align-items: center;
   gap: 0.15rem;
   width: 100%;
-  padding: 0.35rem;
+  padding: 0;
   text-align: center;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: transparent;
+  border: 0;
+}
+
+.tree-photo {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 0;
+}
+
+.tree-photo:hover:not(:disabled) {
+  background: transparent;
+}
+
+.tree-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+.gender {
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.gender.female {
+  color: #e07ab0;
+}
+
+.gender.male {
+  color: #6cb6ff;
+}
+
+.gender.other {
+  color: var(--text-muted);
+}
+
+.tree-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.tree-suggest-person {
+  display: grid;
+  justify-items: center;
+  gap: 0.15rem;
+  width: 4.5rem;
+  padding: 0.2rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.75rem;
+}
+
+.tree-suggest-person .face-crop,
+.tree-suggest-person .thumb {
+  width: 3.2rem;
+  height: 3.2rem;
+}
+
+.tree-suggest-person.selected .face-crop {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .tree-card .face-crop,
@@ -2032,8 +2856,24 @@ button.face-box.selected:focus-visible {
 }
 
 .tree-branch {
-  padding: 0.05rem 0.35rem;
-  font-size: 0.7rem;
+  display: grid;
+  place-items: center;
+  width: 1.35rem;
+  height: 1.35rem;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg);
+  z-index: 1;
+}
+
+.branch-icon {
+  width: 0.85rem;
+  height: 0.85rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .tree-menu {

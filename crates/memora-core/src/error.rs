@@ -101,6 +101,9 @@ pub enum CoreError {
     #[error("invalid name")]
     InvalidName,
 
+    #[error("that import choice is not valid")]
+    ImportChoice,
+
     #[error("that relationship would make someone their own ancestor")]
     RelationshipCycle,
 

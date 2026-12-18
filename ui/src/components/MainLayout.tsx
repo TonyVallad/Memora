@@ -1,16 +1,19 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type MapStyle, type UserProfile, type ViewMode } from "../api";
+import { api, type CollectionTab, type MapStyle, type UserProfile, type ViewMode } from "../api";
 import { useT } from "../i18n";
 import { ImportProvider, useImport } from "../import/ImportProvider";
+import { PreviewSizeProvider } from "../previewSize";
 import { useAction } from "../useAction";
 import { ActivityBar } from "./ActivityBar";
+import { dismissPreviews } from "./FaceCrop";
 import { Avatar } from "./Avatar";
 import { AlbumsSection } from "./AlbumsSection";
 import { GallerySection } from "./GallerySection";
 import { MapView } from "./MapSection";
 import { HomeSection } from "./HomeSection";
+import { EventsSection } from "./EventsSection";
 import { ImportSection } from "./ImportSection";
 import { PeopleSection } from "./PeopleSection";
 import {
@@ -25,16 +28,24 @@ import { SettingsSection } from "./SettingsSection";
 import { TreeSection } from "./TreeSection";
 
 const SECTIONS = [
+  "import",
   "home",
   "gallery",
+  "events",
   "albums",
   "map",
   "people",
   "tree",
-  "import",
   "settings",
 ] as const;
 type Section = (typeof SECTIONS)[number] | "search";
+
+function navClass(id: (typeof SECTIONS)[number], section: Section): string {
+  const names = ["nav-item"];
+  if (id === "import") names.push("nav-import");
+  if (id === section) names.push("active");
+  return names.join(" ");
+}
 
 interface Props {
   profile: UserProfile;
@@ -97,19 +108,32 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const [reopenPictureId, setReopenPictureId] = useState<string | null>(null);
   const [returnPersonId, setReturnPersonId] = useState<string | null>(null);
   const [peopleNav, setPeopleNav] = useState(0);
+  const [eventsNav, setEventsNav] = useState(0);
+  const [albumsNav, setAlbumsNav] = useState(0);
   const [treeFocus, setTreeFocus] = useState<string | null>(null);
+  const leaveGuard = useRef<((go: () => void) => void) | null>(null);
+  const registerLeaveGuard = useCallback((guard: ((go: () => void) => void) | null) => {
+    leaveGuard.current = guard;
+  }, []);
+  const navigate = useCallback((go: () => void) => {
+    const guard = leaveGuard.current;
+    if (guard) guard(go);
+    else go();
+  }, []);
   const { run, busy } = useAction();
   const [mapStyle, setMapStyle] = useState(profile.mapStyle);
   const [chips, setChips] = useState<SearchChip[]>([]);
   const [searchMode, setSearchMode] = useState<ViewMode>("grid");
-  const [albumMode, setAlbumMode] = useState<ViewMode>("grid");
+  const openTab = collectionTabOf(profile.collectionTab);
+  useEffect(() => {
+    dismissPreviews();
+  }, [section, eventsNav, albumsNav, peopleNav]);
   useEffect(() => {
     let cancelled = false;
     void api.viewModes(profile.id).then(
       (modes) => {
         if (cancelled) return;
         if (modes.search) setSearchMode(modes.search);
-        if (modes.album) setAlbumMode(modes.album);
       },
       () => undefined,
     );
@@ -118,8 +142,10 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
     };
   }, [profile.id]);
   const openSearch = (chip: SearchChip) => {
-    setChips((current) => addChip(current, chip));
-    setSection("search");
+    navigate(() => {
+      setChips((current) => addChip(current, chip));
+      setSection("search");
+    });
   };
   const [stripHeight, setStripHeight] = useState(profile.mapStripHeight);
   const chooseMapStyle = (next: MapStyle) => {
@@ -151,7 +177,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
     });
   };
   const { progress } = useImport();
-  const showImport = useCallback(() => setSection("import"), []);
+  const showImport = useCallback(() => navigate(() => setSection("import")), [navigate]);
   const versionDropRef = useRef<((path: string) => void) | null>(null);
   const registerVersionDrop = useCallback((handler: ((path: string) => void) | null) => {
     versionDropRef.current = handler;
@@ -207,9 +233,30 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             initialMode={searchMode}
           />
         );
+      case "events":
+        return (
+          <EventsSection
+            key={eventsNav}
+            profileId={profile.id}
+            libraryPath={libraryPath}
+            mapStyle={mapStyle}
+            onMapStyle={chooseMapStyle}
+            stripHeight={stripHeight}
+            onStripHeight={resizeStrip}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonFromPicture(null);
+              setReturnPersonId(null);
+              setPersonId(id);
+              setSection("people");
+            }}
+            collectionTab={openTab}
+          />
+        );
       case "albums":
         return (
           <AlbumsSection
+            key={albumsNav}
             profileId={profile.id}
             libraryPath={libraryPath}
             mapStyle={mapStyle}
@@ -221,7 +268,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
               setPersonId(id);
               setSection("people");
             }}
-            initialMode={albumMode}
+            collectionTab={openTab}
           />
         );
       case "gallery":
@@ -295,6 +342,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
               setReopenPictureId(pictureId);
               setSection("gallery");
             }}
+            registerLeaveGuard={registerLeaveGuard}
             onClose={() => {
               if (personFromPicture) {
                 const pictureId = personFromPicture;
@@ -322,7 +370,18 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
           />
         );
       case "import":
-        return <ImportSection />;
+        return (
+          <ImportSection
+            libraryPath={libraryPath}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonFromPicture(null);
+              setReturnPersonId(null);
+              setPersonId(id);
+              setSection("people");
+            }}
+          />
+        );
       case "settings":
         return (
           <SettingsSection
@@ -338,66 +397,90 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   };
 
   return (
-    <div className="layout">
-      <nav className="sidebar">
-        <div className="brand">{t("app-name")}</div>
-        {SECTIONS.map((id) => (
-          <button
-            key={id}
-            className={id === section ? "nav-item active" : "nav-item"}
-            onClick={() => {
-              if (id === "people") {
-                showPeopleList();
-                return;
+    <PreviewSizeProvider
+      key={profile.id}
+      profileId={profile.id}
+      initial={{
+        cards: profile.cardSize || 160,
+        people: profile.peopleCardSize || 140,
+        pictures: profile.pictureSize || 180,
+      }}
+    >
+      <div className="layout">
+        <nav className="sidebar">
+          <div className="brand">{t("app-name")}</div>
+          {SECTIONS.map((id) => (
+            <button
+              key={id}
+              className={navClass(id, section)}
+              onClick={() =>
+                navigate(() => {
+                  if (id === "people") {
+                    showPeopleList();
+                    return;
+                  }
+                  if (id === "events") setEventsNav((current) => current + 1);
+                  if (id === "albums") setAlbumsNav((current) => current + 1);
+                  setReturnPersonId(null);
+                  setSection(id);
+                })
               }
-              setReturnPersonId(null);
-              setSection(id);
-            }}
-          >
-            {t(`nav-${id}`)}
-          </button>
-        ))}
-        {progress && (
-          <button className="nav-item import-indicator" onClick={showImport}>
-            {t("import-running-indicator", {
-              processed: progress.processed,
-              total: progress.total,
-            })}
-          </button>
-        )}
-      </nav>
+            >
+              {t(`nav-${id}`)}
+            </button>
+          ))}
+          {progress && (
+            <button className="nav-item import-indicator" onClick={showImport}>
+              {t("import-running-indicator", {
+                processed: progress.processed,
+                total: progress.total,
+              })}
+            </button>
+          )}
+        </nav>
 
-      <div className="main">
-        <header className="header">
-          <h2>{t(section === "search" ? "nav-search" : `nav-${section}`)}</h2>
-          <SearchBox
-            onPick={(suggestion) => openSearch(chipFromSuggestion(suggestion))}
-            onText={(text) => openSearch({ kind: "text", text })}
-          />
-          <button
-            className="profile-button"
-            onClick={switchProfile}
-            disabled={busy}
-            title={t("profile-switch")}
-          >
-            <Avatar name={profile.name} size={22} />
-            <span>{profile.name}</span>
-          </button>
-        </header>
+        <div className="main">
+          <header className="header">
+            <h2>{t(section === "search" ? "nav-search" : `nav-${section}`)}</h2>
+            <SearchBox
+              onPick={(suggestion) => openSearch(chipFromSuggestion(suggestion))}
+              onText={(text) => openSearch({ kind: "text", text })}
+            />
+            <button
+              className="profile-button"
+              onClick={() => navigate(() => void switchProfile())}
+              disabled={busy}
+              title={t("profile-switch")}
+            >
+              <Avatar name={profile.name} size={22} />
+              <span>{profile.name}</span>
+            </button>
+          </header>
 
-        <section
-          className={
-            section === "gallery" || section === "map" || section === "search" || section === "tree"
-              ? "content fill"
-              : "content"
-          }
-        >
-          {renderSection()}
-        </section>
+          <section
+            className={
+              section === "gallery" ||
+              section === "map" ||
+              section === "search" ||
+              section === "tree" ||
+              section === "events" ||
+              section === "albums"
+                ? "content fill"
+                : "content"
+            }
+          >
+            {renderSection()}
+          </section>
+        </div>
+        <ActivityBar />
+
+        {dragging && <div className="drop-overlay">{t("import-drop-overlay")}</div>}
       </div>
-      <ActivityBar />
-
-      {dragging && <div className="drop-overlay">{t("import-drop-overlay")}</div>}
-    </div>
+    </PreviewSizeProvider>
   );
+}
+
+function collectionTabOf(tab: string | undefined): CollectionTab {
+  if (tab === "timeline" || tab === "map" || tab === "people") return tab;
+  return "gallery";
 }

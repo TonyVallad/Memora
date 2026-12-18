@@ -47,9 +47,9 @@ The home screen is the entry point to all the main areas of the app.
 
 ### General layout
 
-- **Left sidebar** for navigation: Home, Gallery, Albums, Map, People, Family Tree, Import, Settings.
+- **Left sidebar** for navigation. Import is the first item, in the accent colour, with a gap before the rest: Home, Gallery, Events, Albums, Map, People, Family Tree, Settings.
 - **Main content area** that changes with the selected section.
-- **Activity bar**: a thin strip along the bottom of the window while a background job is running, with a short description and a progress bar. It covers import, a library check, writing picture files, and face recognition. Writing picture files is saving or deleting a person (every picture they are in), naming a group of faces, or editing one picture or a whole event. If that overlaps a face scan, the file writing is shown until it finishes, then the scan again. The bar stays up until the job finishes, on every screen except the full-screen picture viewer. Choosing People in the sidebar always opens the list of all people, including from Similar faces or Review.
+- **Activity bar**: a thin strip along the bottom of the window while a background job is running, with a short description and a progress bar. It covers import, a library check, writing picture files, and face recognition. Writing picture files is saving or deleting a person (every picture they are in), naming a group of faces, or editing one picture or a whole event. If that overlaps a face scan, the file writing is shown until it finishes, then the scan again. The bar stays up until the job finishes, on every screen except the full-screen picture viewer. Choosing Events, Albums, or People in the sidebar always opens that section's list, even when one item was already open.
 - **Right details panel** (collapsible) when a picture is selected: metadata, tagged people, location mini-map, versions, albums.
 
 ### Picture viewer
@@ -82,7 +82,7 @@ The home screen is the entry point to all the main areas of the app.
 - After import, automatically run face detection and recognition (see People section).
 - Pictures with no date or location can be edited manually (with support for approximate dates such as "circa 1950" or "summer 1972").
 - Pictures are identified by a hash of their **image data**, not the whole file, so writing metadata into a file doesn't make it look like a new picture.
-- **Use existing folder names**: when importing from folders named like `2023-11-15 Tony's Birthday`, Memora reads the date and label from the folder name. The date is used for pictures that have none (common for scans), and the label is offered as the event name.
+- **Use existing folder names**: the copy files each picture by its own date (a day folder, or Undated). The folder name is not applied until you confirm it. Importing a folder suggests an album, an event, or both, using the folder's name. A date in that name (`2023-11-15 Tony's Birthday`) is the suggested event date, and it is also used for pictures that have none. Each subfolder is suggested as its own album, which can be linked to the event created from the main folder. Pictures can be unticked, or added to an album or event that already exists. Confirming a suggestion removes it from the import page. Pictures left out, and pictures that are not in an album or a named event, stay together so another album or event can be made from them. A plain day folder is not yet a named event. Skipping a suggestion drops it without creating anything. The import then continues on its own pages: link versions when any were found, confirm the albums and events, confirm the suggested names, then tag people on the pictures yourself, and finish with a short recap. Those pages are kept until you finish, including if you close the app.
 
 ### Library folder structure
 
@@ -160,7 +160,7 @@ Each **picture** is a group of one or more **versions** of the same image.
 - One version is marked as the **primary version** and shown in the gallery. The original is always kept, and its image data is never overwritten.
 - The picture's id is the group id. It is written into every version file as `memora:PictureId`, with that file's kind, tool and notes (`memora:VersionKind`, `memora:VersionTool`, `memora:VersionNotes`), so versions can be regrouped after sharing or re-importing.
 - Add a new version by dragging a file onto the open picture or choosing "Add version". The file is copied next to the original; a file that is already in the library, or whose image is already there, is refused. The original version cannot be removed on its own, and removing another version deletes only that library file. Deleting the whole picture is a separate action and removes every version (see "Deleting").
-- On import, pictures that look alike (perceptual hash within a small distance) are offered as possible versions. Nothing is linked until you confirm. Linking is only offered when the new picture still has its single original file: that file moves next to the picture you keep.
+- On import, pictures that look alike (perceptual hash within a small distance) are offered as possible versions. Each one is shown large enough to see, without cropping, with its pixel size. You choose which file stays the original. The other can be given a version kind and a name such as "HD"; that name is stored on the version and used as its file-name suffix. Nothing is linked until you confirm. Linking is only offered when the picture that becomes the version still has its single original file: that file moves next to the picture you keep.
 - Face tags, location, date and people are **shared across all versions**. Face boxes are mapped onto each version, even when its size or crop is different.
 
 **Comparison modes**
@@ -196,7 +196,7 @@ Each **picture** is a group of one or more **versions** of the same image.
 A chronological view of pictures, available wherever a set of pictures is shown.
 
 - **Where**: the gallery (every event together), search results, albums and person profiles. Smart albums are not built yet.
-- **Same view switcher everywhere**: every set of pictures can be shown as **Grid**, **Map** or **Timeline**. The chosen view is remembered per place (for example "person profiles open in timeline") in the user profile's UI state.
+- **Same view switcher everywhere**: every set of pictures can be shown as **Grid**, **Map** or **Timeline**. The chosen view is remembered per place (for example "person profiles open in timeline") in the user profile's UI state. A slider on Grid and Timeline changes the thumbnail height. Pictures keep their own width, so they are not cropped to squares. That height is remembered on the profile and shared by the gallery, search, albums, events and person profiles.
 - **Time axis** that zooms from decades down to years, months and days. Zoomed out, it shows how many pictures each period has; zoomed in, it shows thumbnails at their date.
 - **Events** appear as labeled bands over their date, or over the whole range when the event has a start and an end (e.g. "2023-07-01 Holidays in Italy").
 - **Approximate dates** are shown spread over their period (a picture dated "1950s" covers the whole decade, "1972" the whole year) with a distinct style, so they aren't mistaken for exact dates.
@@ -207,13 +207,13 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 **In a person profile**, the timeline also shows:
 
 - **Life events** as markers: birth, marriage, children's births, moves, death (from the person and the family tree), and every event assigned to this person or to a group they belong to. An assigned event is shown even when it has no pictures (a wedding with no photos still appears). Events that do have pictures are shown as well, whether or not this person is tagged in every picture. Markers that come from the family tree, and the age at each picture, arrive with the genealogy tree. Birth and death already stored on the person can be shown before that.
-- The same **face crop / full image toggle** as the profile's picture grid.
+- The same thumbnail size as the profile's picture grid.
 
 **With several people** (for example a search for "Rose AND Paul"), the timeline can optionally show **one lane per person**, to compare their lives side by side.
 
 ### Search functionality
 
-- **Global search bar** with suggestions as you type.
+- **Global search bar** with suggestions as you type. A person suggestion shows that person's photo, and an album suggestion shows its cover.
 - Search by:
   - People ("Grandma Rose", or several people: "Rose AND Paul").
   - Place (city, country, named place).
@@ -226,6 +226,8 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 - Saving a search as a **smart album** is left for later. It is not part of the album list yet.
 
 ### People & face recognition
+
+- **People list**: each person is a square face preview with the name underneath. A slider at the top right changes that size. It is remembered on its own, separately from the album and event previews. The list, suggestions, similar faces, single faces and groups are tabs, with a small gap above the cards. The line under the tabs runs to the right edge of the page. When a tab needs attention, its name shows the count in parentheses and an orange dot. Suggestions are names to check. Similar faces are groups of unnamed faces that look alike. Single faces are unnamed faces that are not in such a group. The home screen keeps its attention banner. Hovering a face on Suggestions, Similar faces or Single faces shows the whole picture, with that face marked. Suggestions and Single faces use the same row: the face, the suggested profile photo, the name, a check, a red cross, and Tag manually. Hovering that profile photo shows it larger. New person is a button on the right of the People tab, in the accent colour: a person icon with a plus.
 
 **Detection & recognition**
 
@@ -241,11 +243,11 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 **Tagging UI**
 
-- In the viewer, a face outline fades in as the pointer gets close and fades out as it moves away. The name stays centred under the box until names are hidden. Boxes found on one version are shown on the others once the versions are aligned.
-- The people panel lists who is tagged in the open picture and can search that picture for faces again. The detection score (default 0.8, from 0.3 to 0.95) is a library setting: a lower score keeps more detections.
+- In the viewer, a face outline fades in as the pointer gets close and fades out as it moves away. A confirmed name stays centred under the box until names are hidden. A suggestion uses that same place, in orange and followed by a question mark, until it is confirmed. Clicking the picture outside a face closes the name card. Boxes found on one version are shown on the others once the versions are aligned.
+- The people panel lists who is tagged in the open picture as a square photo with the name underneath. Hovering one highlights that person's face on the picture. Faces that are not tagged yet are listed below, under their own heading. A suggestion there is shown in orange with a question mark, and confirming it tags that face. Tag opens the name fields for a face that still needs a name. Find faces again sits at the top of the panel. Detection sensitivity (default 0.8, from 0.3 to 0.95) opens from the settings icon beside that button: a lower score keeps more detections. Tagging someone starts a background match of unnamed faces against people who are already tagged, so other pictures can gain a suggestion without being scanned again. A face that already has a suggestion keeps it.
 - Clicking a **name** opens the person's profile.
 - Clicking an **unnamed face** opens a white card with three fields: nickname, given name, then family name. The card sits under the face. If it would be cut off, it moves to the side of the face, then above it, and is kept fully inside the picture. There is no separate name field: the name stored in the picture is the given name and family name. Each field suggests existing people as you type and searches only that field. The suggestion list opens beside the card, so the other fields stay visible. Choosing a suggestion tags that person immediately. Save is for a name you type. A name that is still stored as one string matches its first word as the given name and its last word as the family name. Each suggestion shows that person's face crop and the name as one phrase: `Given name Family name (Nickname)`, with the nickname in bold, or `Given name Family name` when they have no nickname. The same phrase is used everywhere a person is shown.
-- Batch review screen: grid of unconfirmed suggestions to accept/reject quickly.
+- Batch review screen: each suggestion is a row. The name opens that person's profile. A check confirms it, a red cross rejects it, and Tag manually opens the name fields. Nothing in the row is pushed to the right edge. Opening the screen matches faces that are already detected, but not yet named, against people you have tagged. The activity bar shows that match, and the list refreshes when it finishes.
 - Tags can be changed (assign the face to someone else) or removed at any time. Changes are written to the picture files.
 
 **Privacy**
@@ -257,14 +259,16 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 Opened by clicking a person's name anywhere in the app (viewer, search, tree, people list).
 
 - The profile fills the width of the main area. The sidebar stays where it is.
-- **Header**: the chosen face crop and, centered under it, the name as `Given name Family name (Nickname)` with the nickname in bold (or `Given name Family name` when there is no nickname). A close button in the top right returns to the list of people, or to the picture the profile was opened from. The unnamed-face notices are not shown on a profile.
+- **Header**: the chosen face crop and, centered under it, the name as `Given name Family name (Nickname)` with the nickname in bold (or `Given name Family name` when there is no nickname). A back arrow returns to the list of people, or to the picture the profile was opened from. The unnamed-face notices are not shown on a profile.
 - **Tabs**:
-  - **Gallery** (first): every picture they are tagged in, across the full width of the profile. Face crops by default, with a toggle for the whole picture. Clicking a picture opens it in the viewer, and closing the viewer returns to the profile. An edit button on the profile photo switches the gallery to choosing mode: click a picture to use it there. If none has been chosen, the first crop is shown.
+  - **Gallery** (first): every picture they are tagged in, one tile per picture, showing the whole photo at a shared height. Hovering a picture shows it larger, with that person's face marked. Clicking a picture opens it in the viewer, and closing the viewer returns to the profile. An edit button on the profile photo switches the gallery to choosing mode, which shows only the face crops: click one to use it as the profile photo. If none has been chosen, the first crop is shown in the header.
   - **Information**: given name, family name, maiden name and nicknames in two columns, then gender. Birth and death are shown as dates (with the place when there is one), each with a button that opens the year, month, day and place fields. Notes, and "This is me". Saving writes the details and updates the picture files.
+  - **Genealogy tree**: the cropped tree fills the page. Family links, and the button that opens the full tree, sit to its right. Places lived stay on Information.
   - **People**: others confirmed in the same pictures, each with their face, the same name format, and how many pictures they share (for example `Anthony Vallad (Tony) (3)`).
 - **Lifespan** (e.g. 1921 – 1998) once birth and death are known.
 - **Relationship to me**: e.g. "Your great-grandfather (paternal side)". Calculated from the family links and hidden if "me" isn't set, or if the two people are not connected.
 - **"This is me" button**: sets this person as "me" (or removes it if they already are).
+- Leaving the profile with edits that are not saved yet asks whether to save them. The same question appears for the back arrow, opening another person or picture, and choosing another section. You can save, leave without saving, or stay.
 - **Information recorded**:
   - First name(s), last name, maiden name, nicknames.
   - Gender.
@@ -273,11 +277,10 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Occupation(s), places lived.
   - Biography / notes, stories, documents.
   - Custom fields.
-- **Cropped genealogy tree**: a small tree centered on the person (parents, partner(s), children, siblings, optionally grandparents). Clicking someone in it opens their profile; a button opens the full tree centered on this person.
+- **Cropped genealogy tree**: its own profile tab, named Genealogy tree. The tree fills that page. Family links sit to its right, and a button there opens the full tree centered on this person. Clicking a name in the tree opens their profile. Clicking a photo selects that person, the same as the Show list, and centers the tree on them. Couples meet on a bar, and their children hang from one rail under it. A round icon above or below a person hides or shows those links. Years are shown as `YYYY - YYYY`, or `YYYY - Present` when the person is living, with the current age or the age at death underneath. On the profile's People tab, the photo or the shared-picture count shows pictures of both people; the name still opens the other profile.
 - **Pictures of this person**:
-  - Grid of every picture they are tagged in.
-  - **Default: cropped to their face**, giving a "face timeline" view.
-  - **Toggle** to show the full images instead of the face crops.
+  - Grid of every picture they are tagged in, showing the whole photo.
+  - Choosing a new profile photo shows only the face crops.
   - Sort by date (oldest/newest), filter by album, other people present, place.
   - Option to see "pictures with this person AND someone else".
 - **Map of this person's pictures**: all locations where pictures they appear in were taken, with the same pin/cluster behavior as the main map.
@@ -291,15 +294,15 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - When "me" isn't set, the tree and profiles still work but no "relationship to me" labels are shown.
   - "Me" is a setting of each **user profile**, not part of the shared data, so each person using Memora (on the same computer or another install) sees relationships from their own point of view.
 - **Building the tree from scratch**: since there is no existing genealogy data, adding people must be fast:
-  - A **+** on every tree node opens a menu: parent, partner, child, sibling, and “this is me”. Choosing a relative opens an editor on the right of the graph (the same kind of side panel as picture details). On a profile’s cropped tree the editor sits under the graph.
+  - A **+** on every tree node opens a menu: parent, partner, child, sibling, and “this is me”. Choosing a relative opens an editor on the right of the graph (the same kind of side panel as picture details).
   - Create a person directly from an unknown face in a picture, then place them in the tree.
   - Partial data is fine (unknown birth date, first name only, approximate dates).
-- Relationship types: parent/child, partner/spouse (with marriage/divorce dates), siblings and half-siblings, adoptive and step relations. A parent link runs from parent to child. Partners and siblings are stored once for the pair. Siblings are also inferred when two people share a parent. A new link that would make someone their own ancestor is refused. Friends can stay out of the tree.
-- Node display: the person’s profile picture (a face crop), name, and years. Years are `YYYY` when only a birth year is known, and `YYYY - YYYY` when both birth and death are known. Click the name to open the profile. The graph fills the Family Tree page; zoom controls sit on the graph, and the relationship calculator is a single row under it.
+- Relationship types: parent/child, partner/spouse, siblings and half-siblings, adoptive and step relations. A parent link runs from parent to child. Partners and siblings are stored once for the pair. Siblings are also inferred when two people share a parent. A couple can be a marriage, a French PACS, or partners with no official union. When a union is set, the bar between them shows an icon and the year; a couple with no official union has no icon. Click that mark to change it. A new link that would make someone their own ancestor is refused. Friends can stay out of the tree.
+- Node display: the person’s profile picture (a face crop), name, a small mark for gender when it is known, and years. There is no box around the person. Years are `YYYY` when only a birth year is known, and `YYYY - YYYY` when both birth and death are known. Click the name to open the profile. Click the photo to center the tree on that person. Dragging the tree does not select the names. Adding someone uses a given name and a family name, with suggestions as you type, and a short list of people already linked in this family. The graph fills the Family Tree page; zoom controls sit on the graph, and the relationship calculator is a single row under it.
 - **Views**:
   - Ancestors (pedigree) view.
   - Descendants view.
-  - Full family / hourglass view centered on any person.
+  - Full family / hourglass view centered on any person. It also shows that person's siblings, nieces and nephews, and their parents' siblings (aunts and uncles) with those siblings' children (first cousins), plus partners. It does not add those cousins' children, or siblings of grandparents. Ancestors and descendants stay on that one line. Each family is given enough width that its children hang from their own rail, clear of the next family.
 - **"Who is in this picture?" view**: from a picture, open a tree that highlights only the people tagged in it plus the links that connect them (and connect them to "me"), with each person's relationship to me shown (e.g. "Your aunt", "Your 2nd cousin once removed").
 - **Relationship calculator**: pick two people and see how they are related, with the path shown in the tree.
 - People who appear in photos but aren't related (friends, neighbors) can exist without being placed in the tree.
@@ -310,6 +313,8 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 **Events**
 
 - An event groups pictures that belong together in time (a day, a trip, a wedding, a birthday). On disk it is still one folder, named after its start date.
+- **Events screen**: named events only, newest first, grouped by year (a decade stands as its own group). A folder that is only a date stays in the gallery timeline. Undated named events come first. Each event is a square cover with the name underneath. The cover is the latest picture, unless another picture was chosen. A slider at the top right changes that size; albums use the same size, and it is remembered on the profile. A back arrow returns to the list. Opening one shows a square cover with the name, the number of pictures, description and dates, then Gallery, Timeline, Map and People. People uses the same square photos as the viewer, with the name underneath and how many times that person is tagged here, and lists faces that are not tagged yet so they can be named from the album or event. Settings and Select pictures sit on the same bar. Selecting pictures can set the cover, move them to another event, put them in an album, take them out of this event (they go back to the folder for their own date), or delete them from the library.
+- Opening an album or an event starts on Gallery. Settings can change that to Timeline, Map, or People. In the gallery, hovering a picture shows it larger, without face boxes. A Names button on that bar adds the tagged names under the larger picture. On People, the photo or the tag count shows the pictures in this album or event where that person is tagged. The name still opens their profile. Faces that are not tagged yet use the same confirm row as Suggestions.
 - Its date is a single date or a range. Pictures inside it keep their own dates.
 - It can have a location, set from the event editor by searching for a place. Pictures that already have their own location keep it. Pictures with no location are shown there on the map, and that point is not written into their files.
 - An event can be assigned to any number of people and any number of people groups. Assigning a group includes everyone in that group.
@@ -327,6 +332,9 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 - An album can be linked to an event. Several albums can be linked to the same event, so each person's pictures of that event stay separate: for one wedding, "My pictures", "Seb's pictures" and "Professional photographer's pictures" are different albums of that wedding. Opening the event shows those albums separately.
 - An album can also include whole events (every picture of those events) and individual pictures, when it is a collection rather than one person's pictures of a single event.
 - A picture can belong to any number of albums, or to none. It still lives in one event folder. Putting a picture in an album does not move the file.
+- The album list is the same kind of grid: a square cover with the name underneath, at the size shared with the event list. A back arrow returns to that list.
+- An album can have a short description and a cover, stored on the album. The cover is the latest picture until another one is chosen. Opening an album uses the same layout as opening an event: a square cover, the name, the number of pictures, description and dates when a linked event has them, then Gallery, Timeline, Map and People. Select pictures can set the cover, add the pictures to another album, move them to an event, remove them from this album, or delete them from the library. Removing a picture from an album leaves the file where it is. A picture that is here only because a whole event is included stays until that event is removed in settings.
+- An album and an event can each have a short description, stored with them and not written into the picture files.
 - An album can have a location, stored on the album. It never replaces a location already on a picture or on that picture's event. On the map it is used only for a picture that has no location of its own and whose event has none. If several albums could place that picture, the oldest album (the one created first) wins.
 - Manual albums and smart albums (saved searches) can be shown as a grid, a map or a timeline.
 - Free-form tags/keywords.
@@ -343,7 +351,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 
 Several people can use Memora on the same computer, each with their own **user profile**. All profiles share the **same library**: pictures, versions, people, face tags, people groups, family tree, albums and events are common to everyone.
 
-- **Per-profile settings**: "me" person, language, theme (light/dark), and UI state (last opened section, map position, gallery sort and filters).
+- **Per-profile settings**: "me" person, language, theme (light/dark), which tab an album or event opens on (Gallery by default), and UI state (last opened section, map position, gallery sort and filters).
 - **Choosing a profile**: at launch, a profile picker lists the profiles (name + avatar). If there is only one profile, it opens directly. The last used profile is preselected.
 - **Switching profile** at any time from the header, without restarting the app.
 - **Managing profiles**: create, rename, change avatar (can be a face crop of the person set as "me"), delete. Deleting a profile only removes its personal settings, never library data.
@@ -368,6 +376,7 @@ Each household has its own install and library (possibly used by several user pr
 - Language: English, French, Spanish, Italian.
 - Theme: light / dark.
 - Profile name and avatar.
+- Preview sizes: album and event cards, people cards, and gallery and timeline thumbnails.
 
 **Library settings** (shared by all profiles):
 
@@ -381,7 +390,7 @@ Each household has its own install and library (possibly used by several user pr
 
 ## Technical design
 
-Decisions, technology choices and the data model are in [ARCHITECTURE.md](ARCHITECTURE.md). The order of implementation is in [ROADMAP.md](ROADMAP.md).
+Decisions, technology choices and the data model are in [ARCHITECTURE.md](ARCHITECTURE.md). The order of implementation, including ideas for later, is in [ROADMAP.md](ROADMAP.md). Shipped changes are listed in [CHANGELOG.md](../CHANGELOG.md).
 
 ## Open questions
 

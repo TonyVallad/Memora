@@ -139,15 +139,22 @@ pub async fn add_version(
     .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LinkVersionRequest {
+    picture_id: Uuid,
+    other_id: Uuid,
+    kind: VersionKind,
+    name: Option<String>,
+    make_primary: bool,
+}
+
 #[tauri::command]
 pub async fn link_near_duplicate(
     state: State<'_, AppState>,
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
-    picture_id: Uuid,
-    other_id: Uuid,
-    kind: VersionKind,
-    make_primary: bool,
+    request: LinkVersionRequest,
 ) -> CommandResult<memora_core::catalog::VersionInfo> {
     let access = prepare(&state, &imports, &rescans)?;
     run_blocking(access, move |a| {
@@ -155,10 +162,13 @@ pub async fn link_near_duplicate(
             &a.root,
             &a.thumbnails_dir,
             &mut a.conn,
-            picture_id,
-            other_id,
-            kind,
-            make_primary,
+            request.picture_id,
+            request.other_id,
+            versions::VersionPlacement {
+                kind: request.kind,
+                name: request.name.as_deref(),
+                make_primary: request.make_primary,
+            },
         )
     })
     .await

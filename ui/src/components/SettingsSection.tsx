@@ -4,6 +4,7 @@ import {
   api,
   LANGUAGES,
   METADATA_WRITING_MODES,
+  type CollectionTab,
   type KeywordCount,
   type Language,
   type MetadataWriting,
@@ -302,6 +303,25 @@ function PersonalSettings({
               {LANGUAGE_NAMES[lang]}
             </option>
           ))}
+        </select>
+      </label>
+
+      <label className="field">
+        <span>{t("settings-open-tab")}</span>
+        <select
+          value={profile.collectionTab ?? "gallery"}
+          onChange={(e) =>
+            run(async () => {
+              await api.setCollectionTab(profile.id, e.target.value as CollectionTab);
+              await onChanged();
+            })
+          }
+          disabled={busy}
+        >
+          <option value="gallery">{t("nav-gallery")}</option>
+          <option value="timeline">{t("view-timeline")}</option>
+          <option value="map">{t("nav-map")}</option>
+          <option value="people">{t("nav-people")}</option>
         </select>
       </label>
 

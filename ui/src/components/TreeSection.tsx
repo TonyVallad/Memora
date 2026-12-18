@@ -127,6 +127,7 @@ export function TreeSection({ profileId, focusId, onOpenPerson }: Props) {
           people={people}
           layout="fill"
           onOpenPerson={onOpenPerson}
+          onFocusPerson={setPicked}
           onChanged={reload}
         />
       )}

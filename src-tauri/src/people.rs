@@ -135,6 +135,20 @@ pub fn set_me(
 }
 
 #[tauri::command]
+pub fn untagged_faces(
+    state: State<'_, AppState>,
+    event_id: Option<Uuid>,
+    album_id: Option<Uuid>,
+) -> CommandResult<Vec<FaceView>> {
+    let inner = state.lock();
+    Ok(people::untagged_faces(
+        inner.library()?.conn(),
+        event_id,
+        album_id,
+    )?)
+}
+
+#[tauri::command]
 pub fn picture_faces(state: State<'_, AppState>, picture_id: Uuid) -> CommandResult<Vec<FaceView>> {
     let inner = state.lock();
     Ok(people::faces_for_picture(
@@ -257,6 +271,13 @@ pub async fn name_faces(
 pub fn review_faces(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<FaceView>>> {
     let inner = state.lock();
     let faces = people::review(inner.library()?.conn())?;
+    with_thumbs(&inner, faces)
+}
+
+#[tauri::command]
+pub fn alone_faces(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<FaceView>>> {
+    let inner = state.lock();
+    let faces = people::alone_faces(inner.library()?.conn())?;
     with_thumbs(&inner, faces)
 }
 

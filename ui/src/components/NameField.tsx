@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 
 import { createPortal } from "react-dom";
 
 import { api, type PersonSummary } from "../api";
+import { useImport } from "../import/ImportProvider";
 import { personMatches, type NamePart } from "../personLabel";
 import { FaceCrop } from "./FaceCrop";
 import { PersonName } from "./PersonName";
 
 /** People already in the library, for name suggestions. */
 export function usePeople(): { people: PersonSummary[]; thumbnailsDir: string } {
+  const { libraryVersion } = useImport();
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [thumbnailsDir, setThumbnailsDir] = useState("");
   useEffect(() => {
@@ -23,7 +25,7 @@ export function usePeople(): { people: PersonSummary[]; thumbnailsDir: string } 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [libraryVersion]);
   return { people, thumbnailsDir };
 }
 

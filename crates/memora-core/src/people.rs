@@ -123,6 +123,10 @@ pub struct PersonDraft {
 pub struct Attention {
     pub unknown: u32,
     pub suggested: u32,
+    /// Groups of similar unnamed faces. A face on its own is not a group.
+    pub clusters: u32,
+    /// Unnamed faces that are not in one of those groups.
+    pub alone: u32,
 }
 
 pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
@@ -339,6 +343,51 @@ pub fn set_me(conn: &Connection, profile_id: Uuid, person_id: Option<Uuid>) -> R
     }
     tracing::info!(%profile_id, ?person_id, "profile me person changed");
     Ok(())
+}
+
+/// Faces in one event, or one album, that nobody has confirmed yet.
+/// An album includes pictures added directly and pictures in a linked event.
+/// When both ids are set, the event is used.
+pub fn untagged_faces(
+    conn: &Connection,
+    event_id: Option<Uuid>,
+    album_id: Option<Uuid>,
+) -> Result<Vec<FaceView>> {
+    let (filter, id) = match (event_id, album_id) {
+        (Some(id), _) => ("p.event_id = ?1", id),
+        (None, Some(id)) => (
+            "(EXISTS (SELECT 1 FROM album_picture ap
+                       WHERE ap.album_id = ?1 AND ap.picture_id = p.id)
+              OR EXISTS (SELECT 1 FROM album_event ae
+                          WHERE ae.album_id = ?1 AND ae.event_id = p.event_id))",
+            id,
+        ),
+        (None, None) => return Ok(Vec::new()),
+    };
+    let sql = format!(
+        "SELECT f.id, f.picture_id, f.version_id, f.x, f.y, f.width, f.height, f.status,
+                f.person_id, pe.display_name, f.confidence
+         FROM face f
+         JOIN picture p ON p.id = f.picture_id
+         LEFT JOIN person pe ON pe.id = f.person_id
+         WHERE f.status != 'confirmed' AND {filter}
+         ORDER BY p.sort_key IS NULL, p.sort_key, f.y, f.x"
+    );
+    let mut statement = conn.prepare(&sql)?;
+    let rows = statement.query_map(params![id.to_string()], face_view_row)?;
+    let mut faces = Vec::new();
+    for row in rows {
+        let mut face = row?;
+        face.candidates = candidates(conn, face.id)?;
+        faces.push(face);
+    }
+    tracing::debug!(
+        count = faces.len(),
+        ?event_id,
+        ?album_id,
+        "untagged faces in a collection"
+    );
+    Ok(faces)
 }
 
 pub fn faces_for_picture(conn: &Connection, picture_id: Uuid) -> Result<Vec<FaceView>> {
@@ -625,13 +674,96 @@ pub fn unscanned_count(conn: &Connection) -> Result<u32> {
     Ok(count as u32)
 }
 
+/// Matches unnamed faces to people who are already tagged. Returns how many became suggestions.
+pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) -> Result<u32> {
+    let threshold = settings::face_match_threshold(conn)?;
+    let known = confirmed_embeddings(conn)?;
+    let rejected = rejection_embeddings(conn)?;
+    let unknown = unknown_embeddings(conn)?;
+    let total = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
+    let people = known
+        .iter()
+        .map(|(id, _)| *id)
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    tracing::info!(
+        faces = total,
+        people,
+        threshold,
+        model_recognizer = "sface-2021dec",
+        "matching unnamed faces to known people"
+    );
+    report(0, total);
+    let mut suggested = 0u32;
+    for (index, (face_id, embedding)) in unknown.into_iter().enumerate() {
+        let ranked = group::rank(&embedding, &known, &rejected, CANDIDATES);
+        if let Some(best) = ranked
+            .first()
+            .filter(|item| item.score >= threshold)
+            .cloned()
+        {
+            let changed = conn.execute(
+                "UPDATE face SET person_id = ?2, status = 'suggested', confidence = ?3
+                 WHERE id = ?1 AND status = 'unknown'",
+                params![face_id.to_string(), best.person_id.to_string(), best.score],
+            )?;
+            if changed == 1 {
+                conn.execute(
+                    "DELETE FROM face_candidate WHERE face_id = ?1",
+                    params![face_id.to_string()],
+                )?;
+                for item in &ranked {
+                    conn.execute(
+                        "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
+                        params![face_id.to_string(), item.person_id.to_string(), item.score],
+                    )?;
+                }
+                suggested += 1;
+            }
+        }
+        report(u32::try_from(index + 1).unwrap_or(total), total);
+    }
+    tracing::info!(suggested, "known-face match finished");
+    Ok(suggested)
+}
+
 pub fn attention(conn: &Connection) -> Result<Attention> {
     let (unknown, suggested) = conn.query_row(
         "SELECT COALESCE(SUM(status = 'unknown'), 0), COALESCE(SUM(status = 'suggested'), 0) FROM face",
         [],
         |row| Ok((row.get::<_, i64>(0)? as u32, row.get::<_, i64>(1)? as u32)),
     )?;
-    Ok(Attention { unknown, suggested })
+    let groups = unknown_groups(conn)?;
+    let grouped = groups.iter().map(|group| group.len() as u32).sum::<u32>();
+    Ok(Attention {
+        unknown,
+        suggested,
+        clusters: u32::try_from(groups.len()).unwrap_or(u32::MAX),
+        alone: unknown.saturating_sub(grouped),
+    })
+}
+
+/// Unnamed faces that are not part of a group of similar faces.
+pub fn alone_faces(conn: &Connection) -> Result<Vec<FaceView>> {
+    let mut in_group = std::collections::HashSet::new();
+    for group in unknown_groups(conn)? {
+        for face in group {
+            in_group.insert(face.id);
+        }
+    }
+    let mut statement =
+        conn.prepare("SELECT id FROM face WHERE status = 'unknown' ORDER BY created_at, id")?;
+    let ids = statement.query_map([], |row| uuid_cell(row, 0))?;
+    let mut faces = Vec::new();
+    for id in ids {
+        let id = id?;
+        if in_group.contains(&id) {
+            continue;
+        }
+        faces.push(face_view(conn, id)?);
+    }
+    tracing::debug!(count = faces.len(), "single unnamed faces");
+    Ok(faces)
 }
 
 pub(crate) struct StoredFace<'a> {
@@ -1371,6 +1503,40 @@ mod tests {
         ensure_profile_face(&conn, alice, id(22)).unwrap();
         let summary = load_summary(&conn, alice).unwrap().unwrap();
         assert_eq!(summary.avatar.unwrap().id, id(20));
+
+        let untagged = untagged_faces(&conn, Some(event), None).unwrap();
+        assert_eq!(untagged.len(), 1);
+        assert_eq!(untagged[0].status, "suggested");
+        assert!(untagged_faces(&conn, None, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn single_unnamed_faces_are_counted_apart_from_groups() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let picture = id(10);
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+        let person = id(2);
+        insert_person(&conn, person, "Ada");
+        insert_face(&conn, id(20), picture, person, "unknown");
+        insert_face(&conn, id(21), picture, person, "unknown");
+        insert_face(&conn, id(22), picture, person, "suggested");
+
+        let attention = attention(&conn).unwrap();
+        assert_eq!(attention.unknown, 2);
+        assert_eq!(attention.suggested, 1);
+        assert_eq!(attention.clusters, 0);
+        assert_eq!(attention.alone, 2);
+        assert_eq!(alone_faces(&conn).unwrap().len(), 2);
     }
 
     #[test]
@@ -1427,5 +1593,98 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept.display_name, "Grandma");
+    }
+
+    #[test]
+    fn unnamed_faces_match_people_who_are_already_tagged() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let known_picture = id(10);
+        let open_picture = id(11);
+        for picture in [known_picture, open_picture] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        let known = embedding(1.0, 0.0);
+        let same = embedding(1.0, 0.0);
+        let different = embedding(0.0, 1.0);
+        insert_embedded_face(
+            &conn,
+            id(20),
+            known_picture,
+            Some(alice),
+            "confirmed",
+            &known,
+        );
+        insert_embedded_face(&conn, id(21), open_picture, None, "unknown", &same);
+        insert_embedded_face(&conn, id(22), open_picture, None, "unknown", &different);
+
+        let suggested = match_known_faces(&conn, |_, _| {}).unwrap();
+
+        assert_eq!(suggested, 1);
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(21).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "suggested");
+        let other: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(22).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(other, "unknown");
+    }
+
+    fn embedding(first: f32, second: f32) -> Vec<f32> {
+        let mut values = vec![0.0; 128];
+        values[0] = first;
+        values[1] = second;
+        values
+    }
+
+    fn insert_embedded_face(
+        conn: &Connection,
+        face: Uuid,
+        picture: Uuid,
+        person: Option<Uuid>,
+        status: &str,
+        embedding: &[f32],
+    ) {
+        let version = Uuid::new_v4();
+        conn.execute(
+            "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash,
+             file_hash, file_size, created_at) VALUES (?1, ?2, ?3, 'original', 1, 'jpeg', ?3, 'f', 1, 0)",
+            params![version.to_string(), picture.to_string(), version.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO face (id, picture_id, version_id, x, y, width, height, embedding,
+             person_id, status, source, created_at)
+             VALUES (?1, ?2, ?3, 0.1, 0.1, 0.2, 0.2, ?4, ?5, ?6, 'detected', 0)",
+            params![
+                face.to_string(),
+                picture.to_string(),
+                version.to_string(),
+                pack_embedding(embedding),
+                person.map(|id| id.to_string()),
+                status,
+            ],
+        )
+        .unwrap();
     }
 }

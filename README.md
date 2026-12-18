@@ -20,13 +20,14 @@ pnpm dev
 
 ## Status
 
-Early design phase. See the [roadmap](docs/ROADMAP.md).
+Early design phase. See the [roadmap](docs/ROADMAP.md) for what is next, and the [changelog](CHANGELOG.md) for what has shipped.
 
 ## Documentation
 
 - [Product specification](docs/SPEC.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Changelog](CHANGELOG.md)
 - [Agent guidelines](AGENTS.md)
 
 ## License

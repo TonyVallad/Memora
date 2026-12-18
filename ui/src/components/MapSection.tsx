@@ -65,6 +65,7 @@ interface Props {
   onOpenPerson: (id: string) => void;
   embedded?: boolean;
   albumId?: string | null;
+  eventId?: string | null;
   place?: string | null;
   matchAllPeople?: boolean;
   untaggedFaces?: boolean;
@@ -87,6 +88,7 @@ export function MapView({
   onOpenPerson,
   embedded = false,
   albumId = null,
+  eventId = null,
   place = null,
   matchAllPeople = false,
   untaggedFaces = false,
@@ -247,6 +249,7 @@ export function MapView({
       yearTo: forcedYears?.to ?? yearTo,
       includeUndated: forcedYears ? false : includeUndated,
       albumId,
+      eventId,
       place,
       matchAllPeople,
       untaggedFaces,
@@ -262,6 +265,7 @@ export function MapView({
       filter.yearTo ?? "",
       includeUndated,
       albumId ?? "",
+      eventId ?? "",
       place ?? "",
       matchAllPeople,
       untaggedFaces,
@@ -325,6 +329,7 @@ export function MapView({
     includeUndated,
     libraryVersion,
     albumId,
+    eventId,
     place,
     matchAllPeople,
     untaggedFaces,

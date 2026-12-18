@@ -57,7 +57,7 @@ export function ActivityBar() {
   if (faces.progress) {
     return (
       <Bar
-        label={t("face-scan-running", {
+        label={t(faces.progress.kind === "match" ? "face-match-running" : "face-scan-running", {
           processed: faces.progress.processed,
           total: faces.progress.total,
         })}

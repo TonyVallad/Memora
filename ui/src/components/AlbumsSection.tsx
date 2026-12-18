@@ -9,19 +9,18 @@ import {
   type LocationPrecision,
   type MapStyle,
   type PlaceHit,
+  type CollectionTab,
   type SearchHit,
-  type ViewMode,
 } from "../api";
-import { useT } from "../i18n";
+import { formatPartialDate } from "../dates";
+import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
+import { cardStyle, SizeSlider, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
+import { CollectionView } from "./CollectionView";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
-import { MapView } from "./MapSection";
 import { Thumbnail } from "./Thumbnail";
-import { TimelineView } from "./TimelineView";
-import { Viewer } from "./Viewer";
-import { rememberView, ViewModeBar } from "./ViewModeBar";
 
 const PRECISIONS: LocationPrecision[] = ["exact", "city", "region", "country"];
 
@@ -34,81 +33,93 @@ interface Props {
   onStripHeight: (height: number, commit: boolean) => void;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string) => void;
-  initialMode: ViewMode;
+  collectionTab: CollectionTab;
 }
 
 export function AlbumsSection(props: Props) {
   const t = useT();
+  const { cards } = usePreviewSizes();
   const { libraryVersion, refresh } = useImport();
   const [albums, setAlbums] = useState<AlbumSummary[]>([]);
+  const [dir, setDir] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [name, setName] = useState("");
   const { run, error, busy } = useAction();
 
   useEffect(() => {
-    void run(async () => setAlbums(await api.listAlbums()));
+    let cancelled = false;
+    void run(async () => {
+      const [listed, gallery] = await Promise.all([api.listAlbums(), api.getGallery()]);
+      if (cancelled) return;
+      setAlbums(listed);
+      setDir(gallery.thumbnailsDir);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [run, libraryVersion]);
 
+  if (selected) {
+    return <AlbumPage albumId={selected} onBack={() => setSelected(null)} {...props} />;
+  }
+
   return (
-    <div className="albums">
-      <form
-        className="row"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const trimmed = name.trim();
-          if (!trimmed) return;
-          void run(async () => {
-            const created = await api.createAlbum(trimmed);
-            setName("");
-            setSelected(created.id);
-            refresh();
-          });
-        }}
-      >
-        <input
-          value={name}
-          placeholder={t("album-name")}
-          aria-label={t("album-name")}
-          onChange={(event) => setName(event.target.value)}
-        />
-        <button className="primary" disabled={busy || name.trim().length === 0}>
-          {t("album-create")}
-        </button>
-      </form>
+    <div className="collection-page">
+      <div className="page-tools">
+        <form
+          className="row"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmed = name.trim();
+            if (!trimmed) return;
+            void run(async () => {
+              const created = await api.createAlbum(trimmed);
+              setName("");
+              setSelected(created.id);
+              refresh();
+            });
+          }}
+        >
+          <input
+            value={name}
+            placeholder={t("album-name")}
+            aria-label={t("album-name")}
+            onChange={(event) => setName(event.target.value)}
+          />
+          <button className="primary" disabled={busy || name.trim().length === 0}>
+            {t("album-create")}
+          </button>
+        </form>
+        <SizeSlider kind="cards" />
+      </div>
       <ErrorText error={error} />
       {albums.length === 0 ? (
         <p className="muted">{t("album-empty")}</p>
       ) : (
-        <ul className="album-list">
+        <div className="card-grid" style={cardStyle(cards)}>
           {albums.map((album) => (
-            <li key={album.id}>
-              <button
-                type="button"
-                className={album.id === selected ? "primary" : ""}
-                onClick={() => setSelected(album.id)}
-              >
-                {album.name}
-                <span className="muted"> {t("picture-count", { count: album.pictureCount })}</span>
-              </button>
-            </li>
+            <button
+              key={album.id}
+              type="button"
+              className="preview-card"
+              onClick={() => setSelected(album.id)}
+            >
+              <span className="preview-frame">
+                {album.cover && <Thumbnail picture={album.cover} thumbnailsDir={dir} />}
+              </span>
+              <span>{album.name}</span>
+              <span className="muted">{t("picture-count", { count: album.pictureCount })}</span>
+            </button>
           ))}
-        </ul>
-      )}
-      {selected && (
-        <AlbumEditor
-          key={selected}
-          albumId={selected}
-          onDeleted={() => setSelected(null)}
-          {...props}
-        />
+        </div>
       )}
     </div>
   );
 }
 
-function AlbumEditor({
+function AlbumPage({
   albumId,
-  onDeleted,
+  onBack,
   profileId,
   libraryPath,
   mapStyle,
@@ -117,45 +128,130 @@ function AlbumEditor({
   onStripHeight,
   registerVersionDrop,
   onOpenPerson,
-  initialMode,
-}: Props & { albumId: string; onDeleted: () => void }) {
+  collectionTab,
+}: Props & { albumId: string; onBack: () => void }) {
   const t = useT();
+  const language = useLanguage();
   const { refresh, libraryVersion } = useImport();
   const [album, setAlbum] = useState<AlbumDetails | null>(null);
   const [events, setEvents] = useState<GalleryEvent[]>([]);
+  const [albums, setAlbums] = useState<AlbumSummary[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [dir, setDir] = useState("");
   const [names, setNames] = useState<Record<string, string>>({});
-  const [mode, setMode] = useState<ViewMode>(initialMode);
-  const [name, setName] = useState("");
-  const [preview, setPreview] = useState<DeletePreview | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
-  const { run, error, busy } = useAction();
+  const { run, error } = useAction();
 
   useEffect(() => {
+    let cancelled = false;
     void run(async () => {
-      const [loaded, gallery, found, people] = await Promise.all([
+      const [loaded, gallery, found, people, listed] = await Promise.all([
         api.getAlbum(albumId),
         api.getGallery(),
         api.searchPictures({ people: [], matchAllPeople: false, albumId }),
         api.listPeople(),
+        api.listAlbums(),
       ]);
+      if (cancelled) return;
       setAlbum(loaded);
-      setName(loaded.name);
       setEvents(gallery.events);
       setHits(found.hits);
       setDir(found.thumbnailsDir);
       setNames(Object.fromEntries(people.items.map((person) => [person.id, person.displayName])));
+      setAlbums(listed);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [run, albumId, libraryVersion]);
 
-  if (!album) return <ErrorText error={error} />;
+  if (error && !album) return <ErrorText error={error} />;
+  if (!album) return <p className="muted">{t("loading")}</p>;
 
-  const saveName = () => {
+  const linked = events.find((event) => event.id === album.eventId) ?? null;
+  const dates = linked?.date ? formatPartialDate(linked.date, language, t) : null;
+
+  return (
+    <div className="collection-page open">
+      <CollectionView
+        kind="album"
+        title={album.name}
+        description={album.description}
+        dates={dates}
+        cover={album.cover}
+        thumbnailsDir={dir}
+        hits={hits}
+        names={names}
+        profileId={profileId}
+        libraryPath={libraryPath}
+        mapStyle={mapStyle}
+        onMapStyle={onMapStyle}
+        stripHeight={stripHeight}
+        onStripHeight={onStripHeight}
+        registerVersionDrop={registerVersionDrop}
+        onOpenPerson={onOpenPerson}
+        onBack={onBack}
+        albums={albums}
+        events={events.map((event) => ({
+          id: event.id,
+          title: event.label ?? event.id,
+        }))}
+        albumId={album.id}
+        eventId={null}
+        removableIds={album.pictures}
+        initialTab={collectionTab}
+        onCover={async (pictureId) => {
+          setAlbum(await api.setAlbumCover(album.id, pictureId));
+        }}
+        onRemove={async (ids) => {
+          setAlbum(await api.removeAlbumPictures(album.id, ids));
+        }}
+        settings={(close) => (
+          <AlbumSettings
+            album={album}
+            events={events}
+            onChanged={setAlbum}
+            onDeleted={() => {
+              refresh();
+              onBack();
+            }}
+            onClose={close}
+          />
+        )}
+      />
+    </div>
+  );
+}
+
+function AlbumSettings({
+  album,
+  events,
+  onChanged,
+  onDeleted,
+  onClose,
+}: {
+  album: AlbumDetails;
+  events: GalleryEvent[];
+  onChanged: (album: AlbumDetails) => void;
+  onDeleted: () => void;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { refresh } = useImport();
+  const [name, setName] = useState(album.name);
+  const [description, setDescription] = useState(album.description ?? "");
+  const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const { run, error, busy } = useAction();
+
+  const save = () => {
     const trimmed = name.trim();
-    if (!trimmed || trimmed === album.name) return;
+    if (!trimmed) return;
     void run(async () => {
-      setAlbum(await api.renameAlbum(album.id, trimmed));
+      let next = album;
+      if (trimmed !== album.name) next = await api.renameAlbum(album.id, trimmed);
+      if ((next.description ?? "") !== description.trim()) {
+        next = await api.setAlbumDescription(album.id, description.trim() || null);
+      }
+      onChanged(next);
       refresh();
     });
   };
@@ -165,42 +261,44 @@ function AlbumEditor({
       ? album.events.filter((id) => id !== eventId)
       : [...album.events, eventId];
     void run(async () => {
-      setAlbum(await api.setAlbumEvents(album.id, next));
-      refresh();
-    });
-  };
-
-  const removePicture = (pictureId: string) => {
-    void run(async () => {
-      setAlbum(
-        await api.setAlbumPictures(
-          album.id,
-          album.pictures.filter((id) => id !== pictureId),
-        ),
-      );
+      onChanged(await api.setAlbumEvents(album.id, next));
       refresh();
     });
   };
 
   return (
-    <div className="album-editor">
-      <div className="row">
-        <input value={name} onChange={(event) => setName(event.target.value)} />
-        <button type="button" onClick={saveName} disabled={busy}>
-          {t("album-rename")}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void run(async () =>
-              setPreview(await api.previewDelete({ kind: "album", id: album.id })),
-            )
-          }
-        >
-          {t("album-delete")}
+    <aside className="side-panel">
+      <div className="side-panel-header">
+        <h3>{t("album-settings")}</h3>
+        <button type="button" onClick={onClose}>
+          {t("details-close")}
         </button>
       </div>
+      <form
+        className="editor"
+        onSubmit={(event) => {
+          event.preventDefault();
+          save();
+        }}
+      >
+        <label className="field">
+          <span>{t("album-name")}</span>
+          <input value={name} onChange={(event) => setName(event.target.value)} disabled={busy} />
+        </label>
+        <label className="field">
+          <span>{t("collection-description")}</span>
+          <textarea
+            value={description}
+            maxLength={2000}
+            rows={3}
+            onChange={(event) => setDescription(event.target.value)}
+            disabled={busy}
+          />
+        </label>
+        <button type="submit" className="primary" disabled={busy || name.trim().length === 0}>
+          {t("settings-save")}
+        </button>
+      </form>
       <label className="field">
         <span>{t("album-link")}</span>
         <select
@@ -209,7 +307,7 @@ function AlbumEditor({
           onChange={(event) => {
             const eventId = event.target.value || null;
             void run(async () => {
-              setAlbum(await api.setAlbumLink(album.id, eventId));
+              onChanged(await api.setAlbumLink(album.id, eventId));
               refresh();
             });
           }}
@@ -237,64 +335,31 @@ function AlbumEditor({
           </label>
         ))}
       </fieldset>
-      <AlbumPlace album={album} onChanged={setAlbum} />
+      {album.coverPictureId && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              onChanged(await api.setAlbumCover(album.id, null));
+              refresh();
+            })
+          }
+        >
+          {t("collection-cover-latest")}
+        </button>
+      )}
+      <AlbumPlace album={album} onChanged={onChanged} />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() =>
+          void run(async () => setPreview(await api.previewDelete({ kind: "album", id: album.id })))
+        }
+      >
+        {t("album-delete")}
+      </button>
       <ErrorText error={error} />
-      <ViewModeBar
-        mode={mode}
-        onChange={(next) => {
-          setMode(next);
-          rememberView(profileId, "album", next);
-        }}
-      />
-      {mode === "grid" && (
-        <div className="recent-grid">
-          {hits.map((hit, index) => (
-            <div key={hit.id} className="tile-wrap">
-              <button type="button" className="tile" onClick={() => setOpen(index)}>
-                <Thumbnail picture={hit} thumbnailsDir={dir} />
-              </button>
-              {album.pictures.includes(hit.id) && (
-                <button type="button" className="small" onClick={() => removePicture(hit.id)}>
-                  {t("album-remove-picture")}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {mode === "timeline" && (
-        <TimelineView
-          hits={hits}
-          thumbnailsDir={dir}
-          names={names}
-          onOpen={(id) => setOpen(hits.findIndex((hit) => hit.id === id))}
-          onRange={() => undefined}
-        />
-      )}
-      {mode === "map" && (
-        <MapView
-          personId={null}
-          libraryPath={libraryPath}
-          mapStyle={mapStyle}
-          onMapStyle={onMapStyle}
-          stripHeight={stripHeight}
-          onStripHeight={onStripHeight}
-          registerVersionDrop={registerVersionDrop}
-          onOpenPerson={onOpenPerson}
-          albumId={album.id}
-        />
-      )}
-      {open !== null && hits[open] && (
-        <Viewer
-          pictures={hits}
-          startIndex={open}
-          thumbnailsDir={dir}
-          libraryPath={libraryPath}
-          registerVersionDrop={registerVersionDrop}
-          onOpenPerson={onOpenPerson}
-          onClose={() => setOpen(null)}
-        />
-      )}
       {preview && (
         <ConfirmDialog
           title={t("delete-title")}
@@ -305,14 +370,23 @@ function AlbumEditor({
             void run(async () => {
               await api.deleteLibraryItems({ kind: "album", id: album.id });
               setPreview(null);
-              refresh();
               onDeleted();
             })
           }
-          body={<DeleteText preview={preview} />}
+          body={
+            <>
+              <p>{t("delete-pictures", { count: preview.pictures })}</p>
+              {preview.otherAlbums.length > 0 && (
+                <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
+              )}
+              {preview.removedAlbums.length > 0 && (
+                <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
+              )}
+            </>
+          }
         />
       )}
-    </div>
+    </aside>
   );
 }
 
@@ -419,20 +493,5 @@ function AlbumPlace({
         </button>
       )}
     </div>
-  );
-}
-
-function DeleteText({ preview }: { preview: DeletePreview }) {
-  const t = useT();
-  return (
-    <>
-      <p>{t("delete-pictures", { count: preview.pictures })}</p>
-      {preview.otherAlbums.length > 0 && (
-        <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
-      )}
-      {preview.removedAlbums.length > 0 && (
-        <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
-      )}
-    </>
   );
 }

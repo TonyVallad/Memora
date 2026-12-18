@@ -262,6 +262,57 @@ const MIGRATIONS: &[&str] = &[
         created_at       INTEGER NOT NULL
     );
     CREATE INDEX residence_person ON residence(person_id);",
+    // 12: a finished import remembers which pictures came from which folder,
+    // so album and event suggestions can be confirmed later.
+    "CREATE TABLE import_batch (
+        id         TEXT PRIMARY KEY NOT NULL,
+        created_at INTEGER NOT NULL,
+        phase      TEXT NOT NULL
+    );
+    CREATE TABLE import_source (
+        batch_id  TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+        source_id TEXT NOT NULL,
+        name      TEXT NOT NULL,
+        event_id  TEXT REFERENCES event(id) ON DELETE SET NULL,
+        PRIMARY KEY (batch_id, source_id)
+    );
+    CREATE TABLE import_item (
+        batch_id   TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+        picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        source_id  TEXT NOT NULL,
+        folder     TEXT NOT NULL,
+        PRIMARY KEY (batch_id, picture_id)
+    );
+    CREATE INDEX import_item_batch ON import_item(batch_id);
+    CREATE TABLE import_suggestion (
+        id             TEXT PRIMARY KEY NOT NULL,
+        batch_id       TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+        source_id      TEXT NOT NULL,
+        folder         TEXT NOT NULL,
+        name           TEXT NOT NULL,
+        role           TEXT NOT NULL,
+        date_precision TEXT,
+        date_year      INTEGER,
+        date_month     INTEGER,
+        date_day       INTEGER
+    );
+    CREATE UNIQUE INDEX import_suggestion_folder
+        ON import_suggestion(batch_id, source_id, folder);",
+    // 13: an album or event can carry a short description and a chosen cover picture.
+    // A missing cover means the latest picture is shown.
+    "ALTER TABLE event ADD COLUMN description TEXT;
+    ALTER TABLE event ADD COLUMN cover_picture_id TEXT REFERENCES picture(id) ON DELETE SET NULL;
+    ALTER TABLE album ADD COLUMN description TEXT;
+    ALTER TABLE album ADD COLUMN cover_picture_id TEXT REFERENCES picture(id) ON DELETE SET NULL;",
+    // 14: remembered preview sizes. Cards are albums and events; people is separate;
+    // pictures is the gallery and the timeline.
+    "ALTER TABLE user_profile ADD COLUMN card_size INTEGER NOT NULL DEFAULT 160;
+    ALTER TABLE user_profile ADD COLUMN people_card_size INTEGER NOT NULL DEFAULT 140;
+    ALTER TABLE user_profile ADD COLUMN picture_size INTEGER NOT NULL DEFAULT 180;",
+    // 15: which tab an album or event opens on. Gallery, timeline, map, or people.
+    "ALTER TABLE user_profile ADD COLUMN collection_tab TEXT NOT NULL DEFAULT 'gallery';",
+    // 16: a partner link can record a marriage, a PACS, or no official union (NULL).
+    "ALTER TABLE relationship ADD COLUMN union_kind TEXT;",
 ];
 
 pub fn schema_version() -> u32 {

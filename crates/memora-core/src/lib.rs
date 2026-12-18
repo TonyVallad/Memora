@@ -13,6 +13,7 @@ pub mod formats;
 pub mod genealogy;
 pub mod geo;
 pub mod import;
+pub mod intake;
 pub mod layout;
 pub mod library;
 pub mod lock;

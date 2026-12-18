@@ -18,6 +18,7 @@ use crate::thumbnails;
 use crate::time::now_unix;
 
 const NAME_MAX: usize = 80;
+const TEXT_MAX: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +36,8 @@ pub struct AlbumSummary {
     pub name: String,
     pub event_id: Option<Uuid>,
     pub picture_count: u32,
+    /// The chosen cover, or the latest picture when none was chosen.
+    pub cover: Option<catalog::PictureThumb>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -47,6 +50,11 @@ pub struct AlbumDetails {
     pub pictures: Vec<Uuid>,
     /// Whole events whose pictures are part of the album.
     pub events: Vec<Uuid>,
+    pub description: Option<String>,
+    /// The picture chosen as the cover. Empty means the latest picture is used.
+    pub cover_picture_id: Option<Uuid>,
+    /// The cover actually shown: the chosen picture when it still belongs, otherwise the latest.
+    pub cover: Option<catalog::PictureThumb>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
     pub precision: Option<String>,
@@ -228,6 +236,7 @@ pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
             let event_id = event_id.as_deref().map(parse_id).transpose()?;
             Ok(AlbumSummary {
                 picture_count: album_picture_ids(conn, id)?.len() as u32,
+                cover: album_cover(conn, id)?,
                 event_id,
                 id,
                 name,
@@ -290,6 +299,7 @@ pub fn set_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Res
         )?;
     }
     tx.commit()?;
+    forget_absent_covers(conn)?;
     tracing::info!(%id, pictures = pictures.len(), "album pictures saved");
     album(conn, id)
 }
@@ -309,6 +319,7 @@ pub fn set_album_events(conn: &Connection, id: Uuid, events: &[Uuid]) -> Result<
         )?;
     }
     tx.commit()?;
+    forget_absent_covers(conn)?;
     tracing::info!(%id, events = events.len(), "album events saved");
     album(conn, id)
 }
@@ -352,7 +363,7 @@ pub fn set_album_place(
 
 pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
     conn.query_row(
-        "SELECT name, event_id, latitude, longitude, location_precision,
+        "SELECT name, event_id, description, cover_picture_id, latitude, longitude, location_precision,
                 place_location, place_city, place_region, place_country
          FROM album WHERE id = ?1",
         params![id.to_string()],
@@ -360,26 +371,44 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
-                row.get::<_, Option<f64>>(2)?,
-                row.get::<_, Option<f64>>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<f64>>(4)?,
+                row.get::<_, Option<f64>>(5)?,
                 row.get::<_, Option<String>>(6)?,
                 row.get::<_, Option<String>>(7)?,
                 row.get::<_, Option<String>>(8)?,
+                row.get::<_, Option<String>>(9)?,
+                row.get::<_, Option<String>>(10)?,
             ))
         },
     )
     .optional()?
     .ok_or(CoreError::AlbumNotFound(id))
     .and_then(
-        |(name, event_id, latitude, longitude, precision, location, city, region, country)| {
+        |(
+            name,
+            event_id,
+            description,
+            cover_picture_id,
+            latitude,
+            longitude,
+            precision,
+            location,
+            city,
+            region,
+            country,
+        )| {
+            let cover_picture_id = cover_picture_id.as_deref().map(parse_id).transpose()?;
             let mut details = AlbumDetails {
                 id,
                 name,
                 event_id: event_id.as_deref().map(parse_id).transpose()?,
                 pictures: Vec::new(),
                 events: Vec::new(),
+                description,
+                cover_picture_id,
+                cover: None,
                 latitude,
                 longitude,
                 precision,
@@ -396,9 +425,149 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                 "SELECT event_id FROM album_event WHERE album_id = ?1",
                 id,
             )?;
+            details.cover = album_cover(conn, id)?;
             Ok(details)
         },
     )
+}
+
+/// Adds pictures to an album without removing the ones already there.
+pub fn add_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    for picture in pictures {
+        if !catalog::picture_exists(&tx, *picture)? {
+            return Err(CoreError::PictureNotFound(*picture));
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            params![id.to_string(), picture.to_string()],
+        )?;
+    }
+    tx.commit()?;
+    tracing::info!(%id, pictures = pictures.len(), "pictures added to album");
+    album(conn, id)
+}
+
+/// Drops direct membership. Pictures that belong because a whole event is included stay.
+pub fn remove_album_pictures(
+    conn: &Connection,
+    id: Uuid,
+    pictures: &[Uuid],
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let tx = conn.unchecked_transaction()?;
+    for picture in pictures {
+        tx.execute(
+            "DELETE FROM album_picture WHERE album_id = ?1 AND picture_id = ?2",
+            params![id.to_string(), picture.to_string()],
+        )?;
+    }
+    tx.commit()?;
+    forget_absent_covers(conn)?;
+    tracing::info!(%id, pictures = pictures.len(), "pictures removed from album");
+    album(conn, id)
+}
+
+pub fn set_album_description(
+    conn: &Connection,
+    id: Uuid,
+    description: Option<&str>,
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let description = clean_text(description)?;
+    conn.execute(
+        "UPDATE album SET description = ?2 WHERE id = ?1",
+        params![id.to_string(), description],
+    )?;
+    tracing::info!(%id, "album description saved");
+    album(conn, id)
+}
+
+pub fn set_album_cover(
+    conn: &Connection,
+    id: Uuid,
+    picture_id: Option<Uuid>,
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    if let Some(picture_id) = picture_id
+        && !picture_in_album(conn, id, picture_id)?
+    {
+        return Err(CoreError::PictureNotFound(picture_id));
+    }
+    conn.execute(
+        "UPDATE album SET cover_picture_id = ?2 WHERE id = ?1",
+        params![id.to_string(), picture_id.map(|value| value.to_string())],
+    )?;
+    tracing::info!(%id, chosen = picture_id.is_some(), "album cover saved");
+    album(conn, id)
+}
+
+pub fn set_event_description(conn: &Connection, id: Uuid, description: Option<&str>) -> Result<()> {
+    catalog::event(conn, id)?;
+    let description = clean_text(description)?;
+    conn.execute(
+        "UPDATE event SET description = ?2 WHERE id = ?1",
+        params![id.to_string(), description],
+    )?;
+    tracing::info!(%id, "event description saved");
+    Ok(())
+}
+
+pub fn set_event_cover(conn: &Connection, id: Uuid, picture_id: Option<Uuid>) -> Result<()> {
+    catalog::event(conn, id)?;
+    if let Some(picture_id) = picture_id {
+        let owner: String = conn
+            .query_row(
+                "SELECT event_id FROM picture WHERE id = ?1",
+                params![picture_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(CoreError::PictureNotFound(picture_id))?;
+        if parse_id(&owner)? != id {
+            return Err(CoreError::PictureNotFound(picture_id));
+        }
+    }
+    conn.execute(
+        "UPDATE event SET cover_picture_id = ?2 WHERE id = ?1",
+        params![id.to_string(), picture_id.map(|value| value.to_string())],
+    )?;
+    tracing::info!(%id, chosen = picture_id.is_some(), "event cover saved");
+    Ok(())
+}
+
+/// Clears a stored cover once its picture no longer belongs to that album or event.
+pub fn forget_absent_covers(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE event SET cover_picture_id = NULL
+         WHERE cover_picture_id IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM picture p
+             WHERE p.id = event.cover_picture_id AND p.event_id = event.id
+           )",
+        [],
+    )?;
+    conn.execute(
+        "UPDATE album SET cover_picture_id = NULL
+         WHERE cover_picture_id IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM picture p
+             WHERE p.id = album.cover_picture_id
+               AND (
+                 EXISTS (
+                   SELECT 1 FROM album_picture ap
+                   WHERE ap.album_id = album.id AND ap.picture_id = p.id
+                 )
+                 OR EXISTS (
+                   SELECT 1 FROM album_event ae
+                   WHERE ae.album_id = album.id AND ae.event_id = p.event_id
+                 )
+               )
+           )",
+        [],
+    )?;
+    Ok(())
 }
 
 /// Pictures in the album: the ones added on their own, plus every picture of an included event.
@@ -704,12 +873,93 @@ fn replace_links(
     Ok(())
 }
 
+fn album_cover(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
+    let chosen: Option<String> = conn
+        .query_row(
+            "SELECT cover_picture_id FROM album WHERE id = ?1",
+            params![id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(chosen) = chosen {
+        let picture_id = parse_id(&chosen)?;
+        if picture_in_album(conn, id, picture_id)? {
+            return picture_thumb(conn, picture_id);
+        }
+    }
+    newest_album_picture(conn, id)
+}
+
+fn picture_in_album(conn: &Connection, album_id: Uuid, picture_id: Uuid) -> Result<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM picture p WHERE p.id = ?2 AND (
+                EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = ?1 AND ap.picture_id = p.id)
+                OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = ?1 AND ae.event_id = p.event_id)
+             )",
+            params![album_id.to_string(), picture_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+fn newest_album_picture(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
+    let row = conn
+        .query_row(
+            "SELECT p.id, p.has_thumbnail FROM picture p
+             WHERE EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = ?1 AND ap.picture_id = p.id)
+                OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = ?1 AND ae.event_id = p.event_id)
+             ORDER BY p.sort_key IS NULL, p.sort_key DESC, p.imported_at DESC, p.id
+             LIMIT 1",
+            params![id.to_string()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
+        )
+        .optional()?;
+    row.map(|(picture_id, has_thumbnail)| {
+        Ok(catalog::PictureThumb {
+            id: parse_id(&picture_id)?,
+            has_thumbnail,
+            width: None,
+            height: None,
+        })
+    })
+    .transpose()
+}
+
+fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
+    let flag: Option<i64> = conn
+        .query_row(
+            "SELECT has_thumbnail FROM picture WHERE id = ?1",
+            params![id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(flag.map(|flag| catalog::PictureThumb {
+        id,
+        has_thumbnail: flag != 0,
+        width: None,
+        height: None,
+    }))
+}
+
 fn required_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > NAME_MAX {
         return Err(CoreError::InvalidName);
     }
     Ok(name.to_owned())
+}
+
+fn clean_text(text: Option<&str>) -> Result<Option<String>> {
+    let Some(text) = text.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if text.chars().count() > TEXT_MAX {
+        return Err(CoreError::InvalidName);
+    }
+    Ok(Some(text.to_owned()))
 }
 
 fn clean_note(note: Option<&str>) -> Option<String> {
@@ -791,6 +1041,42 @@ mod tests {
         )
         .unwrap();
         id
+    }
+
+    #[test]
+    fn an_album_cover_is_the_latest_picture_until_one_is_chosen() {
+        let mut conn = open_in_memory().unwrap();
+        let older = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "old");
+        let newer = add_picture(&mut conn, "2024/2024-06-01 Trip", 2024, "new");
+        let album = create_album(&conn, "Family").unwrap();
+        let album = set_album_pictures(&conn, album.id, &[older, newer]).unwrap();
+        assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(newer));
+        assert_eq!(album.cover_picture_id, None);
+        assert_eq!(album.description, None);
+
+        let album = set_album_description(&conn, album.id, Some("  Summer  ")).unwrap();
+        assert_eq!(album.description.as_deref(), Some("Summer"));
+        let album = set_album_cover(&conn, album.id, Some(older)).unwrap();
+        assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(older));
+
+        let album = set_album_pictures(&conn, album.id, &[newer]).unwrap();
+        assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(newer));
+        assert_eq!(album.cover_picture_id, None);
+
+        let event_id = catalog::event_id_by_folder(&conn, "2024/2024-06-01 Trip")
+            .unwrap()
+            .unwrap();
+        set_event_cover(&conn, event_id, Some(newer)).unwrap();
+        set_event_description(&conn, event_id, Some("The trip")).unwrap();
+        let event = catalog::event(&conn, event_id).unwrap();
+        assert_eq!(event.label.as_deref(), Some("Trip"));
+        let shown = catalog::gallery(&conn)
+            .unwrap()
+            .into_iter()
+            .find(|item| item.id == event_id)
+            .unwrap();
+        assert_eq!(shown.cover_picture_id, Some(newer));
+        assert_eq!(shown.description.as_deref(), Some("The trip"));
     }
 
     #[test]

@@ -3,8 +3,7 @@ import { useEffect, useState } from "react";
 import { api, type Attention } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
-export function FaceAttention({ onReview }: { onReview: () => void }) {
-  const t = useT();
+export function useFaceAttention(): Attention | null {
   const { libraryVersion } = useImport();
   const [attention, setAttention] = useState<Attention | null>(null);
 
@@ -20,6 +19,12 @@ export function FaceAttention({ onReview }: { onReview: () => void }) {
       cancelled = true;
     };
   }, [libraryVersion]);
+  return attention;
+}
+
+export function FaceAttention({ onReview }: { onReview: () => void }) {
+  const t = useT();
+  const attention = useFaceAttention();
 
   if (!attention || attention.unknown + attention.suggested === 0) return null;
   return (

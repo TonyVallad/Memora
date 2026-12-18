@@ -1,9 +1,9 @@
 # Memora – Roadmap
 
-The order in which Memora is built. Each milestone ends with something usable and builds on the previous ones.
-Details of each feature are in [SPEC.md](SPEC.md); technical choices are in [ARCHITECTURE.md](ARCHITECTURE.md).
+The order in which Memora is built, and the list of ideas still to do. Each milestone ends with something usable and builds on the previous ones.
+Details of each feature are in [SPEC.md](SPEC.md); technical choices are in [ARCHITECTURE.md](ARCHITECTURE.md). Shipped changes are listed in [CHANGELOG.md](../CHANGELOG.md).
 
-Tick tasks (`- [x]`) as they are completed.
+Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes up: under the milestone it belongs to, or under [Later / ideas](#later--ideas) when it has no milestone yet.
 
 ## Overview
 
@@ -48,6 +48,7 @@ Tick tasks (`- [x]`) as they are completed.
 - [ ] Read legacy IPTC-IIM metadata (only if real files need it; most tools also write XMP)
 - [x] Approximate dates (day / month / year / decade / unknown)
 - [x] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
+- [x] After the copy, one page at a time: version links when any were found, then an album, an event, or both from each imported folder (date included), an album per subfolder that can be linked to the main event, suggested names, tagging by hand, and a short recap
 - [x] Events and the library folder layout (year / event folders, `Undated`, decades)
 - [x] Background import with progress shown in the UI (a general job queue comes with face analysis)
 - [x] Thumbnail generation and cache
@@ -78,7 +79,7 @@ Tick tasks (`- [x]`) as they are completed.
 - [x] Picture groups and versions: add version, version types, primary version
 - [x] Version files named with suffixes next to their original
 - [x] Picture group id written into each version's file
-- [x] Offer to link near-duplicates as versions on import
+- [x] Offer to link near-duplicates as versions on import, showing each picture's size so you can choose the original and give the other a name
 - [x] Comparison modes: side by side, slider, fade, toggle
 - [x] Synchronized and independent zoom/pan, magnifier
 
@@ -89,14 +90,14 @@ Tick tasks (`- [x]`) as they are completed.
 - [x] Choose face detection and recognition models (check licenses)
 - [x] Face detection on import and on demand, as a background job
 - [x] Face embeddings, matching against known people, confidence threshold setting
-- [x] Suggestions (confirm / reject), remembered rejections
+- [x] Suggestions (confirm / reject), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar
 - [x] Clustering of unknown faces (configurable seed), naming a whole cluster
 - [x] Manual face boxes
-- [x] Tagging UI in the viewer; change/remove tags at any time
+- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Clicking the picture closes the name card. Tagging someone matches other unnamed faces in the background
 - [x] Batch review screen
 - [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
 - [x] Read existing face regions from imported files
-- [x] People list and person profile: information, pictures (face crops by default, toggle to full images)
+- [x] People list and person profile: information, pictures of the whole photo, and face crops only when choosing a profile photo
 - [x] Home screen "needs attention": unidentified faces, pending suggestions
 
 **Done when**: new imports get face suggestions, and tagged names are visible in other software that reads face regions.
@@ -117,12 +118,15 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 6 – Search, albums, timeline & home
 
-- [x] Global search with suggestions (people, places, dates, tags, text, version type, status)
+- [x] Global search with suggestions (people, places, dates, tags, text, version type, status). A person or album suggestion includes a photo or cover
 - [x] Combinable filter chips
 - [x] Grid / Map / Timeline view switcher on the gallery, search results, albums and person profiles, remembered per place. An event's pictures are part of the gallery
 - [x] Timeline view: zoomable time axis, event bands (a single date or the event's date range), approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
 - [x] Timeline lanes per person when several people are selected
 - [x] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
+- [x] Events screen: named events only, newest first, grouped by year, with undated named events first. A date-only folder stays in the gallery timeline. A square cover, a description, and the same Gallery, Timeline, Map and People layout as an album. People there are square photos with a tag count, and untagged faces are listed underneath. Opening starts on Gallery unless Settings says otherwise. Hovering a picture shows it larger. A person's photo or tag count shows their pictures here; the name opens the profile
+- [x] Choosing Events, Albums or People in the sidebar opens that list again. Each list is square previews with the name underneath, and a back arrow leaves an open item. Album and event previews share a remembered size; people keep their own
+- [x] A remembered thumbnail size for Gallery and Timeline, shared by the gallery, search, albums, events and person profiles
 - [x] An album location, used on the map only for pictures that have no location of their own and whose event has none, without writing that point into the picture files. If several albums apply, the oldest one wins
 - [x] People groups: named sets such as coworkers, a school class, or a camp, with an optional note. Family links stay in the genealogy tree
 - [x] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
@@ -141,8 +145,8 @@ Tick tasks (`- [x]`) as they are completed.
 - [x] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
 - [x] "Me": set / change / remove at any time, stored per user profile
 - [x] "Relationship to me" labels in all four languages
-- [x] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
-- [x] Cropped tree in person profiles
+- [x] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse. Clicking a photo selects that person, the same as Show, and centers them. Lines use a couple bar and a child rail, and each family is wide enough that those rails do not overlap. Hourglass and the profile tree include aunts, uncles, first cousins, nieces and nephews. Hide and show are icons. Living people show `YYYY - Present` and an age. A marriage or a PACS shows an icon and the year on the couple bar
+- [x] Cropped tree in person profiles, on a Genealogy tree tab. The tree fills the page and the family links sit beside it. Places lived stay on Information
 - [x] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
 - [x] "Who is in this picture?" view
 - [x] Relationship calculator between any two people

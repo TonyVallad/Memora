@@ -165,6 +165,14 @@ pub fn add_version(
     catalog::find_version(conn, version_id).map(|(_, info)| info)
 }
 
+/// How a near-duplicate is attached to the picture that stays the original.
+pub struct VersionPlacement<'a> {
+    pub kind: VersionKind,
+    /// Optional label such as "HD". Stored on the version and used as its file-name suffix.
+    pub name: Option<&'a str>,
+    pub make_primary: bool,
+}
+
 /// Makes `source`'s only file a version of `target`, and removes `source` as its own picture.
 pub fn link_as_version(
     root: &Path,
@@ -172,10 +180,15 @@ pub fn link_as_version(
     conn: &mut Connection,
     source_id: Uuid,
     target_id: Uuid,
-    kind: VersionKind,
-    make_primary: bool,
+    placement: VersionPlacement<'_>,
 ) -> Result<VersionInfo> {
-    let suffix = kind.suffix().ok_or(CoreError::InvalidVersionKind)?;
+    let VersionPlacement {
+        kind,
+        name,
+        make_primary,
+    } = placement;
+    let suffix = version_suffix(kind, name)?;
+    let notes = cleaned_name(name)?;
     if source_id == target_id {
         return Err(CoreError::InvalidVersionKind);
     }
@@ -195,7 +208,7 @@ pub fn link_as_version(
         .extension()
         .and_then(|ext| ext.to_str())
         .unwrap_or("jpg");
-    let name = unique_version_name(&directory, file_name(&anchor.path), suffix, extension);
+    let name = unique_version_name(&directory, file_name(&anchor.path), &suffix, extension);
     let destination = directory.join(&name);
     move_with_sidecars(&from, &destination)?;
     let relative = join_folder(folder, &name);
@@ -209,9 +222,12 @@ pub fn link_as_version(
         moving.id,
         source_id,
         target_id,
-        &relative,
-        kind.as_str(),
-        make_primary,
+        catalog::VersionMove {
+            path: &relative,
+            kind: kind.as_str(),
+            notes: notes.as_deref(),
+            is_primary: make_primary,
+        },
     );
     if let Err(error) = record {
         let _ = std::fs::rename(&destination, &from);
@@ -459,6 +475,29 @@ fn join_folder(folder: &str, name: &str) -> String {
     }
 }
 
+/// File-name suffix for a linked version. A custom name replaces the kind suffix.
+fn version_suffix(kind: VersionKind, name: Option<&str>) -> Result<String> {
+    let kind_suffix = kind.suffix().ok_or(CoreError::InvalidVersionKind)?;
+    let Some(name) = cleaned_name(name)? else {
+        return Ok(kind_suffix.to_owned());
+    };
+    let sanitized = layout::sanitize_file_name(&name);
+    if sanitized == "_" {
+        return Err(CoreError::InvalidName);
+    }
+    Ok(sanitized)
+}
+
+fn cleaned_name(name: Option<&str>) -> Result<Option<String>> {
+    let Some(name) = name.map(str::trim).filter(|name| !name.is_empty()) else {
+        return Ok(None);
+    };
+    if name.chars().count() > 80 {
+        return Err(CoreError::InvalidName);
+    }
+    Ok(Some(name.to_owned()))
+}
+
 fn unique_version_name(directory: &Path, original: &str, suffix: &str, extension: &str) -> String {
     let base = version_file_name(original, suffix, extension);
     layout::unique_file_name(&base, |name| directory.join(name).exists())
@@ -572,6 +611,20 @@ pub fn kind_from_metadata(metadata: &ImageMetadata) -> Option<VersionKind> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_custom_name_becomes_the_file_suffix() {
+        assert_eq!(
+            super::version_suffix(super::VersionKind::Other, Some("HD")).unwrap(),
+            "HD"
+        );
+        assert_eq!(
+            super::version_suffix(super::VersionKind::Restored, Some("  ")).unwrap(),
+            "restored"
+        );
+        assert!(super::version_suffix(super::VersionKind::Original, None).is_err());
+        assert!(super::version_suffix(super::VersionKind::Other, Some("...")).is_err());
+    }
+
     use std::path::PathBuf;
     use std::sync::atomic::AtomicBool;
 
@@ -708,12 +761,16 @@ mod tests {
             &mut f.conn,
             suggestions[0].picture_id,
             suggestions[0].other_id,
-            VersionKind::Restored,
-            false,
+            VersionPlacement {
+                kind: VersionKind::Restored,
+                name: Some("HD"),
+                make_primary: false,
+            },
         )
         .unwrap();
 
-        assert!(linked.path.contains(".restored."));
+        assert!(linked.path.contains(".HD."));
+        assert_eq!(linked.notes.as_deref(), Some("HD"));
         assert_eq!(catalog::picture_count(&f.conn).unwrap(), 1);
         assert!(catalog::near_duplicates(&f.conn).unwrap().is_empty());
         let details = catalog::picture_details(&f.conn, suggestions[0].other_id).unwrap();

@@ -32,6 +32,8 @@ pub struct MapFilter {
     pub include_undated: bool,
     /// Limit the map to one album. Pictures of an included event are included.
     pub album_id: Option<Uuid>,
+    /// Limit the map to the pictures of one event.
+    pub event_id: Option<Uuid>,
     /// When set, every chosen person must be in the picture. Otherwise any of them.
     pub match_all_people: bool,
     pub place: Option<String>,
@@ -414,6 +416,10 @@ fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
         );
         args.push(Value::Text(album.to_string()));
         args.push(Value::Text(album.to_string()));
+    }
+    if let Some(event) = filter.event_id {
+        sql.push_str(" AND p.event_id = ?");
+        args.push(Value::Text(event.to_string()));
     }
     if let Some(keyword) = &filter.keyword {
         sql.push_str(

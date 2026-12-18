@@ -9,7 +9,7 @@ use crate::catalog::{self, PictureThumb};
 use crate::dates::{self, PartialDate};
 use crate::error::Result;
 use crate::geo;
-use crate::people::{self, PersonSummary};
+use crate::people::{self, FaceBox, PersonSummary};
 
 const SUGGESTION_LIMIT: usize = 8;
 
@@ -50,14 +50,34 @@ pub struct SearchHit {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Suggestion {
-    Person { id: Uuid, label: String },
-    Place { name: String },
-    Decade { year: i32 },
-    Year { year: i32 },
-    Keyword { name: String },
-    Album { id: Uuid, name: String },
-    Version { version_kind: String },
-    Status { status: String },
+    Person {
+        id: Uuid,
+        label: String,
+        avatar: Option<FaceBox>,
+    },
+    Place {
+        name: String,
+    },
+    Decade {
+        year: i32,
+    },
+    Year {
+        year: i32,
+    },
+    Keyword {
+        name: String,
+    },
+    Album {
+        id: Uuid,
+        name: String,
+        cover: Option<PictureThumb>,
+    },
+    Version {
+        version_kind: String,
+    },
+    Status {
+        status: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -101,6 +121,7 @@ pub fn suggest(conn: &Connection, text: &str) -> Result<Vec<Suggestion>> {
             found.push(Suggestion::Person {
                 id: person.id,
                 label,
+                avatar: person.avatar,
             });
         }
     }
@@ -132,6 +153,7 @@ pub fn suggest(conn: &Connection, text: &str) -> Result<Vec<Suggestion>> {
                 found.push(Suggestion::Album {
                     id: album.id,
                     name: album.name,
+                    cover: album.cover,
                 });
             }
         }
@@ -196,6 +218,8 @@ pub fn home_board(conn: &Connection) -> Result<HomeBoard> {
             Ok(PictureThumb {
                 id: parse_id(row.get(0)?)?,
                 has_thumbnail: row.get::<_, i64>(1)? != 0,
+                width: None,
+                height: None,
             })
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;

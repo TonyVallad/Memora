@@ -32,6 +32,14 @@ pub enum RelationKind {
     HalfSibling,
 }
 
+/// An official union, when the couple has one. Absent means partners with no recorded union.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UnionKind {
+    Marriage,
+    Pacs,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RelativeRole {
@@ -60,6 +68,17 @@ pub struct RelativeRequest {
     pub kind: RelationKind,
     pub start: Option<PartialDate>,
     pub end: Option<PartialDate>,
+    #[serde(default)]
+    pub union_kind: Option<UnionKind>,
+}
+
+/// Changes the union recorded on an existing partner link.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartnershipUpdate {
+    pub id: Uuid,
+    pub union_kind: Option<UnionKind>,
+    pub start: Option<PartialDate>,
 }
 
 /// How `to` is related to `from`. The UI translates `kind` and the counts.
@@ -119,6 +138,8 @@ pub struct TreeLink {
     pub from_id: Uuid,
     pub to_id: Uuid,
     pub kind: RelationKind,
+    pub union_kind: Option<UnionKind>,
+    pub union_year: Option<i32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -162,6 +183,7 @@ struct Link {
     kind: RelationKind,
     start: Option<PartialDate>,
     end: Option<PartialDate>,
+    union_kind: Option<UnionKind>,
 }
 
 struct Found {
@@ -218,6 +240,23 @@ impl RelationKind {
     }
 }
 
+impl UnionKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Marriage => "marriage",
+            Self::Pacs => "pacs",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "marriage" => Some(Self::Marriage),
+            "pacs" => Some(Self::Pacs),
+            _ => None,
+        }
+    }
+}
+
 /// Links `other` to `focus`. Creates `other` when only a name is given.
 pub fn add_relative(root: &Path, conn: &mut Connection, request: RelativeRequest) -> Result<Uuid> {
     valid_role(request.role, request.kind)?;
@@ -233,7 +272,7 @@ pub fn add_relative(root: &Path, conn: &mut Connection, request: RelativeRequest
         RelativeRole::Child => (request.focus_id, other),
         RelativeRole::Partner | RelativeRole::Sibling => (request.focus_id, other),
     };
-    connect(
+    let link_id = connect(
         conn,
         first,
         second,
@@ -241,6 +280,9 @@ pub fn add_relative(root: &Path, conn: &mut Connection, request: RelativeRequest
         request.start,
         request.end,
     )?;
+    if request.kind == RelationKind::Partner {
+        store_union(conn, link_id, request.union_kind)?;
+    }
     Ok(other)
 }
 
@@ -299,6 +341,46 @@ pub fn connect(
     )?;
     tracing::info!(%id, kind = kind.as_str(), "relationship added");
     Ok(id)
+}
+
+/// Records a marriage, a PACS, or no official union, and the year it started.
+pub fn set_partnership(conn: &Connection, update: PartnershipUpdate) -> Result<()> {
+    let links = load_links(conn)?;
+    let Some(link) = links.iter().find(|link| link.id == update.id) else {
+        return Err(CoreError::RelationshipInvalid);
+    };
+    if link.kind != RelationKind::Partner {
+        return Err(CoreError::RelationshipInvalid);
+    }
+    if let (Some(start), Some(end)) = (update.start, link.end)
+        && end.sort_key(None) < start.sort_key(None)
+    {
+        return Err(CoreError::InvalidDate);
+    }
+    let (precision, year, month, day) = date_parts(update.start);
+    conn.execute(
+        "UPDATE relationship
+         SET union_kind = ?2, start_precision = ?3, start_year = ?4, start_month = ?5, start_day = ?6
+         WHERE id = ?1",
+        params![
+            update.id.to_string(),
+            update.union_kind.map(UnionKind::as_str),
+            precision,
+            year,
+            month,
+            day,
+        ],
+    )?;
+    tracing::info!(id = %update.id, "partnership updated");
+    Ok(())
+}
+
+fn store_union(conn: &Connection, id: Uuid, union_kind: Option<UnionKind>) -> Result<()> {
+    conn.execute(
+        "UPDATE relationship SET union_kind = ?2 WHERE id = ?1",
+        params![id.to_string(), union_kind.map(UnionKind::as_str)],
+    )?;
+    Ok(())
 }
 
 pub fn remove_relationship(conn: &Connection, id: Uuid) -> Result<()> {
@@ -362,13 +444,13 @@ pub fn family_tree(
         TreeMode::Hourglass => {
             walk(focus, depth, &links, true, &mut ids);
             walk(focus, depth, &links, false, &mut ids);
-            add_siblings(focus, &links, &mut ids);
+            add_close_collateral(focus, &links, &mut ids);
             add_partners(&links, &mut ids);
         }
         TreeMode::Cropped => {
             walk(focus, 2, &links, true, &mut ids);
             walk(focus, 1, &links, false, &mut ids);
-            add_siblings(focus, &links, &mut ids);
+            add_close_collateral(focus, &links, &mut ids);
             add_partners(&links, &mut ids);
         }
     }
@@ -595,7 +677,8 @@ fn gedcom_families(
         families.push(GedcomFamily {
             left,
             right,
-            married: link.start,
+            union_kind: link.union_kind,
+            union_date: link.start,
             ended: link.end,
             children,
         });
@@ -611,7 +694,8 @@ fn gedcom_families(
         families.push(GedcomFamily {
             left: spouse_side(parent, genders),
             right: spouse_other(parent, genders),
-            married: None,
+            union_kind: None,
+            union_date: None,
             ended: None,
             children: children.into_iter().map(|(id, _)| id).collect(),
         });
@@ -626,11 +710,21 @@ fn gedcom_families(
         if let Some(id) = family.right {
             lines.push(format!("1 WIFE {}", xref[&id]));
         }
-        if family.married.is_some() {
-            lines.push("1 MARR".into());
-            if let Some(date) = family.married {
-                lines.push(format!("2 DATE {}", gedcom_date(date)));
+        match family.union_kind {
+            Some(UnionKind::Marriage) => {
+                lines.push("1 MARR".into());
+                if let Some(date) = family.union_date {
+                    lines.push(format!("2 DATE {}", gedcom_date(date)));
+                }
             }
+            Some(UnionKind::Pacs) => {
+                lines.push("1 EVEN".into());
+                lines.push("2 TYPE PACS".into());
+                if let Some(date) = family.union_date {
+                    lines.push(format!("2 DATE {}", gedcom_date(date)));
+                }
+            }
+            None => {}
         }
         if let Some(date) = family.ended {
             lines.push("1 DIV".into());
@@ -653,7 +747,8 @@ fn gedcom_families(
 struct GedcomFamily {
     left: Option<Uuid>,
     right: Option<Uuid>,
-    married: Option<PartialDate>,
+    union_kind: Option<UnionKind>,
+    union_date: Option<PartialDate>,
     ended: Option<PartialDate>,
     children: Vec<Uuid>,
 }
@@ -708,7 +803,8 @@ fn remember_sibling_families(links: &[Link], families: &mut Vec<GedcomFamily>) {
         families.push(GedcomFamily {
             left: None,
             right: None,
-            married: None,
+            union_kind: None,
+            union_date: None,
             ended: None,
             children,
         });
@@ -858,6 +954,10 @@ fn tree_from(
             from_id: link.a,
             to_id: link.b,
             kind: link.kind,
+            union_kind: link.union_kind,
+            union_year: (link.kind == RelationKind::Partner)
+                .then(|| link.start.as_ref().map(PartialDate::year))
+                .flatten(),
         })
         .collect();
     Ok(FamilyTree {
@@ -928,20 +1028,69 @@ fn walk(start: Uuid, depth: u32, links: &[Link], up: bool, out: &mut HashSet<Uui
     }
 }
 
-fn add_siblings(focus: Uuid, links: &[Link], out: &mut HashSet<Uuid>) {
+/// Aunts, uncles, first cousins, nieces and nephews. Not their children, and not
+/// siblings of grandparents.
+fn add_close_collateral(focus: Uuid, links: &[Link], out: &mut HashSet<Uuid>) {
+    let parents = parents_of(focus, links);
+    for sibling in siblings_of(focus, links) {
+        out.insert(sibling);
+        for niece in children_of(sibling, links) {
+            out.insert(niece);
+        }
+    }
+    let mut aunts = Vec::new();
+    for parent in &parents {
+        for relative in siblings_of(*parent, links) {
+            if relative == focus || parents.contains(&relative) {
+                continue;
+            }
+            aunts.push(relative);
+        }
+    }
+    for aunt in aunts {
+        out.insert(aunt);
+        for grand in parents_of(aunt, links) {
+            if parents
+                .iter()
+                .any(|parent| parents_of(*parent, links).contains(&grand))
+            {
+                out.insert(grand);
+            }
+        }
+        for cousin in children_of(aunt, links) {
+            out.insert(cousin);
+        }
+    }
+}
+
+fn siblings_of(focus: Uuid, links: &[Link]) -> Vec<Uuid> {
+    let mut siblings = Vec::new();
     for parent in parents_of(focus, links) {
-        out.extend(children_of(parent, links));
+        for child in children_of(parent, links) {
+            if child != focus && !siblings.contains(&child) {
+                siblings.push(child);
+            }
+        }
     }
     for link in links {
         if !matches!(link.kind, RelationKind::Sibling | RelationKind::HalfSibling) {
             continue;
         }
-        if link.a == focus {
-            out.insert(link.b);
+        let other = if link.a == focus {
+            Some(link.b)
         } else if link.b == focus {
-            out.insert(link.a);
+            Some(link.a)
+        } else {
+            None
+        };
+        if let Some(other) = other
+            && other != focus
+            && !siblings.contains(&other)
+        {
+            siblings.push(other);
         }
     }
+    siblings
 }
 
 fn add_partners(links: &[Link], out: &mut HashSet<Uuid>) {
@@ -1543,11 +1692,12 @@ fn tagged_people(conn: &Connection, picture_id: Uuid) -> Result<Vec<Uuid>> {
 fn load_links(conn: &Connection) -> Result<Vec<Link>> {
     let mut statement = conn.prepare(
         "SELECT id, person_a, person_b, kind, start_precision, start_year, start_month, start_day,
-                end_precision, end_year, end_month, end_day
+                end_precision, end_year, end_month, end_day, union_kind
          FROM relationship",
     )?;
     let rows = statement.query_map([], |row| {
         let kind: String = row.get(3)?;
+        let union_kind: Option<String> = row.get(12)?;
         Ok((
             uuid_at(row, 0)?,
             uuid_at(row, 1)?,
@@ -1555,14 +1705,25 @@ fn load_links(conn: &Connection) -> Result<Vec<Link>> {
             kind,
             catalog::date_from_row(row, 4)?,
             catalog::date_from_row(row, 8)?,
+            union_kind,
         ))
     })?;
     let mut links = Vec::new();
     for row in rows {
-        let (id, a, b, kind, start, end) = row?;
+        let (id, a, b, kind, start, end, union_kind) = row?;
         let Some(kind) = RelationKind::parse(&kind) else {
             tracing::warn!(%id, kind, "skipped an unknown relationship");
             continue;
+        };
+        let union_kind = match union_kind.as_deref() {
+            None => None,
+            Some(text) => match UnionKind::parse(text) {
+                Some(parsed) => Some(parsed),
+                None => {
+                    tracing::warn!(%id, union = text, "ignored an unknown union");
+                    None
+                }
+            },
         };
         links.push(Link {
             id,
@@ -1571,6 +1732,7 @@ fn load_links(conn: &Connection) -> Result<Vec<Link>> {
             kind,
             start,
             end,
+            union_kind,
         });
     }
     Ok(links)
@@ -1800,6 +1962,11 @@ mod tests {
             None,
         )
         .unwrap();
+        conn.execute(
+            "UPDATE relationship SET union_kind = 'marriage' WHERE kind = 'partner'",
+            [],
+        )
+        .unwrap();
         parent(&conn, ids["spouse"], ids["inlaw"]);
         // inlaw is a child of spouse, so from me that is a step child if spouse is partner and inlaw's other parent isn't me.
         // Make inlaw the brother of spouse instead: undo by using a parent of spouse.
@@ -1931,8 +2098,56 @@ mod tests {
         assert!(names.contains("Sis"));
         assert!(names.contains("Child"));
         assert!(names.contains("Spouse"));
-        assert!(!names.contains("Cousin"));
-        assert!(!names.contains("Aunt"));
+        assert!(names.contains("Aunt"));
+        assert!(names.contains("Cousin"));
+        assert!(!names.contains("Second"));
+        let ancestors =
+            family_tree(&conn, ids["me"], TreeMode::Ancestors, 6, Some(ids["me"])).unwrap();
+        let ancestor_names: HashSet<_> = ancestors
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(!ancestor_names.contains("Cousin"));
+        assert!(!ancestor_names.contains("Aunt"));
+    }
+
+    #[test]
+    fn a_pacs_is_stored_and_exported_on_its_own() {
+        let conn = open_in_memory().unwrap();
+        let left = person(&conn, "Left", "female");
+        let right = person(&conn, "Right", "male");
+        let id = connect(
+            &conn,
+            left,
+            right,
+            RelationKind::Partner,
+            Some(PartialDate::Year { year: 2012 }),
+            None,
+        )
+        .unwrap();
+        set_partnership(
+            &conn,
+            PartnershipUpdate {
+                id,
+                union_kind: Some(UnionKind::Pacs),
+                start: Some(PartialDate::Year { year: 2012 }),
+            },
+        )
+        .unwrap();
+        let tree = family_tree(&conn, left, TreeMode::Hourglass, 1, None).unwrap();
+        let link = tree
+            .links
+            .iter()
+            .find(|link| link.kind == RelationKind::Partner)
+            .expect("partner link");
+        assert_eq!(link.union_kind, Some(UnionKind::Pacs));
+        assert_eq!(link.union_year, Some(2012));
+        let text = gedcom_document(&conn).unwrap();
+        assert!(text.contains("1 EVEN"));
+        assert!(text.contains("2 TYPE PACS"));
+        assert!(text.contains("2 DATE 2012"));
+        assert!(!text.contains("1 MARR"));
     }
 
     #[test]
@@ -2012,6 +2227,7 @@ mod tests {
                 kind: RelationKind::Parent,
                 start: None,
                 end: None,
+                union_kind: None,
             },
         )
         .unwrap();

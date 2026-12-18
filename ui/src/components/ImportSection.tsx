@@ -1,20 +1,52 @@
+import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 
-import { PICTURE_EXTENSIONS, type ImportProgress, type ImportSummary } from "../api";
+import {
+  api,
+  PICTURE_EXTENSIONS,
+  type ImportProgress,
+  type ImportReview as Review,
+  type ImportSummary,
+} from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
+import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { NearDuplicates } from "./NearDuplicates";
+import { ImportReview } from "./ImportReview";
+
+interface Props {
+  libraryPath: string;
+  registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+  onOpenPerson: (id: string) => void;
+}
 
 function asPaths(selected: string | string[] | null): string[] {
   if (selected === null) return [];
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export function ImportSection() {
+export function ImportSection({ libraryPath, registerVersionDrop, onOpenPerson }: Props) {
   const t = useT();
-  const { progress, summary, error, start, cancel, dismiss } = useImport();
+  const { progress, summary, error, start, cancel, dismiss, libraryVersion, refresh } = useImport();
+  const { run, error: reviewError } = useAction();
+  const [review, setReview] = useState<Review | null>(null);
+  const [thumbs, setThumbs] = useState("");
+  const [loaded, setLoaded] = useState(false);
   const running = progress !== null;
+
+  useEffect(() => {
+    let cancelled = false;
+    void run(async () => {
+      const value = await api.importReview();
+      if (cancelled) return;
+      setThumbs(value.thumbnailsDir);
+      setReview(value.review);
+      setLoaded(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryVersion, run]);
 
   const importFolders = async () => {
     await start(asPaths(await open({ directory: true, multiple: true })));
@@ -24,6 +56,32 @@ export function ImportSection() {
     const filters = [{ name: t("import-file-filter"), extensions: PICTURE_EXTENSIONS }];
     await start(asPaths(await open({ multiple: true, filters })));
   };
+
+  if (!loaded && !running) {
+    return reviewError ? (
+      <ErrorText error={reviewError} />
+    ) : (
+      <p className="muted">{t("loading")}</p>
+    );
+  }
+
+  if (!running && review) {
+    return (
+      <ImportReview
+        review={review}
+        thumbnailsDir={thumbs}
+        summary={summary}
+        libraryPath={libraryPath}
+        registerVersionDrop={registerVersionDrop}
+        onOpenPerson={onOpenPerson}
+        onChanged={refresh}
+        onFinished={() => {
+          dismiss();
+          refresh();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="import">
@@ -39,9 +97,8 @@ export function ImportSection() {
       <p className="muted hint">{t("import-drop-hint")}</p>
 
       {progress && <ProgressPanel progress={progress} onCancel={cancel} />}
-      {summary && <SummaryPanel summary={summary} onDismiss={dismiss} />}
-      <NearDuplicates />
-      <ErrorText error={error} />
+      {summary && !review && <SummaryPanel summary={summary} onDismiss={dismiss} />}
+      <ErrorText error={error ?? reviewError} />
     </div>
   );
 }

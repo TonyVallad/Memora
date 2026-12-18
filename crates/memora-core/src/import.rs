@@ -21,6 +21,7 @@ use walkdir::WalkDir;
 use crate::catalog::{self, NewPicture, NewVersion};
 use crate::error::{CoreError, Result};
 use crate::formats::{self, Format};
+use crate::intake::{self, ImportedPicture};
 use crate::layout::{self, FolderHint};
 use crate::metadata::{self, ImageMetadata};
 use crate::{fingerprint, thumbnails};
@@ -130,6 +131,7 @@ pub fn run_import(
     on_progress(&progress);
 
     let mut failures = Vec::new();
+    let mut imported_pictures = Vec::new();
     let mut seen_hashes = HashSet::new();
     let known_hashes = catalog::image_hashes(conn)?;
     crate::versions::backfill_perceptual_hashes(library.root, conn)?;
@@ -186,7 +188,10 @@ pub fn run_import(
                     &mut known_perceptual,
                 )
             }) {
-                Ok(Placed::Imported) => progress.imported += 1,
+                Ok(Placed::Imported(picture)) => {
+                    progress.imported += 1;
+                    imported_pictures.push(picture);
+                }
                 Ok(Placed::Duplicate) => progress.duplicates += 1,
                 Err((path, reason)) => {
                     tracing::warn!(path = %path.display(), ?reason, "could not import file");
@@ -201,6 +206,10 @@ pub fn run_import(
             on_progress(&progress);
         }
     });
+
+    if !imported_pictures.is_empty() {
+        intake::record(conn, &imported_pictures)?;
+    }
 
     progress.phase = if cancel.load(Ordering::Relaxed) {
         ImportPhase::Cancelled
@@ -356,7 +365,7 @@ pub(crate) fn decode(format: Format, bytes: &[u8], path: &Path) -> Option<Dynami
 }
 
 enum Placed {
-    Imported,
+    Imported(ImportedPicture),
     Duplicate,
 }
 
@@ -378,7 +387,9 @@ fn place(
     }
 
     let hint: Option<FolderHint> = layout::folder_hint(&source, &file.candidate.source_root);
-    let event = layout::event_for(file.metadata.date, hint.as_ref());
+    // The folder name stays a suggestion. The copy is filed by the picture's own date.
+    let date = layout::picture_date(file.metadata.date, hint.as_ref());
+    let event = layout::event_for(date, None);
     let folder = layout::event_folder(&event);
     let destination_dir = folder
         .split('/')
@@ -410,7 +421,7 @@ fn place(
         let picture = NewPicture {
             id: picture_id,
             event_id,
-            date: layout::picture_date(file.metadata.date, hint.as_ref()),
+            date,
             time: file.metadata.time,
             description: file.metadata.description.as_deref(),
             gps: file.metadata.gps,
@@ -449,6 +460,11 @@ fn place(
         return Err(fail(FailureReason::Database));
     }
     tracing::debug!(path = %relative_path, "picture imported");
+    let placed = ImportedPicture {
+        picture_id,
+        source_id: file.candidate.source_root.display().to_string(),
+        folder: intake::relative_folder(&source, &file.candidate.source_root),
+    };
     if let Some(hash) = file.perceptual_hash {
         if let Err(error) =
             crate::versions::suggest_near_duplicates(conn, picture_id, hash, known_perceptual)
@@ -457,7 +473,7 @@ fn place(
         }
         known_perceptual.push((picture_id, hash));
     }
-    Ok(Placed::Imported)
+    Ok(Placed::Imported(placed))
 }
 
 /// Copies through a temporary file, checks the copy's hash, then renames it into place.
@@ -561,7 +577,7 @@ mod tests {
         assert!(
             f.library
                 .join("2023")
-                .join("2023-11-15 Tony's Birthday")
+                .join("2023-11-15")
                 .join("a.png")
                 .is_file()
         );
@@ -582,7 +598,28 @@ mod tests {
 
         let gallery = catalog::gallery(&f.conn).unwrap();
         assert_eq!(gallery.len(), 2);
-        assert_eq!(gallery[0].label.as_deref(), Some("Tony's Birthday"));
+        assert!(gallery.iter().all(|event| event.label.is_none()));
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        assert_eq!(review.phase, "versions");
+        let birthday = review
+            .suggestions
+            .iter()
+            .find(|suggestion| suggestion.name == "Tony's Birthday")
+            .unwrap();
+        assert_eq!(birthday.role, "sub");
+        assert_eq!(
+            birthday.date,
+            Some(crate::dates::PartialDate::day(2023, 11, 15).unwrap())
+        );
+        let scans = review
+            .suggestions
+            .iter()
+            .find(|suggestion| suggestion.name == "1950s")
+            .unwrap();
+        assert_eq!(
+            scans.date,
+            Some(crate::dates::PartialDate::Decade { decade: 1950 })
+        );
         let first = &gallery[0].pictures[0];
         assert!(first.has_thumbnail);
         assert!(thumbnails::thumbnail_path(&f.thumbnails, first.id).is_file());
@@ -664,9 +701,133 @@ mod tests {
         assert!(
             f.library
                 .join("1972")
-                .join("1972-07 Summer at the lake")
+                .join("1972-07")
                 .join("photo.png")
                 .is_file()
         );
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        assert_eq!(review.suggestions.len(), 1);
+        assert_eq!(review.suggestions[0].name, "Summer at the lake");
+        assert_eq!(review.suggestions[0].role, "root");
+        assert_eq!(
+            review.suggestions[0].date,
+            Some(crate::dates::PartialDate::month(1972, 7).unwrap())
+        );
+    }
+
+    #[test]
+    fn confirming_an_event_moves_only_the_selected_pictures() {
+        let mut f = fixture();
+        let folder = f.source.join("2023-11-15 Tony's Birthday");
+        write_png(&folder.join("a.png"), 1);
+        write_png(&folder.join("b.png"), 2);
+        import(&mut f, &[folder]);
+
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        let suggestion = review
+            .suggestions
+            .iter()
+            .find(|item| item.role == "root")
+            .unwrap();
+        assert_eq!(suggestion.name, "Tony's Birthday");
+        let kept = suggestion.picture_ids[0];
+        intake::assign(
+            &f.library,
+            &mut f.conn,
+            &intake::AssignRequest {
+                batch_id: review.batch_id,
+                suggestion_id: Some(suggestion.id),
+                picture_ids: vec![kept],
+                album: None,
+                event: Some(intake::EventTarget::New {
+                    name: suggestion.name.clone(),
+                    date: suggestion.date,
+                }),
+                link_event_id: None,
+            },
+        )
+        .unwrap();
+
+        assert!(
+            f.library
+                .join("2023")
+                .join("2023-11-15 Tony's Birthday")
+                .join("a.png")
+                .is_file()
+                || f.library
+                    .join("2023")
+                    .join("2023-11-15 Tony's Birthday")
+                    .join("b.png")
+                    .is_file()
+        );
+        let again = intake::review(&f.conn).unwrap().unwrap();
+        assert!(again.suggestions.is_empty());
+        assert_eq!(again.loose, vec![suggestion.picture_ids[1]]);
+    }
+
+    #[test]
+    fn a_subfolder_album_can_link_to_the_main_event() {
+        let mut f = fixture();
+        let root = f.source.join("Holidays");
+        write_png(&root.join("a.png"), 1);
+        write_png(&root.join("Rome").join("b.png"), 2);
+        import(&mut f, &[root]);
+
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        let main = review
+            .suggestions
+            .iter()
+            .find(|item| item.role == "root")
+            .unwrap();
+        let rome = review
+            .suggestions
+            .iter()
+            .find(|item| item.name == "Rome")
+            .unwrap();
+        assert_eq!(rome.role, "sub");
+        intake::assign(
+            &f.library,
+            &mut f.conn,
+            &intake::AssignRequest {
+                batch_id: review.batch_id,
+                suggestion_id: Some(main.id),
+                picture_ids: main.picture_ids.clone(),
+                album: None,
+                event: Some(intake::EventTarget::New {
+                    name: "Holidays".into(),
+                    date: None,
+                }),
+                link_event_id: None,
+            },
+        )
+        .unwrap();
+
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        let rome = review
+            .suggestions
+            .iter()
+            .find(|item| item.name == "Rome")
+            .unwrap();
+        let event_id = rome.main_event_id.unwrap();
+        intake::assign(
+            &f.library,
+            &mut f.conn,
+            &intake::AssignRequest {
+                batch_id: review.batch_id,
+                suggestion_id: Some(rome.id),
+                picture_ids: rome.picture_ids.clone(),
+                album: Some(intake::GroupTarget::New {
+                    name: "Rome".into(),
+                }),
+                event: None,
+                link_event_id: Some(event_id),
+            },
+        )
+        .unwrap();
+
+        let albums = crate::organize::list_albums(&f.conn).unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(albums[0].name, "Rome");
+        assert_eq!(albums[0].event_id, Some(event_id));
     }
 }

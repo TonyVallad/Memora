@@ -1,0 +1,884 @@
+//! After a copy, the pictures wait here until the user finishes the import pages.
+//!
+//! The copy itself files each picture by its own date. The source folder name, and a
+//! date written in that name, are kept as a suggestion. Nothing is written into picture files.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::catalog::{self, PictureThumb};
+use crate::dates::PartialDate;
+use crate::error::{CoreError, Result};
+use crate::layout::{self, EventKey};
+use crate::metadata;
+use crate::organize::{self, AlbumSummary};
+use crate::people::{self, FaceView};
+
+/// One picture the copy just placed, with the source folder it came from.
+pub struct ImportedPicture {
+    pub picture_id: Uuid,
+    /// The folder the user chose, or the parent folder of a chosen file.
+    pub source_id: String,
+    /// Folders under `source_id`, joined with `/`. Empty when the file sat in the source itself.
+    pub folder: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportReview {
+    pub batch_id: Uuid,
+    pub phase: String,
+    pub suggestions: Vec<SuggestionView>,
+    pub loose: Vec<Uuid>,
+    pub pictures: Vec<PictureThumb>,
+    pub albums: Vec<AlbumSummary>,
+    pub events: Vec<EventOption>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionView {
+    pub id: Uuid,
+    pub role: String,
+    pub name: String,
+    pub date: Option<PartialDate>,
+    pub picture_ids: Vec<Uuid>,
+    /// The event created from the folder the user imported, once that suggestion is confirmed.
+    pub main_event_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventOption {
+    pub id: Uuid,
+    pub label: Option<String>,
+    pub date: Option<PartialDate>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignRequest {
+    pub batch_id: Uuid,
+    pub suggestion_id: Option<Uuid>,
+    pub picture_ids: Vec<Uuid>,
+    pub album: Option<GroupTarget>,
+    pub event: Option<EventTarget>,
+    pub link_event_id: Option<Uuid>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum GroupTarget {
+    New { name: String },
+    Existing { id: Uuid },
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum EventTarget {
+    New {
+        name: String,
+        date: Option<PartialDate>,
+    },
+    Existing {
+        id: Uuid,
+    },
+}
+
+struct Item {
+    picture_id: Uuid,
+    source_id: String,
+    folder: String,
+    has_thumbnail: bool,
+}
+
+struct SuggestionRow {
+    id: Uuid,
+    source_id: String,
+    folder: String,
+    name: String,
+    role: String,
+    date: Option<PartialDate>,
+}
+
+/// Remembers a finished copy so its folders can be confirmed as albums and events.
+pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Option<Uuid>> {
+    if imported.is_empty() {
+        return Ok(None);
+    }
+    let batch_id = Uuid::new_v4();
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO import_batch (id, created_at, phase) VALUES (?1, ?2, 'versions')",
+        params![batch_id.to_string(), now_unix()],
+    )?;
+
+    let mut sources = HashSet::new();
+    let mut folders: HashSet<(String, String)> = HashSet::new();
+    for picture in imported {
+        tx.execute(
+            "INSERT INTO import_item (batch_id, picture_id, source_id, folder)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![
+                batch_id.to_string(),
+                picture.picture_id.to_string(),
+                picture.source_id,
+                picture.folder,
+            ],
+        )?;
+        sources.insert(picture.source_id.clone());
+        folders.insert((picture.source_id.clone(), String::new()));
+        for folder in folder_chain(&picture.folder) {
+            folders.insert((picture.source_id.clone(), folder));
+        }
+    }
+    for source_id in &sources {
+        tx.execute(
+            "INSERT INTO import_source (batch_id, source_id, name) VALUES (?1, ?2, ?3)",
+            params![batch_id.to_string(), source_id, source_name(source_id)],
+        )?;
+    }
+    for (source_id, folder) in &folders {
+        let (name, date, role) = if folder.is_empty() {
+            let (name, date) = title_and_date(&source_name(source_id));
+            (name, date, "root")
+        } else {
+            let leaf = folder.rsplit('/').next().unwrap_or(folder);
+            let (name, date) = title_and_date(leaf);
+            (name, date, "sub")
+        };
+        tx.execute(
+            "INSERT INTO import_suggestion
+                (id, batch_id, source_id, folder, name, role,
+                 date_precision, date_year, date_month, date_day)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![
+                Uuid::new_v4().to_string(),
+                batch_id.to_string(),
+                source_id,
+                folder,
+                name,
+                role,
+                date.map(|value| value.precision()),
+                date.map(|value| value.year()),
+                date.and_then(|value| value.month_value()),
+                date.and_then(|value| value.day_value()),
+            ],
+        )?;
+    }
+    tx.commit()?;
+    tracing::info!(
+        %batch_id,
+        pictures = imported.len(),
+        sources = sources.len(),
+        "import review recorded"
+    );
+    Ok(Some(batch_id))
+}
+
+/// The newest import that has not been dismissed. `None` when there is nothing to confirm.
+pub fn review(conn: &Connection) -> Result<Option<ImportReview>> {
+    let Some((batch_id, phase)) = newest_batch(conn)? else {
+        return Ok(None);
+    };
+    let items = items(conn, batch_id)?;
+    let suggestions = suggestions(conn, batch_id)?;
+    let mains = main_events(conn, batch_id)?;
+    drop_empty_suggestions(conn, &suggestions, &items)?;
+
+    let suggestions = suggestions
+        .into_iter()
+        .filter_map(|row| {
+            let picture_ids = pictures_for(&row, &items);
+            if picture_ids.is_empty() {
+                return None;
+            }
+            Some(SuggestionView {
+                id: row.id,
+                role: row.role,
+                name: row.name,
+                date: row.date,
+                main_event_id: mains.get(&row.source_id).copied().flatten(),
+                picture_ids,
+            })
+        })
+        .collect::<Vec<_>>();
+
+    let loose = loose_ids(conn, &items)?;
+    tracing::debug!(
+        %batch_id,
+        suggestions = suggestions.len(),
+        loose = loose.len(),
+        pictures = items.len(),
+        "import review loaded"
+    );
+    Ok(Some(ImportReview {
+        batch_id,
+        phase,
+        suggestions,
+        loose,
+        pictures: items
+            .into_iter()
+            .map(|item| PictureThumb {
+                id: item.picture_id,
+                has_thumbnail: item.has_thumbnail,
+                width: None,
+                height: None,
+            })
+            .collect(),
+        albums: organize::list_albums(conn)?,
+        events: event_options(conn)?,
+    }))
+}
+
+/// Creates or extends the chosen album and event, then drops that suggestion.
+pub fn assign(root: &Path, conn: &mut Connection, request: &AssignRequest) -> Result<()> {
+    if request.picture_ids.is_empty() || (request.album.is_none() && request.event.is_none()) {
+        return Err(CoreError::ImportChoice);
+    }
+    let allowed = allowed_pictures(conn, request)?;
+    if request.picture_ids.iter().any(|id| !allowed.contains(id)) {
+        return Err(CoreError::ImportChoice);
+    }
+    if let Some(suggestion_id) = request.suggestion_id
+        && suggestion_role(conn, suggestion_id)?.as_deref() == Some("sub")
+        && request.event.is_some()
+    {
+        return Err(CoreError::ImportChoice);
+    }
+
+    let created_event = matches!(request.event, Some(EventTarget::New { .. }));
+    let event_id = match &request.event {
+        Some(EventTarget::New { name, date }) => Some(create_event(conn, name, *date)?),
+        Some(EventTarget::Existing { id }) => {
+            catalog::event(conn, *id)?;
+            Some(*id)
+        }
+        None => None,
+    };
+    if let Some(event_id) = event_id {
+        if let Err(error) = move_pictures(root, conn, &request.picture_ids, event_id) {
+            if created_event {
+                catalog::delete_empty_events(conn)?;
+            }
+            return Err(error);
+        }
+        remember_main_event(conn, request, event_id)?;
+    }
+
+    if let Some(album) = &request.album {
+        let created = matches!(album, GroupTarget::New { .. });
+        let album_id = match album {
+            GroupTarget::New { name } => organize::create_album(conn, name)?.id,
+            GroupTarget::Existing { id } => {
+                add_pictures(conn, *id, &request.picture_ids)?;
+                *id
+            }
+        };
+        if created {
+            organize::set_album_pictures(conn, album_id, &request.picture_ids)?;
+        }
+        let link = request.link_event_id.or(event_id);
+        link_album(conn, album_id, link)?;
+    }
+
+    if let Some(suggestion_id) = request.suggestion_id {
+        conn.execute(
+            "DELETE FROM import_suggestion WHERE id = ?1 AND batch_id = ?2",
+            params![suggestion_id.to_string(), request.batch_id.to_string()],
+        )?;
+    }
+    catalog::delete_empty_events(conn)?;
+    tracing::info!(
+        batch_id = %request.batch_id,
+        pictures = request.picture_ids.len(),
+        album = request.album.is_some(),
+        event = request.event.is_some(),
+        "import suggestion confirmed"
+    );
+    Ok(())
+}
+
+pub fn skip(conn: &Connection, suggestion_id: Uuid) -> Result<()> {
+    let removed = conn.execute(
+        "DELETE FROM import_suggestion WHERE id = ?1",
+        params![suggestion_id.to_string()],
+    )?;
+    if removed == 0 {
+        return Err(CoreError::ImportChoice);
+    }
+    tracing::info!(%suggestion_id, "import suggestion skipped");
+    Ok(())
+}
+
+pub fn set_phase(conn: &Connection, batch_id: Uuid, phase: &str) -> Result<()> {
+    if !matches!(phase, "versions" | "organize" | "suggest" | "tag" | "recap") {
+        return Err(CoreError::ImportChoice);
+    }
+    let updated = conn.execute(
+        "UPDATE import_batch SET phase = ?2 WHERE id = ?1",
+        params![batch_id.to_string(), phase],
+    )?;
+    if updated == 0 {
+        return Err(CoreError::ImportChoice);
+    }
+    tracing::info!(%batch_id, phase, "import review phase changed");
+    Ok(())
+}
+
+pub fn dismiss(conn: &Connection, batch_id: Uuid) -> Result<()> {
+    let removed = conn.execute(
+        "DELETE FROM import_batch WHERE id = ?1",
+        params![batch_id.to_string()],
+    )?;
+    if removed == 0 {
+        return Err(CoreError::ImportChoice);
+    }
+    tracing::info!(%batch_id, "import review dismissed");
+    Ok(())
+}
+
+/// Faces on the pictures of one import: suggestions to confirm, and how many are already tagged.
+pub struct BatchFaces {
+    pub suggested: Vec<FaceView>,
+    pub confirmed: usize,
+}
+
+/// Suggested and confirmed faces on the pictures of one import.
+pub fn batch_faces(conn: &Connection, batch_id: Uuid) -> Result<BatchFaces> {
+    if !batch_exists(conn, batch_id)? {
+        return Err(CoreError::ImportChoice);
+    }
+    let mut suggested = Vec::new();
+    let mut confirmed = 0;
+    for item in items(conn, batch_id)? {
+        for face in people::faces_for_picture(conn, item.picture_id)? {
+            if face.status == "suggested" {
+                suggested.push(face);
+            } else if face.status == "confirmed" {
+                confirmed += 1;
+            }
+        }
+    }
+    suggested.sort_by(|left, right| {
+        right
+            .confidence
+            .partial_cmp(&left.confidence)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    tracing::debug!(
+        %batch_id,
+        suggested = suggested.len(),
+        confirmed,
+        "import faces loaded"
+    );
+    Ok(BatchFaces {
+        suggested,
+        confirmed,
+    })
+}
+
+/// Relative folder of `file` inside `source_root`, using `/`.
+pub fn relative_folder(file: &Path, source_root: &Path) -> String {
+    let Some(parent) = file.parent() else {
+        return String::new();
+    };
+    let Ok(relative) = parent.strip_prefix(source_root) else {
+        return String::new();
+    };
+    relative
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn batch_exists(conn: &Connection, batch_id: Uuid) -> Result<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM import_batch WHERE id = ?1",
+            params![batch_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+fn newest_batch(conn: &Connection) -> Result<Option<(Uuid, String)>> {
+    conn.query_row(
+        "SELECT id, phase FROM import_batch ORDER BY created_at DESC, id DESC LIMIT 1",
+        [],
+        |row| Ok((uuid_text(&row.get::<_, String>(0)?)?, row.get(1)?)),
+    )
+    .optional()
+    .map_err(CoreError::from)
+}
+
+fn items(conn: &Connection, batch_id: Uuid) -> Result<Vec<Item>> {
+    let mut stmt = conn.prepare(
+        "SELECT i.picture_id, i.source_id, i.folder, p.has_thumbnail
+         FROM import_item i
+         JOIN picture p ON p.id = i.picture_id
+         WHERE i.batch_id = ?1
+         ORDER BY p.imported_at, p.id",
+    )?;
+    let rows = stmt.query_map(params![batch_id.to_string()], |row| {
+        Ok(Item {
+            picture_id: uuid_text(&row.get::<_, String>(0)?)?,
+            source_id: row.get(1)?,
+            folder: row.get(2)?,
+            has_thumbnail: row.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn suggestions(conn: &Connection, batch_id: Uuid) -> Result<Vec<SuggestionRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, source_id, folder, name, role,
+                date_precision, date_year, date_month, date_day
+         FROM import_suggestion
+         WHERE batch_id = ?1
+         ORDER BY CASE role WHEN 'root' THEN 0 ELSE 1 END, folder, name",
+    )?;
+    let rows = stmt.query_map(params![batch_id.to_string()], suggestion_row)?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn suggestion_row(row: &Row<'_>) -> rusqlite::Result<SuggestionRow> {
+    Ok(SuggestionRow {
+        id: uuid_text(&row.get::<_, String>(0)?)?,
+        source_id: row.get(1)?,
+        folder: row.get(2)?,
+        name: row.get(3)?,
+        role: row.get(4)?,
+        date: catalog::date_from_row(row, 5)?,
+    })
+}
+
+fn main_events(conn: &Connection, batch_id: Uuid) -> Result<HashMap<String, Option<Uuid>>> {
+    let mut stmt =
+        conn.prepare("SELECT source_id, event_id FROM import_source WHERE batch_id = ?1")?;
+    let rows = stmt.query_map(params![batch_id.to_string()], |row| {
+        let event_id: Option<String> = row.get(1)?;
+        Ok((
+            row.get::<_, String>(0)?,
+            event_id.as_deref().map(uuid_text).transpose()?,
+        ))
+    })?;
+    rows.collect::<std::result::Result<_, _>>()
+        .map_err(CoreError::from)
+}
+
+fn drop_empty_suggestions(
+    conn: &Connection,
+    suggestions: &[SuggestionRow],
+    items: &[Item],
+) -> Result<()> {
+    for suggestion in suggestions {
+        if pictures_for(suggestion, items).is_empty() {
+            conn.execute(
+                "DELETE FROM import_suggestion WHERE id = ?1",
+                params![suggestion.id.to_string()],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn pictures_for(suggestion: &SuggestionRow, items: &[Item]) -> Vec<Uuid> {
+    items
+        .iter()
+        .filter(|item| {
+            item.source_id == suggestion.source_id && covers(&suggestion.folder, &item.folder)
+        })
+        .map(|item| item.picture_id)
+        .collect()
+}
+
+fn covers(suggestion_folder: &str, picture_folder: &str) -> bool {
+    if suggestion_folder.is_empty() {
+        return true;
+    }
+    picture_folder == suggestion_folder
+        || picture_folder
+            .strip_prefix(suggestion_folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn loose_ids(conn: &Connection, items: &[Item]) -> Result<Vec<Uuid>> {
+    let mut loose = Vec::new();
+    for item in items {
+        if in_album(conn, item.picture_id)? || named_event(conn, item.picture_id)? {
+            continue;
+        }
+        loose.push(item.picture_id);
+    }
+    Ok(loose)
+}
+
+fn in_album(conn: &Connection, picture_id: Uuid) -> Result<bool> {
+    let found: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM album_picture WHERE picture_id = ?1
+             UNION
+             SELECT 1 FROM picture p
+             JOIN album_event ae ON ae.event_id = p.event_id
+             WHERE p.id = ?1
+             LIMIT 1",
+            params![picture_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
+fn named_event(conn: &Connection, picture_id: Uuid) -> Result<bool> {
+    let label: Option<String> = conn.query_row(
+        "SELECT e.label FROM picture p JOIN event e ON e.id = p.event_id WHERE p.id = ?1",
+        params![picture_id.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(label.is_some())
+}
+
+fn allowed_pictures(conn: &Connection, request: &AssignRequest) -> Result<HashSet<Uuid>> {
+    let items = items(conn, request.batch_id)?;
+    let Some(suggestion_id) = request.suggestion_id else {
+        return Ok(items.into_iter().map(|item| item.picture_id).collect());
+    };
+    let suggestion = suggestions(conn, request.batch_id)?
+        .into_iter()
+        .find(|row| row.id == suggestion_id)
+        .ok_or(CoreError::ImportChoice)?;
+    Ok(pictures_for(&suggestion, &items).into_iter().collect())
+}
+
+fn suggestion_role(conn: &Connection, id: Uuid) -> Result<Option<String>> {
+    conn.query_row(
+        "SELECT role FROM import_suggestion WHERE id = ?1",
+        params![id.to_string()],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(CoreError::from)
+}
+
+fn create_event(conn: &Connection, name: &str, date: Option<PartialDate>) -> Result<Uuid> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 {
+        return Err(CoreError::InvalidName);
+    }
+    let key = EventKey {
+        date,
+        label: Some(name.to_owned()),
+    };
+    let folder = layout::event_folder(&key);
+    if catalog::event_id_by_folder(conn, &folder)?.is_some() {
+        return Err(CoreError::EventFolderTaken(folder));
+    }
+    catalog::find_or_create_event(conn, &key, &folder)
+}
+
+fn add_pictures(conn: &Connection, album_id: Uuid, pictures: &[Uuid]) -> Result<()> {
+    let mut owned = organize::album(conn, album_id)?.pictures;
+    for picture in pictures {
+        if !owned.contains(picture) {
+            owned.push(*picture);
+        }
+    }
+    organize::set_album_pictures(conn, album_id, &owned)?;
+    Ok(())
+}
+
+fn link_album(conn: &Connection, album_id: Uuid, event_id: Option<Uuid>) -> Result<()> {
+    let Some(event_id) = event_id else {
+        return Ok(());
+    };
+    if organize::album(conn, album_id)?.event_id.is_some() {
+        return Ok(());
+    }
+    organize::set_album_link(conn, album_id, Some(event_id))?;
+    Ok(())
+}
+
+fn remember_main_event(conn: &Connection, request: &AssignRequest, event_id: Uuid) -> Result<()> {
+    let Some(suggestion_id) = request.suggestion_id else {
+        return Ok(());
+    };
+    if suggestion_role(conn, suggestion_id)?.as_deref() != Some("root") {
+        return Ok(());
+    }
+    let source_id: Option<String> = conn
+        .query_row(
+            "SELECT source_id FROM import_suggestion WHERE id = ?1",
+            params![suggestion_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(source_id) = source_id else {
+        return Ok(());
+    };
+    conn.execute(
+        "UPDATE import_source SET event_id = ?3 WHERE batch_id = ?1 AND source_id = ?2",
+        params![
+            request.batch_id.to_string(),
+            source_id,
+            event_id.to_string()
+        ],
+    )?;
+    Ok(())
+}
+
+fn move_pictures(
+    root: &Path,
+    conn: &mut Connection,
+    pictures: &[Uuid],
+    event_id: Uuid,
+) -> Result<()> {
+    let event = catalog::event(conn, event_id)?;
+    let target = layout::library_path(root, &event.folder);
+    std::fs::create_dir_all(&target).map_err(|error| CoreError::io(&target, error))?;
+
+    let mut moved = Vec::new();
+    let mut updates = Vec::new();
+    let result = (|| -> Result<()> {
+        for picture_id in pictures {
+            if picture_event(conn, *picture_id)? == event_id {
+                continue;
+            }
+            for version in catalog::versions(conn, *picture_id)? {
+                let source = layout::library_path(root, &version.path);
+                let file_name = source
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("picture");
+                let file_name =
+                    layout::unique_file_name(file_name, |name| target.join(name).exists());
+                let destination = target.join(&file_name);
+                relocate(&source, &destination)?;
+                moved.push(Moved {
+                    from: source,
+                    to: destination.clone(),
+                });
+                updates.push((version.id, format!("{}/{file_name}", event.folder)));
+            }
+        }
+        let tx = conn.transaction()?;
+        for (version_id, path) in &updates {
+            catalog::set_version_path(&tx, *version_id, path)?;
+        }
+        for picture_id in pictures {
+            tx.execute(
+                "UPDATE picture SET event_id = ?2 WHERE id = ?1",
+                params![picture_id.to_string(), event_id.to_string()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        for file in moved.iter().rev() {
+            restore(file);
+        }
+        return Err(error);
+    }
+    for file in &moved {
+        if let Some(parent) = file.from.parent() {
+            remove_empty_folders(root, parent);
+        }
+    }
+    tracing::debug!(files = updates.len(), folder = %event.folder, "pictures moved into event");
+    Ok(())
+}
+
+/// Moves pictures into an existing event, then drops events that this left empty.
+pub fn move_to_event(
+    root: &Path,
+    conn: &mut Connection,
+    pictures: &[Uuid],
+    event_id: Uuid,
+) -> Result<()> {
+    move_pictures(root, conn, pictures, event_id)?;
+    catalog::delete_empty_events(conn)?;
+    organize::forget_absent_covers(conn)?;
+    tracing::info!(%event_id, pictures = pictures.len(), "pictures moved to event");
+    Ok(())
+}
+
+/// Moves each picture out of its current event and into the plain folder for its own date.
+pub fn release_pictures(root: &Path, conn: &mut Connection, pictures: &[Uuid]) -> Result<()> {
+    let mut groups: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for picture_id in pictures {
+        let (current, date) = picture_home(conn, *picture_id)?;
+        let key = EventKey { date, label: None };
+        let folder = layout::event_folder(&key);
+        let destination = catalog::find_or_create_event(conn, &key, &folder)?;
+        if destination == current {
+            continue;
+        }
+        groups.entry(destination).or_default().push(*picture_id);
+    }
+    for (event_id, ids) in groups {
+        move_pictures(root, conn, &ids, event_id)?;
+    }
+    catalog::delete_empty_events(conn)?;
+    organize::forget_absent_covers(conn)?;
+    tracing::info!(
+        pictures = pictures.len(),
+        "pictures released from their events"
+    );
+    Ok(())
+}
+
+fn picture_home(conn: &Connection, id: Uuid) -> Result<(Uuid, Option<PartialDate>)> {
+    let row = conn
+        .query_row(
+            "SELECT event_id, date_precision, date_year, date_month, date_day
+             FROM picture WHERE id = ?1",
+            params![id.to_string()],
+            |row| Ok((row.get::<_, String>(0)?, catalog::date_from_row(row, 1)?)),
+        )
+        .optional()?
+        .ok_or(CoreError::PictureNotFound(id))?;
+    Ok((uuid_owned(row.0)?, row.1))
+}
+
+fn picture_event(conn: &Connection, picture_id: Uuid) -> Result<Uuid> {
+    let id: String = conn.query_row(
+        "SELECT event_id FROM picture WHERE id = ?1",
+        params![picture_id.to_string()],
+        |row| row.get(0),
+    )?;
+    uuid_owned(id)
+}
+
+struct Moved {
+    from: PathBuf,
+    to: PathBuf,
+}
+
+fn relocate(from: &Path, to: &Path) -> Result<()> {
+    std::fs::rename(from, to).map_err(|error| CoreError::io(from, error))?;
+    let pairs = sidecar_pairs(from, to);
+    for (source, destination) in &pairs {
+        if !source.is_file() {
+            continue;
+        }
+        if let Err(error) = std::fs::rename(source, destination) {
+            let _ = std::fs::rename(to, from);
+            for (source, destination) in &pairs {
+                if destination.is_file() && !source.exists() {
+                    let _ = std::fs::rename(destination, source);
+                }
+            }
+            return Err(CoreError::io(source, error));
+        }
+    }
+    Ok(())
+}
+
+fn restore(moved: &Moved) {
+    if relocate(&moved.to, &moved.from).is_err() {
+        tracing::error!(path = %moved.to.display(), "could not move a picture back");
+    }
+}
+
+fn sidecar_pairs(from: &Path, to: &Path) -> [(PathBuf, PathBuf); 2] {
+    [
+        (metadata::sidecar_path(from), metadata::sidecar_path(to)),
+        (from.with_extension("xmp"), to.with_extension("xmp")),
+    ]
+}
+
+fn remove_empty_folders(root: &Path, folder: &Path) {
+    let mut current = Some(folder);
+    while let Some(dir) = current.filter(|dir| *dir != root && dir.starts_with(root)) {
+        if !dir.exists() {
+            current = dir.parent();
+            continue;
+        }
+        let empty = std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+        if !empty {
+            break;
+        }
+        if std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+        current = dir.parent();
+    }
+}
+
+fn event_options(conn: &Connection) -> Result<Vec<EventOption>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, label, date_precision, date_year, date_month, date_day
+         FROM event
+         ORDER BY sort_key IS NULL, sort_key DESC, folder",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(EventOption {
+            id: uuid_text(&row.get::<_, String>(0)?)?,
+            label: row.get(1)?,
+            date: catalog::date_from_row(row, 2)?,
+        })
+    })?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn folder_chain(folder: &str) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut current = String::new();
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        if !current.is_empty() {
+            current.push('/');
+        }
+        current.push_str(part);
+        chain.push(current.clone());
+    }
+    chain
+}
+
+fn source_name(source_id: &str) -> String {
+    Path::new(source_id)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(source_id)
+        .to_owned()
+}
+
+fn title_and_date(folder_name: &str) -> (String, Option<PartialDate>) {
+    match crate::dates::parse_date_prefix(folder_name) {
+        Some((date, rest)) if !rest.is_empty() => (rest.to_owned(), Some(date)),
+        Some((date, _)) => (folder_name.to_owned(), Some(date)),
+        None => (folder_name.to_owned(), None),
+    }
+}
+
+fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn uuid_text(text: &str) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+fn uuid_owned(text: String) -> Result<Uuid> {
+    Uuid::parse_str(&text).map_err(|_| CoreError::ImportChoice)
+}

@@ -12,12 +12,12 @@ export function ViewModeBar({
 }) {
   const t = useT();
   return (
-    <div className="viewer-toolbar">
+    <div className="tabs">
       {MODES.map((item) => (
         <button
           key={item}
           type="button"
-          className={item === mode ? "primary" : ""}
+          className={item === mode ? "tab active" : "tab"}
           onClick={() => onChange(item)}
         >
           {t(`view-${item}`)}

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use memora_core::dates::PartialDate;
 use memora_core::genealogy::{
-    self, FamilyTree, KinshipReport, LifeMarker, RelationshipView, RelativeRequest, Residence,
-    TreeMode,
+    self, FamilyTree, KinshipReport, LifeMarker, PartnershipUpdate, RelationshipView,
+    RelativeRequest, Residence, TreeMode,
 };
 use memora_core::people;
 use tauri::State;
@@ -28,6 +28,18 @@ pub async fn add_relative(
         genealogy::add_relative(&access.root, &mut access.conn, request)
     })
     .await
+}
+
+#[tauri::command]
+pub fn set_partnership(
+    state: State<'_, AppState>,
+    request: PartnershipUpdate,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(genealogy::set_partnership(
+        inner.library()?.conn(),
+        request,
+    )?)
 }
 
 #[tauri::command]

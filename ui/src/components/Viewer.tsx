@@ -43,6 +43,7 @@ import { pictureUrl, thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
+import { FaceActionRow } from "./FaceActionRow";
 import { FaceCrop } from "./FaceCrop";
 import { AddRelativeForm, FamilyBoard } from "./FamilyBoard";
 import { NameField, usePeople } from "./NameField";
@@ -111,6 +112,7 @@ export function Viewer({
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const [faces, setFaces] = useState<FaceView[]>([]);
   const [selectedFace, setSelectedFace] = useState<string | null>(null);
+  const [highlightedPerson, setHighlightedPerson] = useState<string | null>(null);
   const [drawFace, setDrawFace] = useState(false);
   const { run: runFace, busy: faceBusy, error: faceError } = useAction();
   const { run: runAlign, busy: alignBusy, error: alignError } = useAction();
@@ -127,6 +129,7 @@ export function Viewer({
     setAddSource(null);
     setFaces([]);
     setSelectedFace(null);
+    setHighlightedPerson(null);
     setDrawFace(false);
     setCompareLeft(null);
     setCompareRight(null);
@@ -515,6 +518,7 @@ export function Viewer({
               faces={facesOnVersion(faces, versions, active)}
               selectedFace={selectedFace}
               onSelectFace={setSelectedFace}
+              highlightedPerson={highlightedPerson}
               showNames={showNames}
               caption={canCompare ? t(`version-kind-${active.kind}`) : null}
               resolution={detailsOpen ? resolutionText(active) : null}
@@ -548,6 +552,7 @@ export function Viewer({
                     faces={facesOnVersion(faces, versions, version)}
                     selectedFace={selectedFace}
                     onSelectFace={setSelectedFace}
+                    highlightedPerson={highlightedPerson}
                     showNames={showNames}
                     caption={t(`version-kind-${version.kind}`)}
                     resolution={detailsOpen ? resolutionText(version) : null}
@@ -593,6 +598,7 @@ export function Viewer({
                 showNames={showNames}
                 selectedFace={selectedFace}
                 onSelectFace={setSelectedFace}
+                highlightedPerson={highlightedPerson}
                 adjustId={draft?.versionId ?? null}
                 onAdjustMove={(dx, dy) =>
                   setDraft((current) =>
@@ -652,7 +658,7 @@ export function Viewer({
             onClose={() => setPeopleOpen(false)}
             onChanged={refresh}
             onOpenPerson={onOpenPerson}
-            onRelate={setRelating}
+            onHighlightPerson={setHighlightedPerson}
           />
         )}
         {familyOpen && (
@@ -771,6 +777,15 @@ function ChevronRightIcon() {
   );
 }
 
+function GearIcon() {
+  return (
+    <Icon>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 3.2v1.8M12 19v1.8M3.2 12H5M19 12h1.8M5.6 5.6l1.3 1.3M17.1 17.1l1.3 1.3M18.4 5.6l-1.3 1.3M6.9 17.1l-1.3 1.3" />
+    </Icon>
+  );
+}
+
 function CloseIcon() {
   return (
     <Icon>
@@ -852,6 +867,7 @@ function ZoomPane({
   faces = [],
   selectedFace = null,
   onSelectFace,
+  highlightedPerson = null,
   showNames = true,
   caption = null,
   resolution = null,
@@ -871,7 +887,8 @@ function ZoomPane({
   onFraction: (fraction: { x: number; y: number } | null) => void;
   faces?: FaceView[];
   selectedFace?: string | null;
-  onSelectFace?: (id: string) => void;
+  onSelectFace?: (id: string | null) => void;
+  highlightedPerson?: string | null;
   showNames?: boolean;
   caption?: string | null;
   resolution?: string | null;
@@ -973,6 +990,7 @@ function ZoomPane({
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (selectedFace) onSelectFace?.(null);
     if (draw && onBox) {
       const point = imageFraction(event);
       if (point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1) {
@@ -1118,6 +1136,7 @@ function ZoomPane({
         <FaceLayer
           faces={faces}
           selectedFace={selectedFace ?? null}
+          highlightedPerson={highlightedPerson}
           pane={paneSize}
           fitted={fitted}
           zoom={zoom}
@@ -1146,6 +1165,7 @@ function ZoomPane({
 function FaceLayer({
   faces,
   selectedFace,
+  highlightedPerson,
   pane,
   fitted,
   zoom,
@@ -1155,12 +1175,13 @@ function FaceLayer({
 }: {
   faces: FaceView[];
   selectedFace: string | null;
+  highlightedPerson: string | null;
   pane: { w: number; h: number };
   fitted: { x: number; y: number; w: number; h: number };
   zoom: Zoom;
   pointer: { x: number; y: number } | null;
   showNames: boolean;
-  onSelectFace?: (id: string) => void;
+  onSelectFace?: (id: string | null) => void;
 }) {
   const { people } = usePeople();
   if (faces.length === 0 || pane.w < 2 || fitted.w < 2) return null;
@@ -1176,6 +1197,10 @@ function FaceLayer({
         const width = Math.max(face.width * fitted.w, 12);
         const height = Math.max(face.height * fitted.h, 12);
         const selected = face.id === selectedFace;
+        const highlighted =
+          highlightedPerson !== null &&
+          face.status === "confirmed" &&
+          face.personId === highlightedPerson;
         const near = pointer
           ? distanceToRect(
               pointer.x,
@@ -1186,7 +1211,7 @@ function FaceLayer({
               mapY(top + height),
             )
           : FACE_FADE_FAR;
-        const opacity = selected ? 1 : faceOpacity(near);
+        const opacity = selected || highlighted ? 1 : faceOpacity(near);
         const named = people.find((person) => person.id === face.personId);
         const showLabel =
           showNames && face.personName && !(selected && face.status !== "confirmed");
@@ -1194,18 +1219,29 @@ function FaceLayer({
           <div key={face.id}>
             <button
               type="button"
-              className={selected ? "face-box selected" : `face-box ${face.status}`}
+              className={
+                selected
+                  ? "face-box selected"
+                  : highlighted
+                    ? "face-box highlighted"
+                    : `face-box ${face.status}`
+              }
               style={{ left, top, width, height, opacity }}
-              title={face.personName ?? undefined}
+              title={
+                face.status === "suggested" && face.personName
+                  ? `${face.personName} ?`
+                  : (face.personName ?? undefined)
+              }
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => onSelectFace?.(face.id)}
             />
             {showLabel && (
               <span
-                className="face-label"
+                className={face.status === "suggested" ? "face-label suggested" : "face-label"}
                 style={{ left: left + width / 2, top: top + height, transform: "translateX(-50%)" }}
               >
                 <PersonName person={named ?? { displayName: face.personName ?? "" }} />
+                {face.status === "suggested" && " ?"}
               </span>
             )}
           </div>
@@ -1296,7 +1332,7 @@ function PictureFamily({
 
 function RelateBox({ personId, onClose }: { personId: string; onClose: () => void }) {
   const t = useT();
-  const { people } = usePeople();
+  const { people, thumbnailsDir } = usePeople();
   const [role, setRole] = useState<"parent" | "partner" | "child" | "sibling">("parent");
   return (
     <div className="modal-backdrop">
@@ -1318,6 +1354,8 @@ function RelateBox({ personId, onClose }: { personId: string; onClose: () => voi
           focusId={personId}
           role={role}
           people={people}
+          links={[]}
+          thumbnailsDir={thumbnailsDir}
           onClose={onClose}
           onSaved={onClose}
         />
@@ -1333,7 +1371,7 @@ function PicturePeoplePanel({
   onClose,
   onChanged,
   onOpenPerson,
-  onRelate,
+  onHighlightPerson,
 }: {
   pictureId: string;
   faces: FaceView[];
@@ -1341,13 +1379,14 @@ function PicturePeoplePanel({
   onClose: () => void;
   onChanged: () => void;
   onOpenPerson: (id: string) => void;
-  onRelate: (id: string) => void;
+  onHighlightPerson: (id: string | null) => void;
 }) {
   const t = useT();
   const { people } = usePeople();
   const { run, busy, error } = useAction();
   const [settings, setSettings] = useState<FaceSettings | null>(null);
   const [detect, setDetect] = useState("0.8");
+  const [detectOpen, setDetectOpen] = useState(false);
   const [labels, setLabels] = useState<Record<string, Kinship | null>>({});
 
   useEffect(() => {
@@ -1364,11 +1403,12 @@ function PicturePeoplePanel({
 
   const seen = new Set<string>();
   const tagged = faces.flatMap((face) => {
-    if (!face.personId || seen.has(face.personId)) return [];
+    if (face.status !== "confirmed" || !face.personId || seen.has(face.personId)) return [];
     seen.add(face.personId);
     const person = people.find((item) => item.id === face.personId);
     return [{ face, person }];
   });
+  const untagged = faces.filter((face) => face.status !== "confirmed");
 
   return (
     <aside className="side-panel">
@@ -1383,72 +1423,135 @@ function PicturePeoplePanel({
           <CloseIcon />
         </button>
       </div>
-      {tagged.length === 0 ? (
+      <div className="people-scan">
+        <button
+          type="button"
+          disabled={busy || settings === null}
+          onClick={() => {
+            if (!settings) return;
+            void run(async () => {
+              await api.setFaceSettings({ ...settings, detectMinScore: Number(detect) });
+              await api.rescanPictureFaces(pictureId);
+              onChanged();
+            });
+          }}
+        >
+          {t("viewer-people-rescan")}
+        </button>
+        <button
+          type="button"
+          className={detectOpen ? "icon-button primary" : "icon-button"}
+          aria-label={t("viewer-people-detect")}
+          aria-pressed={detectOpen}
+          onClick={() => setDetectOpen((open) => !open)}
+        >
+          <GearIcon />
+        </button>
+      </div>
+      {detectOpen && (
+        <label className="field">
+          <span>{t("viewer-people-detect")}</span>
+          <input
+            type="number"
+            min={0.3}
+            max={0.95}
+            step={0.05}
+            value={detect}
+            onChange={(event) => setDetect(event.target.value)}
+          />
+          <span className="muted">{t("viewer-people-detect-hint")}</span>
+        </label>
+      )}
+      {tagged.length === 0 && untagged.length === 0 && (
         <p className="muted">{t("viewer-people-empty")}</p>
-      ) : (
-        tagged.map(({ face, person }) => {
-          const crop = person?.avatar ?? face;
-          return (
-            <button
-              key={face.personId}
-              type="button"
-              className="review-row"
-              onClick={() => person && onOpenPerson(person.id)}
-            >
-              <FaceCrop
-                pictureId={crop.pictureId}
-                thumbnailsDir={thumbnailsDir}
-                x={crop.x}
-                y={crop.y}
-                width={crop.width}
-                height={crop.height}
-                alt=""
-              />
-              <span>
+      )}
+      {tagged.length > 0 && (
+        <div className="people-tagged">
+          {tagged.map(({ face, person }) => {
+            const crop = person?.avatar ?? face;
+            return (
+              <button
+                key={face.personId}
+                type="button"
+                className="people-tagged-card"
+                onMouseEnter={() => onHighlightPerson(face.personId)}
+                onMouseLeave={() => onHighlightPerson(null)}
+                onClick={() => person && onOpenPerson(person.id)}
+              >
+                <FaceCrop
+                  pictureId={crop.pictureId}
+                  thumbnailsDir={thumbnailsDir}
+                  x={crop.x}
+                  y={crop.y}
+                  width={crop.width}
+                  height={crop.height}
+                  alt=""
+                />
                 <PersonName person={person ?? { displayName: face.personName ?? "" }} />
                 <KinshipLine kinship={face.personId ? (labels[face.personId] ?? null) : null} />
-              </span>
-            </button>
-          );
-        })
+              </button>
+            );
+          })}
+        </div>
       )}
-      {tagged.map(({ face }) => {
-        const personId = face.personId;
-        if (!personId) return null;
-        return (
-          <button key={`relate-${personId}`} type="button" onClick={() => onRelate(personId)}>
-            {t("viewer-relate")}
-          </button>
-        );
-      })}
-      <label className="field">
-        <span>{t("viewer-people-detect")}</span>
-        <input
-          type="number"
-          min={0.3}
-          max={0.95}
-          step={0.05}
-          value={detect}
-          onChange={(event) => setDetect(event.target.value)}
-        />
-        <span className="muted">{t("viewer-people-detect-hint")}</span>
-      </label>
-      <button
-        type="button"
-        disabled={busy || settings === null}
-        onClick={() => {
-          if (!settings) return;
-          void run(async () => {
-            await api.setFaceSettings({ ...settings, detectMinScore: Number(detect) });
-            await api.rescanPictureFaces(pictureId);
-            onChanged();
-          });
-        }}
-      >
-        {t("viewer-people-rescan")}
-      </button>
+      {untagged.length > 0 && (
+        <section className="untagged-section">
+          <h4>{t("viewer-people-untagged")}</h4>
+          <UntaggedFaces
+            faces={untagged}
+            people={people}
+            thumbnailsDir={thumbnailsDir}
+            onOpen={onOpenPerson}
+            onChanged={onChanged}
+          />
+        </section>
+      )}
       {error && <ErrorText error={error} />}
     </aside>
+  );
+}
+
+export function UntaggedFaces({
+  faces,
+  people,
+  thumbnailsDir,
+  onOpen,
+  onChanged,
+  margin = 1.6,
+}: {
+  faces: FaceView[];
+  people: PersonSummary[];
+  thumbnailsDir: string;
+  onOpen: (id: string) => void;
+  onChanged: () => void;
+  margin?: number;
+}) {
+  const { thumbnailsDir: peopleDir } = usePeople();
+  if (faces.length === 0) return null;
+  return (
+    <div className="review-list">
+      {faces.map((face) => (
+        <FaceActionRow
+          key={face.id}
+          face={face}
+          people={people}
+          faceDir={thumbnailsDir}
+          peopleDir={peopleDir || thumbnailsDir}
+          margin={margin}
+          onOpen={onOpen}
+          onChanged={onChanged}
+          renderTag={(done) => (
+            <FaceTagForm
+              faceId={face.id}
+              onChanged={() => {
+                done();
+                onChanged();
+              }}
+            />
+          )}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -1491,6 +1594,7 @@ function FaceBar({
   onRelate: (id: string) => void;
 }) {
   const t = useT();
+  const { faces: faceJobs } = useImport();
   const { run, busy } = useAction();
   const { people, thumbnailsDir } = usePeople();
   const faceId = face?.id ?? "";
@@ -1498,34 +1602,43 @@ function FaceBar({
   if (namedFor !== faceId) setNamedFor(faceId);
   if (error) return <ErrorText error={error} />;
   if (!face) return null;
-  const act = (work: () => Promise<unknown>) => () =>
-    void run(async () => {
-      await work();
-      onChanged();
-    });
+  const act =
+    (work: () => Promise<unknown>, matched = false) =>
+    () =>
+      void run(async () => {
+        await work();
+        onChanged();
+        if (matched) void faceJobs.matchAfterTag();
+      });
   return (
     <div className="viewer-toolbar">
-      <span>{face.personName ?? t("people-unknown")}</span>
+      <span className={face.status === "suggested" ? "suggested-name" : undefined}>
+        {face.personName ?? t("people-unknown")}
+        {face.status === "suggested" && face.personName ? " ?" : ""}
+      </span>
       {face.status !== "confirmed" &&
         face.candidates.map((candidate) => (
           <button
             key={candidate.personId}
-            className="primary suggest-chip"
+            className="suggest-chip"
             disabled={busy}
-            onClick={act(() => api.confirmFace(face.id, candidate.personId))}
+            onClick={act(() => api.confirmFace(face.id, candidate.personId), true)}
           >
             <SuggestionFace
               people={people}
               personId={candidate.personId}
               thumbnailsDir={thumbnailsDir}
             />
-            <PersonName
-              person={
-                people.find((person) => person.id === candidate.personId) ?? {
-                  displayName: candidate.name,
+            <span className="suggested-name">
+              <PersonName
+                person={
+                  people.find((person) => person.id === candidate.personId) ?? {
+                    displayName: candidate.name,
+                  }
                 }
-              }
-            />
+              />{" "}
+              ?
+            </span>
           </button>
         ))}
       {face.status === "suggested" && (
@@ -1557,8 +1670,15 @@ function FaceBar({
   );
 }
 
-function FaceTagForm({ faceId, onChanged }: { faceId: string | null; onChanged: () => void }) {
+export function FaceTagForm({
+  faceId,
+  onChanged,
+}: {
+  faceId: string | null;
+  onChanged: () => void;
+}) {
   const t = useT();
+  const { faces: faceJobs } = useImport();
   const { run, error, busy } = useAction();
   const { people, thumbnailsDir } = usePeople();
   const [nickname, setNickname] = useState("");
@@ -1576,6 +1696,7 @@ function FaceTagForm({ faceId, onChanged }: { faceId: string | null; onChanged: 
     run(async () => {
       await api.confirmFace(faceId, personId);
       onChanged();
+      void faceJobs.matchAfterTag();
     });
   const save = () =>
     run(async () => {
@@ -1598,6 +1719,7 @@ function FaceTagForm({ faceId, onChanged }: { faceId: string | null; onChanged: 
           notes: null,
         }));
       await api.confirmFace(faceId, person.id);
+      void faceJobs.matchAfterTag();
       setNickname("");
       setGiven("");
       setFamily("");
@@ -1806,6 +1928,7 @@ function OverlayCompare({
   showNames,
   selectedFace,
   onSelectFace,
+  highlightedPerson,
   adjustId,
   onAdjustMove,
   onAdjustScale,
@@ -1835,7 +1958,8 @@ function OverlayCompare({
   rightFrame: AlignFrame | null;
   showNames: boolean;
   selectedFace: string | null;
-  onSelectFace: (id: string) => void;
+  onSelectFace: (id: string | null) => void;
+  highlightedPerson: string | null;
   adjustId: string | null;
   onAdjustMove: (dx: number, dy: number) => void;
   onAdjustScale: (factor: number) => void;
@@ -1851,6 +1975,7 @@ function OverlayCompare({
     showNames,
     selectedFace,
     onSelectFace,
+    highlightedPerson,
     freezeZoom: adjustId !== null,
     adjust: adjustId === id ? { onMove: onAdjustMove, onScale: onAdjustScale } : null,
   });

@@ -8,6 +8,7 @@ mod file_job;
 mod gallery;
 mod genealogy;
 mod import_job;
+mod intake;
 mod map;
 mod organize;
 mod people;
@@ -54,9 +55,17 @@ pub fn run() {
             commands::set_profile_theme,
             commands::set_profile_map_style,
             commands::set_profile_map_strip_height,
+            commands::set_preview_size,
+            commands::set_collection_tab,
             import_job::start_import,
             import_job::cancel_import,
             import_job::get_import_progress,
+            intake::import_review,
+            intake::assign_import,
+            intake::skip_import_suggestion,
+            intake::set_import_phase,
+            intake::dismiss_import_review,
+            intake::import_faces,
             gallery::get_gallery,
             gallery::get_recent_pictures,
             map::map_pictures,
@@ -82,6 +91,7 @@ pub fn run() {
             rescan_job::cancel_rescan,
             rescan_job::get_rescan_progress,
             face_job::start_face_scan,
+            face_job::start_face_match,
             face_job::cancel_face_scan,
             face_job::get_face_scan_progress,
             file_job::get_file_write_progress,
@@ -92,6 +102,7 @@ pub fn run() {
             people::set_profile_face,
             people::get_me,
             people::set_me,
+            people::untagged_faces,
             people::picture_faces,
             people::align_picture,
             people::set_version_alignment,
@@ -105,6 +116,7 @@ pub fn run() {
             people::add_manual_face,
             people::name_faces,
             people::review_faces,
+            people::alone_faces,
             people::face_clusters,
             people::unscanned_faces,
             people::face_attention,
@@ -128,6 +140,14 @@ pub fn run() {
             organize::set_album_link,
             organize::set_album_pictures,
             organize::set_album_events,
+            organize::add_album_pictures,
+            organize::remove_album_pictures,
+            organize::set_album_description,
+            organize::set_album_cover,
+            organize::set_event_description,
+            organize::set_event_cover,
+            organize::move_pictures_to_event,
+            organize::release_pictures,
             organize::place_album,
             organize::clear_album_location,
             organize::preview_delete,
@@ -139,6 +159,7 @@ pub fn run() {
             organize::suggest_search,
             organize::home_board,
             genealogy::add_relative,
+            genealogy::set_partnership,
             genealogy::remove_relationship,
             genealogy::relationships_of,
             genealogy::kinship_between,

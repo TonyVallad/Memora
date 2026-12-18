@@ -52,6 +52,9 @@ pub struct NewVersion<'a> {
 pub struct PictureThumb {
     pub id: Uuid,
     pub has_thumbnail: bool,
+    /// Primary version size, so a gallery can keep a fixed height and the real width.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -59,6 +62,9 @@ pub struct PictureThumb {
 pub struct GalleryEvent {
     pub id: Uuid,
     pub label: Option<String>,
+    pub description: Option<String>,
+    /// The picture chosen as the cover. Empty means the latest picture is used.
+    pub cover_picture_id: Option<Uuid>,
     pub date: Option<PartialDate>,
     pub end: Option<PartialDate>,
     pub pictures: Vec<PictureThumb>,
@@ -193,10 +199,12 @@ pub fn insert_picture(
 /// chronological order inside each event.
 pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
     let mut stmt = conn.prepare(
-        "SELECT e.id, e.label,
+        "SELECT e.id, e.label, e.description, e.cover_picture_id,
                 e.date_precision, e.date_year, e.date_month, e.date_day,
                 e.end_precision, e.end_year, e.end_month, e.end_day,
-                p.id, p.has_thumbnail
+                p.id, p.has_thumbnail,
+                (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1),
+                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1)
          FROM event e
          LEFT JOIN picture p ON p.event_id = e.id
          WHERE p.id IS NOT NULL
@@ -213,11 +221,13 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
     while let Some(row) = rows.next()? {
         let event_id = parse_uuid(&row.get::<_, String>(0)?)?;
         let picture = row
-            .get::<_, Option<String>>(10)?
+            .get::<_, Option<String>>(12)?
             .map(|id| {
                 Ok::<_, rusqlite::Error>(PictureThumb {
                     id: parse_uuid(&id)?,
-                    has_thumbnail: row.get::<_, Option<i64>>(11)?.unwrap_or(0) != 0,
+                    has_thumbnail: row.get::<_, Option<i64>>(13)?.unwrap_or(0) != 0,
+                    width: positive_u32(row.get(14)?),
+                    height: positive_u32(row.get(15)?),
                 })
             })
             .transpose()?;
@@ -230,8 +240,13 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
             _ => events.push(GalleryEvent {
                 id: event_id,
                 label: row.get(1)?,
-                date: date_from_row(row, 2)?,
-                end: date_from_row(row, 6)?,
+                description: row.get(2)?,
+                cover_picture_id: row
+                    .get::<_, Option<String>>(3)?
+                    .map(|id| parse_uuid(&id))
+                    .transpose()?,
+                date: date_from_row(row, 4)?,
+                end: date_from_row(row, 8)?,
                 pictures: picture.into_iter().collect(),
             }),
         }
@@ -242,22 +257,36 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
 /// Most recently imported pictures, newest first.
 pub fn recent_pictures(conn: &Connection, limit: u32) -> Result<Vec<PictureThumb>> {
     let mut stmt = conn.prepare(
-        "SELECT id, has_thumbnail FROM picture ORDER BY imported_at DESC, sort_key DESC LIMIT ?1",
+        "SELECT id, has_thumbnail,
+                (SELECT width FROM version WHERE picture_id = picture.id AND is_primary = 1),
+                (SELECT height FROM version WHERE picture_id = picture.id AND is_primary = 1)
+         FROM picture ORDER BY imported_at DESC, sort_key DESC LIMIT ?1",
     )?;
     let pictures = stmt
         .query_map(params![limit], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, bool>(1)?,
+                positive_u32(row.get(2)?),
+                positive_u32(row.get(3)?),
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     pictures
         .into_iter()
-        .map(|(id, has_thumbnail)| {
+        .map(|(id, has_thumbnail, width, height)| {
             Ok(PictureThumb {
                 id: parse_uuid(&id)?,
                 has_thumbnail,
+                width,
+                height,
             })
         })
         .collect()
+}
+
+fn positive_u32(value: Option<i64>) -> Option<u32> {
+    value.and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
 }
 
 pub fn picture_count(conn: &Connection) -> Result<u64> {
@@ -975,11 +1004,27 @@ pub struct NearDuplicate {
     pub distance: u32,
     pub picture_has_thumbnail: bool,
     pub other_has_thumbnail: bool,
+    pub picture_width: Option<u32>,
+    pub picture_height: Option<u32>,
+    pub other_width: Option<u32>,
+    pub other_height: Option<u32>,
+}
+
+/// Where a version file moves when it is linked onto another picture.
+pub struct VersionMove<'a> {
+    pub path: &'a str,
+    pub kind: &'a str,
+    pub notes: Option<&'a str>,
+    pub is_primary: bool,
 }
 
 pub fn near_duplicates(conn: &Connection) -> Result<Vec<NearDuplicate>> {
     let mut stmt = conn.prepare(
-        "SELECT n.picture_id, n.other_id, n.distance, p.has_thumbnail, o.has_thumbnail
+        "SELECT n.picture_id, n.other_id, n.distance, p.has_thumbnail, o.has_thumbnail,
+                (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT width FROM version WHERE picture_id = o.id AND is_primary = 1 LIMIT 1),
+                (SELECT height FROM version WHERE picture_id = o.id AND is_primary = 1 LIMIT 1)
          FROM near_duplicate n
          JOIN picture p ON p.id = n.picture_id
          JOIN picture o ON o.id = n.other_id
@@ -993,6 +1038,10 @@ pub fn near_duplicates(conn: &Connection) -> Result<Vec<NearDuplicate>> {
                 distance: row.get::<_, i64>(2)? as u32,
                 picture_has_thumbnail: row.get(3)?,
                 other_has_thumbnail: row.get(4)?,
+                picture_width: dimension(row, 5)?,
+                picture_height: dimension(row, 6)?,
+                other_width: dimension(row, 7)?,
+                other_height: dimension(row, 8)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -1014,25 +1063,25 @@ pub fn reassign_version(
     version_id: Uuid,
     from_picture: Uuid,
     to_picture: Uuid,
-    path: &str,
-    kind: &str,
-    is_primary: bool,
+    move_to: VersionMove<'_>,
 ) -> Result<()> {
     let tx = conn.transaction()?;
-    if is_primary {
+    if move_to.is_primary {
         tx.execute(
             "UPDATE version SET is_primary = 0 WHERE picture_id = ?1",
             params![to_picture.to_string()],
         )?;
     }
     let changed = tx.execute(
-        "UPDATE version SET picture_id = ?2, path = ?3, kind = ?4, is_primary = ?5 WHERE id = ?1",
+        "UPDATE version SET picture_id = ?2, path = ?3, kind = ?4, is_primary = ?5, notes = ?6
+         WHERE id = ?1",
         params![
             version_id.to_string(),
             to_picture.to_string(),
-            path,
-            kind,
-            is_primary
+            move_to.path,
+            move_to.kind,
+            move_to.is_primary,
+            move_to.notes,
         ],
     )?;
     if changed == 0 {
@@ -1059,6 +1108,11 @@ pub fn delete_version_row(conn: &Connection, version_id: Uuid) -> Result<()> {
         params![version_id.to_string()],
     )?;
     Ok(())
+}
+
+fn dimension(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<u32>> {
+    let value: Option<i64> = row.get(index)?;
+    Ok(value.and_then(|value| u32::try_from(value).ok()))
 }
 
 fn time_text(t: TimeOfDay) -> String {

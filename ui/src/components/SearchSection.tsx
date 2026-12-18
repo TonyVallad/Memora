@@ -8,14 +8,17 @@ import {
   type SearchSuggestion,
   type ViewMode,
 } from "../api";
+import { thumbnailUrl } from "../thumbnails";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { FaceCrop } from "./FaceCrop";
 import { MapView } from "./MapSection";
 import { Thumbnail } from "./Thumbnail";
 import { TimelineView } from "./TimelineView";
 import { Viewer } from "./Viewer";
+import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { rememberView, ViewModeBar } from "./ViewModeBar";
 
 export type SearchChip =
@@ -139,6 +142,7 @@ export function SearchBox({
   const t = useT();
   const [text, setText] = useState("");
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
+  const [thumbnailsDir, setThumbnailsDir] = useState("");
 
   useEffect(() => {
     const query = text.trim();
@@ -147,7 +151,10 @@ export function SearchBox({
     const timer = window.setTimeout(() => {
       void api.suggestSearch(query).then(
         (found) => {
-          if (!cancelled) setSuggestions(found);
+          if (!cancelled) {
+            setSuggestions(found.items);
+            setThumbnailsDir(found.thumbnailsDir);
+          }
         },
         () => undefined,
       );
@@ -190,6 +197,7 @@ export function SearchBox({
                   setSuggestions([]);
                 }}
               >
+                <SuggestionThumb suggestion={suggestion} thumbnailsDir={thumbnailsDir} />
                 <span className="muted">{t(`search-kind-${suggestion.kind}`)}</span>
                 {suggestionText(suggestion, t)}
               </button>
@@ -236,6 +244,7 @@ export function SearchSection({
   const [names, setNames] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<number | null>(null);
   const { run, error } = useAction();
+  const { pictures } = usePreviewSizes();
   const query = queryFromChips(chips, range);
 
   useEffect(() => {
@@ -261,11 +270,14 @@ export function SearchSection({
           </button>
         ))}
       </div>
-      <ViewModeBar mode={mode} onChange={changeMode} />
+      <div className="page-tools">
+        <ViewModeBar mode={mode} onChange={changeMode} />
+        {(mode === "grid" || mode === "timeline") && <SizeSlider kind="pictures" />}
+      </div>
       <ErrorText error={error} />
       {result && <p className="muted">{t("picture-count", { count: result.hits.length })}</p>}
       {result && mode === "grid" && (
-        <div className="recent-grid">
+        <div className="recent-grid sized" style={thumbStyle(pictures)}>
           {result.hits.map((hit, index) => (
             <button key={hit.id} type="button" className="tile" onClick={() => setOpen(index)}>
               <Thumbnail picture={hit} thumbnailsDir={result.dir} />
@@ -322,6 +334,40 @@ export function SearchSection({
       )}
     </div>
   );
+}
+
+function SuggestionThumb({
+  suggestion,
+  thumbnailsDir,
+}: {
+  suggestion: SearchSuggestion;
+  thumbnailsDir: string;
+}) {
+  if (!thumbnailsDir) return null;
+  if (suggestion.kind === "person" && suggestion.avatar) {
+    const face = suggestion.avatar;
+    return (
+      <FaceCrop
+        pictureId={face.pictureId}
+        thumbnailsDir={thumbnailsDir}
+        x={face.x}
+        y={face.y}
+        width={face.width}
+        height={face.height}
+        alt=""
+      />
+    );
+  }
+  if (suggestion.kind === "album" && suggestion.cover?.hasThumbnail) {
+    return (
+      <img
+        className="suggest-cover"
+        alt=""
+        src={thumbnailUrl(thumbnailsDir, suggestion.cover.id)}
+      />
+    );
+  }
+  return null;
 }
 
 function suggestionKey(suggestion: SearchSuggestion): string {

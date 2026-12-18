@@ -15,26 +15,32 @@ import {
   type RelationshipView,
   type Residence,
   type SearchHit,
+  type SearchView,
 } from "../api";
 import { formatPartialDate } from "../dates";
 import { kinshipLabel } from "../kinship";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
+import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
+import { UnsavedDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { FamilyBoard } from "./FamilyBoard";
 import { GroupsSection } from "./GroupsSection";
 import { TimelineView } from "./TimelineView";
 import { rememberView } from "./ViewModeBar";
 import { MapView } from "./MapSection";
-import { FaceCrop } from "./FaceCrop";
-import { FaceAttention } from "./FaceStatus";
-import { NameField } from "./NameField";
+import { FaceCrop, PictureHover } from "./FaceCrop";
+import { useFaceAttention } from "./FaceStatus";
+import { FaceActionRow } from "./FaceActionRow";
+import { FaceTagForm, UntaggedFaces } from "./Viewer";
+import { NameField, usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
+import { Thumbnail } from "./Thumbnail";
 
-type Screen = "list" | "review" | "clusters" | "groups";
+type Screen = "list" | "review" | "clusters" | "alone" | "groups";
 
 interface NameDraft {
   nickname: string;
@@ -62,6 +68,8 @@ interface Props {
   /** Opens a picture from a profile gallery. */
   onOpenPicture: (pictureId: string) => void;
   onOpenTree: (personId: string) => void;
+  /** Asks before a sidebar or header action leaves a profile that still has edits. */
+  registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
 }
 
 export function PeopleSection({
@@ -78,10 +86,12 @@ export function PeopleSection({
   registerVersionDrop,
   onOpenPicture,
   onOpenTree,
+  registerLeaveGuard,
 }: Props) {
   const t = useT();
   const [screen, setScreen] = useState<Screen>("list");
   const margin = useCropMargin();
+  const attention = useFaceAttention();
   if (focusId) {
     return (
       <PersonProfile
@@ -98,45 +108,103 @@ export function PeopleSection({
         onStripHeight={onStripHeight}
         registerVersionDrop={registerVersionDrop}
         onOpenTree={onOpenTree}
+        registerLeaveGuard={registerLeaveGuard}
       />
     );
   }
   return (
     <div className="people">
-      <FaceAttention
-        onReview={() => {
-          setScreen("review");
-        }}
-      />
-      <div className="viewer-toolbar">
-        <button className={screen === "list" ? "primary" : ""} onClick={() => setScreen("list")}>
-          {t("nav-people")}
-        </button>
-        <button
-          className={screen === "review" ? "primary" : ""}
-          onClick={() => setScreen("review")}
-        >
-          {t("people-review")}
-        </button>
-        <button
-          className={screen === "clusters" ? "primary" : ""}
-          onClick={() => setScreen("clusters")}
-        >
-          {t("people-clusters")}
-        </button>
-        <button
-          className={screen === "groups" ? "primary" : ""}
-          onClick={() => setScreen("groups")}
-        >
-          {t("nav-groups")}
-        </button>
-        <button onClick={() => onOpen("new")}>{t("people-new")}</button>
+      <div className="people-bar">
+        <div className="tabs">
+          <button
+            type="button"
+            className={screen === "list" ? "tab active" : "tab"}
+            onClick={() => setScreen("list")}
+          >
+            {t("nav-people")}
+          </button>
+          <button
+            type="button"
+            className={screen === "review" ? "tab active" : "tab"}
+            onClick={() => setScreen("review")}
+          >
+            {t("people-review")}
+            <AttentionMark
+              count={attention?.suggested ?? 0}
+              label={t("people-attention-suggested", { count: attention?.suggested ?? 0 })}
+            />
+          </button>
+          <button
+            type="button"
+            className={screen === "clusters" ? "tab active" : "tab"}
+            onClick={() => setScreen("clusters")}
+          >
+            {t("people-clusters")}
+            <AttentionMark
+              count={attention?.clusters ?? 0}
+              label={t("people-attention-clusters", { count: attention?.clusters ?? 0 })}
+            />
+          </button>
+          <button
+            type="button"
+            className={screen === "alone" ? "tab active" : "tab"}
+            onClick={() => setScreen("alone")}
+          >
+            {t("people-alone")}
+            <AttentionMark
+              count={attention?.alone ?? 0}
+              label={t("people-attention-alone", { count: attention?.alone ?? 0 })}
+            />
+          </button>
+          <button
+            type="button"
+            className={screen === "groups" ? "tab active" : "tab"}
+            onClick={() => setScreen("groups")}
+          >
+            {t("nav-groups")}
+          </button>
+        </div>
+        {screen === "list" && (
+          <>
+            <SizeSlider kind="people" />
+            <button
+              type="button"
+              className="add-person primary"
+              aria-label={t("people-new")}
+              title={t("people-new")}
+              onClick={() => onOpen("new")}
+            >
+              <AddPersonIcon />
+            </button>
+          </>
+        )}
       </div>
       {screen === "list" && <PeopleList onOpen={onOpen} margin={margin} />}
       {screen === "review" && <Review onOpen={onOpen} margin={margin} />}
       {screen === "clusters" && <Clusters margin={margin} />}
+      {screen === "alone" && <AloneFaces margin={margin} onOpen={onOpen} />}
       {screen === "groups" && <GroupsSection />}
     </div>
+  );
+}
+
+function AttentionMark({ count, label }: { count: number; label: string }) {
+  if (count <= 0) return null;
+  return (
+    <span className="attention-mark" title={label}>
+      <span className="attention-count">({count})</span>
+      <span className="attention-dot" />
+    </span>
+  );
+}
+
+function AddPersonIcon() {
+  return (
+    <svg className="add-person-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="9.5" cy="8" r="3.1" />
+      <path d="M3.2 19.2v-1a4.4 4.4 0 0 1 4.4-4.4h3.8a4.4 4.4 0 0 1 4 2.5" />
+      <path d="M17.2 13.2v6.2M14.1 16.3h6.2" />
+    </svg>
   );
 }
 
@@ -159,6 +227,7 @@ function useCropMargin(): number {
 
 function PeopleList({ onOpen, margin }: { onOpen: (id: string) => void; margin: number }) {
   const t = useT();
+  const { people: cardSize } = usePreviewSizes();
   const { libraryVersion } = useImport();
   const [people, setPeople] = useState<PersonSummary[] | null>(null);
   const [dir, setDir] = useState("");
@@ -176,26 +245,24 @@ function PeopleList({ onOpen, margin }: { onOpen: (id: string) => void; margin: 
   if (!people) return <p className="muted">{t("loading")}</p>;
   if (people.length === 0) return <p className="muted">{t("people-empty")}</p>;
   return (
-    <div className="people-grid">
+    <div className="card-grid" style={cardStyle(cardSize)}>
       {people.map((person) => (
-        <button key={person.id} className="person-card" onClick={() => onOpen(person.id)}>
-          {person.avatar ? (
-            <FaceCrop
-              pictureId={person.avatar.pictureId}
-              thumbnailsDir={dir}
-              x={person.avatar.x}
-              y={person.avatar.y}
-              width={person.avatar.width}
-              height={person.avatar.height}
-              alt=""
-              margin={margin}
-            />
-          ) : (
-            <div className="thumb placeholder" />
-          )}
-          <span>
-            <PersonName person={person} />
+        <button key={person.id} className="preview-card" onClick={() => onOpen(person.id)}>
+          <span className="preview-frame">
+            {person.avatar ? (
+              <FaceCrop
+                pictureId={person.avatar.pictureId}
+                thumbnailsDir={dir}
+                x={person.avatar.x}
+                y={person.avatar.y}
+                width={person.avatar.width}
+                height={person.avatar.height}
+                alt=""
+                margin={margin}
+              />
+            ) : null}
           </span>
+          <PersonName person={person} />
           <span className="muted">{t("people-pictures", { count: person.pictureCount })}</span>
         </button>
       ))}
@@ -205,72 +272,99 @@ function PeopleList({ onOpen, margin }: { onOpen: (id: string) => void; margin: 
 
 function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: number }) {
   const t = useT();
-  const { libraryVersion, refresh } = useImport();
+  const { libraryVersion, refresh, faces: faceScan } = useImport();
+  const startMatch = faceScan.startMatch;
   const [faces, setFaces] = useState<FaceView[] | null>(null);
   const [dir, setDir] = useState("");
-  const { run, error, busy } = useAction();
+  const { run, error } = useAction();
 
   useEffect(() => {
+    void startMatch();
+  }, [startMatch]);
+
+  useEffect(() => {
+    let current = true;
     void run(async () => {
       const view = await api.reviewFaces();
+      if (!current) return;
       setDir(view.thumbnailsDir);
       setFaces(view.items);
     });
+    return () => {
+      current = false;
+    };
+  }, [run, libraryVersion]);
+
+  const { people, thumbnailsDir: peopleDir } = usePeople();
+  if (error) return <ErrorText error={error} />;
+  if (!faces) return <p className="muted">{t("loading")}</p>;
+  if (faces.length === 0) {
+    return (
+      <p className="muted">
+        {t(faceScan.progress?.kind === "match" ? "people-review-matching" : "people-review-empty")}
+      </p>
+    );
+  }
+  return (
+    <div className="review-list">
+      {faces.map((face) => (
+        <FaceActionRow
+          key={face.id}
+          face={face}
+          people={people}
+          faceDir={dir}
+          peopleDir={peopleDir}
+          margin={margin}
+          onOpen={onOpen}
+          onChanged={() => refresh()}
+          renderTag={(done) => (
+            <FaceTagForm
+              faceId={face.id}
+              onChanged={() => {
+                done();
+                refresh();
+              }}
+            />
+          )}
+        />
+      ))}
+    </div>
+  );
+}
+
+function AloneFaces({ margin, onOpen }: { margin: number; onOpen: (id: string) => void }) {
+  const t = useT();
+  const { libraryVersion, refresh } = useImport();
+  const { people } = usePeople();
+  const [faces, setFaces] = useState<FaceView[] | null>(null);
+  const [dir, setDir] = useState("");
+  const { run, error } = useAction();
+
+  useEffect(() => {
+    let current = true;
+    void run(async () => {
+      const view = await api.aloneFaces();
+      if (!current) return;
+      setDir(view.thumbnailsDir);
+      setFaces(view.items);
+    });
+    return () => {
+      current = false;
+    };
   }, [run, libraryVersion]);
 
   if (error) return <ErrorText error={error} />;
   if (!faces) return <p className="muted">{t("loading")}</p>;
-  if (faces.length === 0) return <p className="muted">{t("people-review-empty")}</p>;
+  if (faces.length === 0) return <p className="muted">{t("people-alone-empty")}</p>;
   return (
-    <div className="review-list">
-      {faces.map((face) => (
-        <div key={face.id} className="review-row">
-          <FaceCrop
-            pictureId={face.pictureId}
-            thumbnailsDir={dir}
-            x={face.x}
-            y={face.y}
-            width={face.width}
-            height={face.height}
-            alt=""
-            margin={margin}
-          />
-          <div className="grow">
-            <strong>{face.personName ?? t("people-unknown")}</strong>
-            {face.personId && (
-              <button className="link" onClick={() => onOpen(face.personId!)}>
-                {t("people-open")}
-              </button>
-            )}
-          </div>
-          {face.personId && (
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await api.confirmFace(face.id, face.personId!);
-                  refresh();
-                })
-              }
-            >
-              {t("people-confirm")}
-            </button>
-          )}
-          <button
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await api.rejectFace(face.id);
-                refresh();
-              })
-            }
-          >
-            {t("people-reject")}
-          </button>
-        </div>
-      ))}
-    </div>
+    <UntaggedFaces
+      faces={faces}
+      people={people}
+      thumbnailsDir={dir}
+      margin={margin}
+      onOpen={onOpen}
+      onChanged={() => refresh()}
+    />
   );
 }
 
@@ -344,6 +438,7 @@ function Clusters({ margin }: { margin: number }) {
                     height={face.height}
                     alt=""
                     margin={margin}
+                    preview
                   />
                 </button>
               ))}
@@ -405,6 +500,15 @@ function Clusters({ margin }: { margin: number }) {
   );
 }
 
+function wholePictures(faces: FaceBox[]): FaceBox[] {
+  const seen = new Set<string>();
+  return faces.filter((face) => {
+    if (seen.has(face.pictureId)) return false;
+    seen.add(face.pictureId);
+    return true;
+  });
+}
+
 function PersonProfile({
   profileId,
   personId,
@@ -419,6 +523,7 @@ function PersonProfile({
   onStripHeight,
   registerVersionDrop,
   onOpenTree,
+  registerLeaveGuard,
 }: {
   profileId: string;
   personId: string;
@@ -433,6 +538,7 @@ function PersonProfile({
   onStripHeight: (height: number, commit: boolean) => void;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenTree: (personId: string) => void;
+  registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
 }) {
   const t = useT();
   const { refresh } = useImport();
@@ -442,23 +548,31 @@ function PersonProfile({
   const [me, setMe] = useState<string | null>(null);
   const [pictures, setPictures] = useState<FaceBox[]>([]);
   const [dir, setDir] = useState("");
-  const [crops, setCrops] = useState(true);
-  const [tab, setTab] = useState<"gallery" | "map" | "timeline" | "information" | "people">(
-    "gallery",
-  );
+  const [tab, setTab] = useState<
+    "gallery" | "map" | "timeline" | "information" | "tree" | "people"
+  >("gallery");
   const [timeline, setTimeline] = useState<{ dir: string; hits: SearchHit[] } | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [choosingPhoto, setChoosingPhoto] = useState(false);
+  const [withPerson, setWithPerson] = useState<string | null>(null);
   const [shownId, setShownId] = useState(personId);
+  const [baseline, setBaseline] = useState<string | null>(
+    personId === "new" ? editableSnapshot(blankPerson()) : null,
+  );
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   if (shownId !== personId) {
     setShownId(personId);
     setTab("gallery");
     setTimeline(null);
     setChoosingPhoto(false);
+    setWithPerson(null);
+    setPendingLeave(null);
     setPerson(personId === "new" ? blankPerson() : null);
+    setBaseline(personId === "new" ? editableSnapshot(blankPerson()) : null);
     setPictures([]);
     setTogether([]);
   }
+  const { pictures: tile } = usePreviewSizes();
   const { run, error, busy } = useAction();
 
   useEffect(() => {
@@ -476,6 +590,7 @@ function PersonProfile({
         api.viewModes(profileId),
       ]);
       setPerson(loaded);
+      setBaseline(editableSnapshot(loaded));
       setPictures(pics.items);
       setDir(pics.thumbnailsDir);
       setTogether(company.items);
@@ -487,6 +602,17 @@ function PersonProfile({
       if (saved === "grid") setTab("gallery");
     });
   }, [run, personId, profileId]);
+
+  useEffect(() => {
+    registerLeaveGuard((go) => {
+      if (!person || baseline === null || editableSnapshot(person) === baseline) {
+        go();
+        return;
+      }
+      setPendingLeave(() => go);
+    });
+    return () => registerLeaveGuard(null);
+  }, [baseline, person, registerLeaveGuard]);
 
   if (error) return <ErrorText error={error} />;
   if (!person) return <p className="muted">{t("loading")}</p>;
@@ -502,9 +628,37 @@ function PersonProfile({
       }
       const saved = await api.savePerson(person.id || null, draftOf(person));
       setPerson(saved);
+      setBaseline(editableSnapshot(saved));
       refresh();
       if (personId === "new") onBack();
     });
+
+  const askLeave = (go: () => void) => {
+    if (baseline !== null && editableSnapshot(person) === baseline) {
+      go();
+      return;
+    }
+    setPendingLeave(() => go);
+  };
+  const saveAndLeave = () => {
+    const go = pendingLeave;
+    void run(async () => {
+      if (!person.id) {
+        const match = findNamedPerson(known, person.givenName ?? "", person.familyName ?? "");
+        if (match) {
+          setPendingLeave(null);
+          onOpen(match.id);
+          return;
+        }
+      }
+      const saved = await api.savePerson(person.id || null, draftOf(person));
+      setPerson(saved);
+      setBaseline(editableSnapshot(saved));
+      refresh();
+      setPendingLeave(null);
+      go?.();
+    });
+  };
 
   const profileFace =
     pictures.find((face) => face.id === person.profileFaceId) ?? pictures[0] ?? null;
@@ -521,11 +675,17 @@ function PersonProfile({
   };
 
   return (
-    <div className={showMap ? "person-profile profile-map-page" : "person-profile"}>
+    <div
+      className={
+        showMap
+          ? "person-profile profile-map-page"
+          : tab === "tree"
+            ? "person-profile profile-tree-page"
+            : "person-profile"
+      }
+    >
+      <BackButton onClick={() => askLeave(onBack)} />
       <header className="profile-hero">
-        <button className="profile-close" onClick={onBack} aria-label={t("people-close")}>
-          ×
-        </button>
         <div className="profile-hero-frame">
           {profileFace ? (
             <FaceCrop
@@ -562,31 +722,52 @@ function PersonProfile({
         {person.id && <ProfileKinship me={me} personId={person.id} />}
       </header>
       {person.id && (
-        <div className="viewer-toolbar profile-tabs">
-          <button
-            className={tab === "gallery" ? "primary" : ""}
-            onClick={() => chooseTab("gallery")}
-          >
-            {t("people-tab-gallery")}
-          </button>
-          <button className={tab === "map" ? "primary" : ""} onClick={() => chooseTab("map")}>
-            {t("nav-map")}
-          </button>
-          <button
-            className={tab === "timeline" ? "primary" : ""}
-            onClick={() => chooseTab("timeline")}
-          >
-            {t("view-timeline")}
-          </button>
-          <button
-            className={tab === "information" ? "primary" : ""}
-            onClick={() => chooseTab("information")}
-          >
-            {t("people-tab-information")}
-          </button>
-          <button className={tab === "people" ? "primary" : ""} onClick={() => chooseTab("people")}>
-            {t("people-tab-people")}
-          </button>
+        <div className="page-tools">
+          <div className="tabs">
+            <button
+              type="button"
+              className={tab === "gallery" ? "tab active" : "tab"}
+              onClick={() => chooseTab("gallery")}
+            >
+              {t("people-tab-gallery")}
+            </button>
+            <button
+              type="button"
+              className={tab === "map" ? "tab active" : "tab"}
+              onClick={() => chooseTab("map")}
+            >
+              {t("nav-map")}
+            </button>
+            <button
+              type="button"
+              className={tab === "timeline" ? "tab active" : "tab"}
+              onClick={() => chooseTab("timeline")}
+            >
+              {t("view-timeline")}
+            </button>
+            <button
+              type="button"
+              className={tab === "information" ? "tab active" : "tab"}
+              onClick={() => chooseTab("information")}
+            >
+              {t("people-tab-information")}
+            </button>
+            <button
+              type="button"
+              className={tab === "tree" ? "tab active" : "tab"}
+              onClick={() => chooseTab("tree")}
+            >
+              {t("people-tab-tree")}
+            </button>
+            <button
+              type="button"
+              className={tab === "people" ? "tab active" : "tab"}
+              onClick={() => chooseTab("people")}
+            >
+              {t("people-tab-people")}
+            </button>
+          </div>
+          {(tab === "gallery" || tab === "timeline") && <SizeSlider kind="pictures" />}
         </div>
       )}
       {(tab === "information" || !person.id) && (
@@ -611,7 +792,7 @@ function PersonProfile({
                 onChange={(givenName) =>
                   setPerson({ ...person, givenName: emptyToNull(givenName) })
                 }
-                onPick={(picked) => onOpen(picked.id)}
+                onPick={(picked) => askLeave(() => onOpen(picked.id))}
               />
             )}
           </label>
@@ -635,7 +816,7 @@ function PersonProfile({
                 onChange={(familyName) =>
                   setPerson({ ...person, familyName: emptyToNull(familyName) })
                 }
-                onPick={(picked) => onOpen(picked.id)}
+                onPick={(picked) => askLeave(() => onOpen(picked.id))}
               />
             )}
           </label>
@@ -746,17 +927,22 @@ function PersonProfile({
             )}
           </div>
           {person.id && (
-            <ProfileFamily
-              personId={person.id}
-              profileId={profileId}
-              meId={me}
-              people={known}
-              thumbnailsDir={dir}
-              onOpen={onOpen}
-              onOpenTree={onOpenTree}
-            />
+            <div className="profile-wide">
+              <ProfileResidences personId={person.id} />
+            </div>
           )}
         </div>
+      )}
+      {tab === "tree" && person.id && (
+        <ProfileFamily
+          personId={person.id}
+          profileId={profileId}
+          meId={me}
+          people={known}
+          thumbnailsDir={dir}
+          onOpen={(id) => askLeave(() => onOpen(id))}
+          onOpenTree={(id) => askLeave(() => onOpenTree(id))}
+        />
       )}
       {showTimeline && timeline && person.id && (
         <PersonTimeline
@@ -765,7 +951,7 @@ function PersonProfile({
           thumbnailsDir={timeline.dir}
           names={names}
           birth={person.birth}
-          onOpen={onOpenPicture}
+          onOpen={(id) => askLeave(() => onOpenPicture(id))}
         />
       )}
       {showMap && (
@@ -784,90 +970,177 @@ function PersonProfile({
       )}
       {showGallery && (
         <>
-          <div className="viewer-toolbar">
-            <button className={crops ? "primary" : ""} onClick={() => setCrops(true)}>
-              {t("people-crops")}
-            </button>
-            <button className={crops ? "" : "primary"} onClick={() => setCrops(false)}>
-              {t("people-full")}
-            </button>
-            {choosingPhoto && (
-              <>
-                <span className="muted">{t("people-choose-photo")}</span>
-                <button type="button" onClick={() => setChoosingPhoto(false)}>
-                  {t("cancel")}
-                </button>
-              </>
-            )}
-          </div>
-          <div className="people-grid">
-            {pictures.map((face) => (
-              <button
-                key={face.id}
-                className={
-                  choosingPhoto && face.id === person.profileFaceId
-                    ? "person-card face-pick selected"
-                    : "person-card"
-                }
-                onClick={() => {
-                  if (!choosingPhoto) {
-                    onOpenPicture(face.pictureId);
-                    return;
+          {choosingPhoto && (
+            <div className="row">
+              <span className="muted">{t("people-choose-photo")}</span>
+              <button type="button" onClick={() => setChoosingPhoto(false)}>
+                {t("cancel")}
+              </button>
+            </div>
+          )}
+          {choosingPhoto ? (
+            <div className="card-grid" style={cardStyle(tile)}>
+              {pictures.map((face) => (
+                <button
+                  key={face.id}
+                  type="button"
+                  className={
+                    face.id === person.profileFaceId ? "preview-card selected" : "preview-card"
                   }
-                  void run(async () => {
-                    await api.setProfileFace(person.id, face.id);
-                    setPerson({ ...person, profileFaceId: face.id });
-                    setChoosingPhoto(false);
-                  });
-                }}
-              >
-                {crops ? (
-                  <FaceCrop
+                  onClick={() =>
+                    void run(async () => {
+                      await api.setProfileFace(person.id, face.id);
+                      setPerson({ ...person, profileFaceId: face.id });
+                      setChoosingPhoto(false);
+                    })
+                  }
+                >
+                  <span className="preview-frame">
+                    <FaceCrop
+                      pictureId={face.pictureId}
+                      thumbnailsDir={dir}
+                      x={face.x}
+                      y={face.y}
+                      width={face.width}
+                      height={face.height}
+                      alt=""
+                      margin={margin}
+                    />
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="recent-grid sized" style={thumbStyle(tile)}>
+              {wholePictures(pictures).map((face) => (
+                <button
+                  key={face.pictureId}
+                  type="button"
+                  className="tile"
+                  onClick={() => askLeave(() => onOpenPicture(face.pictureId))}
+                >
+                  <PictureHover
                     pictureId={face.pictureId}
                     thumbnailsDir={dir}
                     x={face.x}
                     y={face.y}
                     width={face.width}
                     height={face.height}
-                    alt=""
-                    margin={margin}
-                  />
-                ) : (
-                  <img src={thumbnailUrl(dir, face.pictureId)} alt="" className="thumb" />
-                )}
-              </button>
-            ))}
-          </div>
+                  >
+                    <img src={thumbnailUrl(dir, face.pictureId)} alt="" className="thumb" />
+                  </PictureHover>
+                </button>
+              ))}
+            </div>
+          )}
         </>
       )}
+      {showPeople && withPerson && person?.id && (
+        <SharedPictures
+          personId={person.id}
+          otherId={withPerson}
+          onBack={() => setWithPerson(null)}
+          onOpenPicture={(id) => askLeave(() => onOpenPicture(id))}
+        />
+      )}
       {showPeople &&
+        !withPerson &&
         (together.length === 0 ? (
           <p className="muted">{t("people-together-empty")}</p>
         ) : (
           <div className="people-grid">
             {together.map((other) => (
-              <button key={other.id} className="person-card" onClick={() => onOpen(other.id)}>
-                {other.avatar ? (
-                  <FaceCrop
-                    pictureId={other.avatar.pictureId}
-                    thumbnailsDir={dir}
-                    x={other.avatar.x}
-                    y={other.avatar.y}
-                    width={other.avatar.width}
-                    height={other.avatar.height}
-                    alt=""
-                    margin={margin}
-                  />
-                ) : (
-                  <div className="thumb placeholder" />
-                )}
-                <span>
-                  <PersonName person={other} /> ({other.together})
-                </span>
-              </button>
+              <div key={other.id} className="person-card">
+                <button type="button" onClick={() => setWithPerson(other.id)}>
+                  {other.avatar ? (
+                    <FaceCrop
+                      pictureId={other.avatar.pictureId}
+                      thumbnailsDir={dir}
+                      x={other.avatar.x}
+                      y={other.avatar.y}
+                      width={other.avatar.width}
+                      height={other.avatar.height}
+                      alt=""
+                      margin={margin}
+                    />
+                  ) : (
+                    <div className="thumb placeholder" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="review-name"
+                  onClick={() => askLeave(() => onOpen(other.id))}
+                >
+                  <PersonName person={other} />
+                </button>
+                <button type="button" className="muted" onClick={() => setWithPerson(other.id)}>
+                  {t("collection-person-tags", { count: other.together })}
+                </button>
+              </div>
             ))}
           </div>
         ))}
+      {pendingLeave && (
+        <UnsavedDialog
+          busy={busy}
+          onSave={saveAndLeave}
+          onDiscard={() => {
+            const go = pendingLeave;
+            setPendingLeave(null);
+            go();
+          }}
+          onStay={() => setPendingLeave(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+function SharedPictures({
+  personId,
+  otherId,
+  onBack,
+  onOpenPicture,
+}: {
+  personId: string;
+  otherId: string;
+  onBack: () => void;
+  onOpenPicture: (id: string) => void;
+}) {
+  const t = useT();
+  const { pictures } = usePreviewSizes();
+  const [view, setView] = useState<SearchView | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void api.searchPictures({ people: [personId, otherId], matchAllPeople: true }).then((found) => {
+      if (!cancelled) setView(found);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personId, otherId]);
+  return (
+    <div>
+      <BackButton onClick={onBack} />
+      {!view ? (
+        <p className="muted">{t("loading")}</p>
+      ) : view.hits.length === 0 ? (
+        <p className="muted">{t("people-together-empty")}</p>
+      ) : (
+        <div className="recent-grid sized" style={thumbStyle(pictures)}>
+          {view.hits.map((hit) => (
+            <button
+              key={hit.id}
+              type="button"
+              className="tile"
+              onClick={() => onOpenPicture(hit.id)}
+            >
+              <Thumbnail picture={hit} thumbnailsDir={view.thumbnailsDir} />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1016,6 +1289,10 @@ function TagNames({
   );
 }
 
+function editableSnapshot(person: Person): string {
+  return JSON.stringify(draftOf(person));
+}
+
 function draftOf(person: Person): PersonDraft {
   const joined = joinedName(person.givenName, person.familyName);
   return {
@@ -1085,10 +1362,89 @@ function ProfileFamily({
   onOpenTree: (id: string) => void;
 }) {
   const t = useT();
-  const language = useLanguage();
   const { run, error } = useAction();
+  const [focusId, setFocusId] = useState(personId);
+  const [seenPerson, setSeenPerson] = useState(personId);
   const [tree, setTree] = useState<Awaited<ReturnType<typeof api.familyTree>> | null>(null);
   const [links, setLinks] = useState<RelationshipView[]>([]);
+  const [revision, setRevision] = useState(0);
+  if (seenPerson !== personId) {
+    setSeenPerson(personId);
+    setFocusId(personId);
+    setTree(null);
+  }
+  const reload = () => setRevision((current) => current + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([api.familyTree(focusId, "cropped", 2), api.relationshipsOf(personId)]).then(
+      ([family, relatives]) => {
+        if (cancelled) return;
+        setTree(family);
+        setLinks(relatives);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [personId, focusId, revision]);
+
+  const names = new Map(people.map((person) => [person.id, person.displayName]));
+
+  return (
+    <div className="profile-tree">
+      <div className="profile-tree-board">
+        {tree && (
+          <FamilyBoard
+            tree={tree}
+            thumbnailsDir={thumbnailsDir}
+            profileId={profileId}
+            meId={meId}
+            people={people}
+            layout="fill"
+            onFocusPerson={setFocusId}
+            onOpenPerson={onOpen}
+            onChanged={reload}
+          />
+        )}
+      </div>
+      <aside className="profile-tree-side">
+        <button type="button" onClick={() => onOpenTree(personId)}>
+          {t("tree-open")}
+        </button>
+        <h3>{t("people-links")}</h3>
+        {links.length === 0 && <p className="muted">{t("tree-empty")}</p>}
+        {links.map((link) => (
+          <div key={link.id} className="field-row">
+            <button type="button" onClick={() => onOpen(link.personId)}>
+              {names.get(link.personId) ?? link.role}
+            </button>
+            <span className="muted">{t(roleKey(link.role))}</span>
+            <button
+              type="button"
+              onClick={() => {
+                const name = names.get(link.personId) ?? "";
+                if (!window.confirm(t("tree-remove", { name }))) return;
+                void run(async () => {
+                  await api.removeRelationship(link.id);
+                  reload();
+                });
+              }}
+            >
+              {t("people-delete")}
+            </button>
+          </div>
+        ))}
+        {error && <ErrorText error={error} />}
+      </aside>
+    </div>
+  );
+}
+
+function ProfileResidences({ personId }: { personId: string }) {
+  const t = useT();
+  const language = useLanguage();
+  const { run, error } = useAction();
   const [homes, setHomes] = useState<Residence[]>([]);
   const [place, setPlace] = useState("");
   const [year, setYear] = useState("");
@@ -1097,65 +1453,16 @@ function ProfileFamily({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([
-      api.familyTree(personId, "cropped", 2),
-      api.relationshipsOf(personId),
-      api.listResidences(personId),
-    ]).then(([family, relatives, residences]) => {
-      if (cancelled) return;
-      setTree(family);
-      setLinks(relatives);
-      setHomes(residences);
+    void api.listResidences(personId).then((residences) => {
+      if (!cancelled) setHomes(residences);
     });
     return () => {
       cancelled = true;
     };
   }, [personId, revision]);
 
-  const names = new Map(people.map((person) => [person.id, person.displayName]));
-
   return (
-    <div className="profile-family">
-      {tree && (
-        <>
-          <FamilyBoard
-            tree={tree}
-            thumbnailsDir={thumbnailsDir}
-            profileId={profileId}
-            meId={meId}
-            people={people}
-            compact
-            onOpenPerson={onOpen}
-            onChanged={reload}
-          />
-          <button type="button" onClick={() => onOpenTree(personId)}>
-            {t("tree-open")}
-          </button>
-        </>
-      )}
-      <h3>{t("people-links")}</h3>
-      {links.length === 0 && <p className="muted">{t("tree-empty")}</p>}
-      {links.map((link) => (
-        <div key={link.id} className="field-row">
-          <button type="button" onClick={() => onOpen(link.personId)}>
-            {names.get(link.personId) ?? link.role}
-          </button>
-          <span className="muted">{t(roleKey(link.role))}</span>
-          <button
-            type="button"
-            onClick={() => {
-              const name = names.get(link.personId) ?? "";
-              if (!window.confirm(t("tree-remove", { name }))) return;
-              void run(async () => {
-                await api.removeRelationship(link.id);
-                reload();
-              });
-            }}
-          >
-            {t("people-delete")}
-          </button>
-        </div>
-      ))}
+    <div className="profile-residences">
       <h3>{t("people-residences")}</h3>
       {homes.map((home) => (
         <div key={home.id} className="field-row">

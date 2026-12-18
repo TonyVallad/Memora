@@ -11,6 +11,39 @@ interface Props {
   onCancel: () => void;
 }
 
+export function UnsavedDialog({
+  busy,
+  onSave,
+  onDiscard,
+  onStay,
+}: {
+  busy: boolean;
+  onSave: () => void;
+  onDiscard: () => void;
+  onStay: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="modal-backdrop">
+      <div className="modal" role="dialog" aria-modal="true">
+        <h3>{t("unsaved-title")}</h3>
+        <p>{t("unsaved-body")}</p>
+        <div className="row">
+          <button type="button" className="primary" disabled={busy} onClick={onSave}>
+            {t("unsaved-save")}
+          </button>
+          <button type="button" disabled={busy} onClick={onDiscard}>
+            {t("unsaved-discard")}
+          </button>
+          <button type="button" disabled={busy} onClick={onStay}>
+            {t("cancel")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function ConfirmDialog({ title, body, confirmLabel, busy, onConfirm, onCancel }: Props) {
   const t = useT();
   return (

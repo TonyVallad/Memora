@@ -22,9 +22,9 @@ import { MapView } from "./MapSection";
 import { Thumbnail } from "./Thumbnail";
 import { TimelineView } from "./TimelineView";
 import { Viewer } from "./Viewer";
+import { SizeSlider, usePreviewSizes } from "../previewSize";
 import { rememberView, ViewModeBar } from "./ViewModeBar";
 
-const TILE = 180;
 const GAP = 6;
 const HEADER_HEIGHT = 56;
 
@@ -32,18 +32,35 @@ type Row =
   | { kind: "header"; event: GalleryEvent }
   | { kind: "pictures"; key: string; pictures: PictureThumb[] };
 
-/** Flattens events into header rows and rows of at most `columns` pictures. */
-export function buildRows(events: GalleryEvent[], columns: number): Row[] {
+/** Width of one picture at a fixed height, using its real proportions. */
+export function pictureSpan(picture: PictureThumb, tile: number): number {
+  const width = picture.width ?? 0;
+  const height = picture.height ?? 0;
+  if (width <= 0 || height <= 0) return tile;
+  return Math.max(48, Math.round((tile * width) / height));
+}
+
+/** Flattens events into header rows and rows that fill `rowWidth`. */
+export function buildRows(events: GalleryEvent[], rowWidth: number, tile: number): Row[] {
   const rows: Row[] = [];
+  const limit = Math.max(tile, rowWidth);
   for (const event of events) {
     rows.push({ kind: "header", event });
-    for (let i = 0; i < event.pictures.length; i += columns) {
-      rows.push({
-        kind: "pictures",
-        key: `${event.id}:${i}`,
-        pictures: event.pictures.slice(i, i + columns),
-      });
+    let batch: PictureThumb[] = [];
+    let used = 0;
+    const flush = () => {
+      if (batch.length === 0) return;
+      rows.push({ kind: "pictures", key: `${event.id}:${rows.length}`, pictures: batch });
+      batch = [];
+      used = 0;
+    };
+    for (const picture of event.pictures) {
+      const span = pictureSpan(picture, tile);
+      if (batch.length > 0 && used + GAP + span > limit) flush();
+      used += batch.length === 0 ? span : GAP + span;
+      batch.push(picture);
     }
+    flush();
   }
   return rows;
 }
@@ -176,115 +193,124 @@ function GalleryWithPanel({
   const { run, error, busy } = useAction();
   const [preview, setPreview] = useState<DeletePreview | null>(null);
   const [pendingEvent, setPendingEvent] = useState<string | null>(null);
+  const { pictures: tile } = usePreviewSizes();
   const close = () => setSelection(null);
   const selectedEvent =
     selection?.kind === "event" ? view.events.find((e) => e.id === selection.id) : undefined;
 
   return (
-    <div className={mode === "map" ? "gallery-layout map-page" : "gallery-layout"}>
-      <ViewModeBar mode={mode} onChange={onMode} />
-      <div className="gallery-main">
-        {mode === "grid" && (
-          <GalleryGrid
-            view={view}
-            selectedPictureId={null}
-            onSelectPicture={(id) =>
-              setViewerIndex(pictures.findIndex((picture) => picture.id === id))
-            }
-            onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
-            onDeleteEvent={(id) =>
+    <div className="gallery-screen">
+      <div className="page-tools">
+        <ViewModeBar mode={mode} onChange={onMode} />
+        {(mode === "grid" || mode === "timeline") && <SizeSlider kind="pictures" />}
+      </div>
+      <div className={mode === "map" ? "gallery-layout map-page" : "gallery-layout"}>
+        <div className="gallery-main">
+          {mode === "grid" && (
+            <GalleryGrid
+              key={tile}
+              tile={tile}
+              view={view}
+              selectedPictureId={null}
+              onSelectPicture={(id) =>
+                setViewerIndex(pictures.findIndex((picture) => picture.id === id))
+              }
+              onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
+              onDeleteEvent={(id) =>
+                void run(async () => {
+                  setPendingEvent(id);
+                  setPreview(await api.previewDelete({ kind: "event", id }));
+                })
+              }
+            />
+          )}
+          {mode === "timeline" && (
+            <TimelineView
+              hits={hits}
+              events={view.events}
+              thumbnailsDir={view.thumbnailsDir}
+              names={names}
+              onOpen={(id) => setViewerIndex(pictures.findIndex((picture) => picture.id === id))}
+              onRange={() => undefined}
+            />
+          )}
+          {mode === "map" && (
+            <MapView
+              personId={null}
+              libraryPath={libraryPath}
+              mapStyle={mapStyle}
+              onMapStyle={onMapStyle}
+              stripHeight={stripHeight}
+              onStripHeight={onStripHeight}
+              registerVersionDrop={registerVersionDrop}
+              onOpenPerson={(id) => onOpenPerson(id, pictures[viewerIndex ?? 0]?.id ?? "")}
+            />
+          )}
+        </div>
+        {viewerIndex !== null && pictures.length > 0 && (
+          <Viewer
+            pictures={pictures}
+            startIndex={viewerIndex}
+            thumbnailsDir={view.thumbnailsDir}
+            libraryPath={libraryPath}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              const picture = pictures[viewerIndex ?? -1];
+              if (picture) onOpenPerson(id, picture.id);
+            }}
+            onClose={() => {
+              setViewerIndex(null);
+              onReopenHandled();
+            }}
+          />
+        )}
+        {selection?.kind === "event" && selectedEvent && (
+          <EventEditPanel
+            event={selectedEvent}
+            mode={selection.mode}
+            onModeChange={(next) => setSelection({ ...selection, mode: next })}
+            onClose={close}
+          />
+        )}
+        <ErrorText error={error} />
+        {preview && pendingEvent && (
+          <ConfirmDialog
+            title={t("delete-title")}
+            confirmLabel={t("delete-confirm")}
+            busy={busy}
+            onCancel={() => {
+              setPreview(null);
+              setPendingEvent(null);
+            }}
+            onConfirm={() =>
               void run(async () => {
-                setPendingEvent(id);
-                setPreview(await api.previewDelete({ kind: "event", id }));
+                await api.deleteLibraryItems({ kind: "event", id: pendingEvent });
+                setPreview(null);
+                setPendingEvent(null);
+                refresh();
               })
             }
-          />
-        )}
-        {mode === "timeline" && (
-          <TimelineView
-            hits={hits}
-            events={view.events}
-            thumbnailsDir={view.thumbnailsDir}
-            names={names}
-            onOpen={(id) => setViewerIndex(pictures.findIndex((picture) => picture.id === id))}
-            onRange={() => undefined}
-          />
-        )}
-        {mode === "map" && (
-          <MapView
-            personId={null}
-            libraryPath={libraryPath}
-            mapStyle={mapStyle}
-            onMapStyle={onMapStyle}
-            stripHeight={stripHeight}
-            onStripHeight={onStripHeight}
-            registerVersionDrop={registerVersionDrop}
-            onOpenPerson={(id) => onOpenPerson(id, pictures[viewerIndex ?? 0]?.id ?? "")}
+            body={
+              <>
+                <p>{t("delete-pictures", { count: preview.pictures })}</p>
+                {preview.otherAlbums.length > 0 && (
+                  <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
+                )}
+                {preview.removedAlbums.length > 0 && (
+                  <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
+                )}
+              </>
+            }
           />
         )}
       </div>
-      {viewerIndex !== null && pictures.length > 0 && (
-        <Viewer
-          pictures={pictures}
-          startIndex={viewerIndex}
-          thumbnailsDir={view.thumbnailsDir}
-          libraryPath={libraryPath}
-          registerVersionDrop={registerVersionDrop}
-          onOpenPerson={(id) => {
-            const picture = pictures[viewerIndex ?? -1];
-            if (picture) onOpenPerson(id, picture.id);
-          }}
-          onClose={() => {
-            setViewerIndex(null);
-            onReopenHandled();
-          }}
-        />
-      )}
-      {selection?.kind === "event" && selectedEvent && (
-        <EventEditPanel
-          event={selectedEvent}
-          mode={selection.mode}
-          onModeChange={(next) => setSelection({ ...selection, mode: next })}
-          onClose={close}
-        />
-      )}
-      <ErrorText error={error} />
-      {preview && pendingEvent && (
-        <ConfirmDialog
-          title={t("delete-title")}
-          confirmLabel={t("delete-confirm")}
-          busy={busy}
-          onCancel={() => {
-            setPreview(null);
-            setPendingEvent(null);
-          }}
-          onConfirm={() =>
-            void run(async () => {
-              await api.deleteLibraryItems({ kind: "event", id: pendingEvent });
-              setPreview(null);
-              setPendingEvent(null);
-              refresh();
-            })
-          }
-          body={
-            <>
-              <p>{t("delete-pictures", { count: preview.pictures })}</p>
-              {preview.otherAlbums.length > 0 && (
-                <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
-              )}
-              {preview.removedAlbums.length > 0 && (
-                <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
-              )}
-            </>
-          }
-        />
-      )}
     </div>
   );
 }
 
 interface GridProps {
   view: GalleryView;
+  tile: number;
   selectedPictureId: string | null;
   onSelectPicture: (id: string) => void;
   onEditEvent: (id: string) => void;
@@ -293,6 +319,7 @@ interface GridProps {
 
 function GalleryGrid({
   view,
+  tile,
   selectedPictureId,
   onSelectPicture,
   onEditEvent,
@@ -302,14 +329,13 @@ function GalleryGrid({
   const language = useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(scrollRef);
-  const columns = Math.max(1, Math.floor((width + GAP) / (TILE + GAP)));
-  const rows = useMemo(() => buildRows(view.events, columns), [view.events, columns]);
+  const rows = useMemo(() => buildRows(view.events, width, tile), [view.events, width, tile]);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- the virtualizer is read during render only
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: (i) => (rows[i]?.kind === "header" ? HEADER_HEIGHT : TILE + GAP),
+    estimateSize: (i) => (rows[i]?.kind === "header" ? HEADER_HEIGHT : tile + GAP),
     getItemKey: (i) => {
       const row = rows[i];
       if (!row) return i;
@@ -345,7 +371,7 @@ function GalleryGrid({
                       <button
                         key={p.id}
                         className={p.id === selectedPictureId ? "tile selected" : "tile"}
-                        style={{ width: TILE, height: TILE }}
+                        style={{ width: pictureSpan(p, tile), height: tile }}
                         onClick={() => onSelectPicture(p.id)}
                       >
                         <Thumbnail picture={p} thumbnailsDir={view.thumbnailsDir} />

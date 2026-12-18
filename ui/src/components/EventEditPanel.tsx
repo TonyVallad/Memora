@@ -32,9 +32,10 @@ interface Props {
   mode: EventPanelMode;
   onModeChange: (mode: EventPanelMode) => void;
   onClose: () => void;
+  extra?: ReactNode;
 }
 
-export function EventEditPanel({ event, mode, onModeChange, onClose }: Props) {
+export function EventEditPanel({ event, mode, onModeChange, onClose, extra }: Props) {
   const t = useT();
   return (
     <aside className="side-panel">
@@ -59,6 +60,7 @@ export function EventEditPanel({ event, mode, onModeChange, onClose }: Props) {
           <EventEndForm key={`${event.id}-end`} event={event} />
           <EventLocationFields key={`${event.id}-location`} eventId={event.id} />
           <EventAssignment key={`${event.id}-people`} eventId={event.id} />
+          {extra}
         </>
       ) : (
         <BulkForm key={event.id} event={event} />
@@ -71,6 +73,7 @@ function EventForm({ event, onDone }: { event: GalleryEvent; onDone: () => void 
   const t = useT();
   const { refresh } = useImport();
   const [label, setLabel] = useState(event.label ?? "");
+  const [description, setDescription] = useState(event.description ?? "");
   const [date, setDate] = useState(() => toDateDraft(event.date, null));
   const [invalid, setInvalid] = useState(false);
   const { run, error, busy } = useAction();
@@ -81,6 +84,7 @@ function EventForm({ event, onDone }: { event: GalleryEvent; onDone: () => void 
     if (parsed === "invalid") return;
     void run(async () => {
       await api.editEvent(event.id, { label: label.trim() || null, date: parsed.date });
+      await api.setEventDescription(event.id, description.trim() || null);
       refresh();
       onDone();
     });
@@ -97,6 +101,16 @@ function EventForm({ event, onDone }: { event: GalleryEvent; onDone: () => void 
       <label className="field">
         <span>{t("event-edit-label")}</span>
         <input value={label} onChange={(e) => setLabel(e.target.value)} disabled={busy} />
+      </label>
+      <label className="field">
+        <span>{t("collection-description")}</span>
+        <textarea
+          value={description}
+          maxLength={2000}
+          rows={3}
+          onChange={(e) => setDescription(e.target.value)}
+          disabled={busy}
+        />
       </label>
       <div className="field">
         <span>{t("details-date")}</span>

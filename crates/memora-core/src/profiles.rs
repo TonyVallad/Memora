@@ -14,6 +14,13 @@ pub const MAX_NAME_LEN: usize = 50;
 pub const MAP_STRIP_MIN: i64 = 64;
 pub const MAP_STRIP_MAX: i64 = 480;
 pub const MAP_STRIP_DEFAULT: i64 = 112;
+pub const CARD_SIZE_MIN: i64 = 96;
+pub const CARD_SIZE_MAX: i64 = 280;
+pub const CARD_SIZE_DEFAULT: i64 = 160;
+pub const PEOPLE_CARD_SIZE_DEFAULT: i64 = 140;
+pub const PICTURE_SIZE_MIN: i64 = 96;
+pub const PICTURE_SIZE_MAX: i64 = 320;
+pub const PICTURE_SIZE_DEFAULT: i64 = 180;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,12 +130,21 @@ pub struct UserProfile {
     pub map_style: MapStyle,
     /// Height, in pixels, of the picture row under the map.
     pub map_strip_height: i64,
+    /// Square preview size for the album and event lists.
+    pub card_size: i64,
+    /// Square preview size for the people list.
+    pub people_card_size: i64,
+    /// Thumbnail size in the gallery and the timeline.
+    pub picture_size: i64,
+    /// Tab shown when an album or an event is opened: gallery, timeline, map, or people.
+    pub collection_tab: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
 }
 
 const SELECT_COLUMNS: &str =
-    "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height";
+    "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height,
+     card_size, people_card_size, picture_size, collection_tab";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -168,18 +184,26 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         theme: Theme::Dark,
         map_style: MapStyle::Map,
         map_strip_height: MAP_STRIP_DEFAULT,
+        card_size: CARD_SIZE_DEFAULT,
+        people_card_size: PEOPLE_CARD_SIZE_DEFAULT,
+        picture_size: PICTURE_SIZE_DEFAULT,
+        collection_tab: "gallery".to_owned(),
         created_at: now_unix(),
         last_used_at: None,
     };
     conn.execute(
-        "INSERT INTO user_profile (id, name, language, theme, map_style, map_strip_height, created_at)
-         VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)",
+        "INSERT INTO user_profile
+            (id, name, language, theme, map_style, map_strip_height, card_size, people_card_size, picture_size, created_at)
+         VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             profile.id.to_string(),
             profile.name,
             profile.theme.as_str(),
             profile.map_style.as_str(),
             profile.map_strip_height,
+            profile.card_size,
+            profile.people_card_size,
+            profile.picture_size,
             profile.created_at
         ],
     )
@@ -255,6 +279,38 @@ pub fn set_map_strip_height(conn: &Connection, id: Uuid, height: i64) -> Result<
     get(conn, id)
 }
 
+pub fn set_preview_size(conn: &Connection, id: Uuid, kind: &str, size: i64) -> Result<UserProfile> {
+    let (column, min, max) = match kind {
+        "cards" => ("card_size", CARD_SIZE_MIN, CARD_SIZE_MAX),
+        "people" => ("people_card_size", CARD_SIZE_MIN, CARD_SIZE_MAX),
+        "pictures" => ("picture_size", PICTURE_SIZE_MIN, PICTURE_SIZE_MAX),
+        _ => return Err(CoreError::InvalidName),
+    };
+    let size = size.clamp(min, max);
+    let changed = conn.execute(
+        &format!("UPDATE user_profile SET {column} = ?1 WHERE id = ?2"),
+        params![size, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, kind, size, "preview size saved");
+    get(conn, id)
+}
+
+const COLLECTION_TABS: &[&str] = &["gallery", "timeline", "map", "people"];
+
+pub fn set_collection_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<UserProfile> {
+    if !COLLECTION_TABS.contains(&tab) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET collection_tab = ?1 WHERE id = ?2",
+        params![tab, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, tab, "collection tab saved");
+    get(conn, id)
+}
+
 const VIEW_PLACES: &[&str] = &["gallery", "search", "album", "event", "person"];
 const VIEW_MODES: &[&str] = &["grid", "map", "timeline"];
 
@@ -316,6 +372,10 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let theme: String = row.get(3)?;
     let map_style: String = row.get(6)?;
     let height: i64 = row.get(7)?;
+    let card_size: i64 = row.get(8)?;
+    let people_card_size: i64 = row.get(9)?;
+    let picture_size: i64 = row.get(10)?;
+    let collection_tab: String = row.get(11)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -325,6 +385,14 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
         theme: theme.parse().unwrap_or(Theme::Dark),
         map_style: map_style.parse().unwrap_or(MapStyle::Map),
         map_strip_height: height.clamp(MAP_STRIP_MIN, MAP_STRIP_MAX),
+        card_size: card_size.clamp(CARD_SIZE_MIN, CARD_SIZE_MAX),
+        people_card_size: people_card_size.clamp(CARD_SIZE_MIN, CARD_SIZE_MAX),
+        picture_size: picture_size.clamp(PICTURE_SIZE_MIN, PICTURE_SIZE_MAX),
+        collection_tab: if COLLECTION_TABS.contains(&collection_tab.as_str()) {
+            collection_tab
+        } else {
+            "gallery".to_owned()
+        },
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
     })
@@ -356,8 +424,15 @@ mod tests {
         assert_eq!(profile.theme, Theme::Dark);
         assert_eq!(profile.map_style, MapStyle::Map);
         assert_eq!(profile.map_strip_height, MAP_STRIP_DEFAULT);
+        assert_eq!(profile.card_size, CARD_SIZE_DEFAULT);
+        assert_eq!(profile.people_card_size, PEOPLE_CARD_SIZE_DEFAULT);
+        assert_eq!(profile.picture_size, PICTURE_SIZE_DEFAULT);
+        assert_eq!(profile.collection_tab, "gallery");
         assert_eq!(profile.language, None);
         assert_eq!(get(&conn, profile.id).unwrap(), profile);
+        let updated = set_collection_tab(&conn, profile.id, "people").unwrap();
+        assert_eq!(updated.collection_tab, "people");
+        assert!(set_collection_tab(&conn, profile.id, "grid").is_err());
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { api, type PartialDate, type SearchHit } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
+import { thumbStyle, usePreviewSizes } from "../previewSize";
 import { Thumbnail } from "./Thumbnail";
 
 type Zoom = "decade" | "year" | "month" | "day";
@@ -44,6 +45,7 @@ export function TimelineView({
   onRange,
 }: Props) {
   const t = useT();
+  const { pictures } = usePreviewSizes();
   const { refresh } = useImport();
   const [zoom, setZoom] = useState<Zoom>("year");
   const [focusYear, setFocusYear] = useState(() => latestYear(hits) ?? new Date().getFullYear());
@@ -74,7 +76,7 @@ export function TimelineView({
   };
 
   return (
-    <div className="timeline">
+    <div className="timeline" style={thumbStyle(pictures)}>
       <div className="viewer-toolbar">
         {(["decade", "year", "month", "day"] as const).map((item) => (
           <button

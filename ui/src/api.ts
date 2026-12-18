@@ -4,6 +4,7 @@ export const LANGUAGES = ["en", "fr", "es", "it"] as const;
 export type Language = (typeof LANGUAGES)[number];
 export type Theme = "light" | "dark";
 export type MapStyle = "map" | "satellite" | "dark" | "grey";
+export type CollectionTab = "gallery" | "timeline" | "map" | "people";
 
 /** Must match `MAX_NAME_LEN` in `memora-core/src/profiles.rs`. */
 export const MAX_PROFILE_NAME_LEN = 50;
@@ -17,6 +18,14 @@ export interface UserProfile {
   mapStyle: MapStyle;
   /** Height, in pixels, of the picture row under the map. */
   mapStripHeight: number;
+  /** Square preview size for the album and event lists. */
+  cardSize: number;
+  /** Square preview size for the people list. */
+  peopleCardSize: number;
+  /** Thumbnail size in the gallery and the timeline. */
+  pictureSize: number;
+  /** Tab shown when an album or an event opens. */
+  collectionTab: CollectionTab;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -69,6 +78,7 @@ export type CommandError =
   | { kind: "invalidVersionKind" }
   | { kind: "unsupportedPicture" }
   | { kind: "invalidName" }
+  | { kind: "importChoice" }
   | { kind: "relationshipCycle" }
   | { kind: "relationshipExists" }
   | { kind: "relationshipInvalid" }
@@ -88,11 +98,16 @@ export type PartialDate =
 export interface PictureThumb {
   id: string;
   hasThumbnail: boolean;
+  /** Primary version size. Missing means the gallery falls back to a square. */
+  width?: number | null;
+  height?: number | null;
 }
 
 export interface GalleryEvent {
   id: string;
   label: string | null;
+  description: string | null;
+  coverPictureId: string | null;
   date: PartialDate | null;
   end: PartialDate | null;
   pictures: PictureThumb[];
@@ -118,6 +133,7 @@ export interface AlbumSummary {
   name: string;
   eventId: string | null;
   pictureCount: number;
+  cover: PictureThumb | null;
 }
 
 export interface AlbumDetails {
@@ -126,6 +142,9 @@ export interface AlbumDetails {
   eventId: string | null;
   pictures: string[];
   events: string[];
+  description: string | null;
+  coverPictureId: string | null;
+  cover: PictureThumb | null;
   latitude: number | null;
   longitude: number | null;
   precision: LocationPrecision | null;
@@ -176,14 +195,19 @@ export interface SearchHit {
 }
 
 export type SearchSuggestion =
-  | { kind: "person"; id: string; label: string }
+  | { kind: "person"; id: string; label: string; avatar: FaceBox | null }
   | { kind: "place"; name: string }
   | { kind: "decade"; year: number }
   | { kind: "year"; year: number }
   | { kind: "keyword"; name: string }
-  | { kind: "album"; id: string; name: string }
+  | { kind: "album"; id: string; name: string; cover: PictureThumb | null }
   | { kind: "version"; versionKind: string }
   | { kind: "status"; status: "untaggedFaces" | "noLocation" | "noDate" };
+
+export interface SearchSuggestions {
+  thumbnailsDir: string;
+  items: SearchSuggestion[];
+}
 
 export interface SearchView {
   thumbnailsDir: string;
@@ -228,6 +252,45 @@ export type FailureReason =
 export interface ImportSummary {
   progress: ImportProgress;
   failures: { path: string; reason: FailureReason }[];
+}
+
+export interface ImportSuggestion {
+  id: string;
+  role: "root" | "sub";
+  name: string;
+  date: PartialDate | null;
+  pictureIds: string[];
+  mainEventId: string | null;
+}
+
+export interface ImportEventOption {
+  id: string;
+  label: string | null;
+  date: PartialDate | null;
+}
+
+export interface ImportReview {
+  batchId: string;
+  phase: "versions" | "organize" | "suggest" | "tag" | "recap";
+  suggestions: ImportSuggestion[];
+  loose: string[];
+  pictures: PictureThumb[];
+  albums: AlbumSummary[];
+  events: ImportEventOption[];
+}
+
+export type GroupTarget = { kind: "new"; name: string } | { kind: "existing"; id: string };
+
+export type EventTarget =
+  { kind: "new"; name: string; date: PartialDate | null } | { kind: "existing"; id: string };
+
+export interface AssignRequest {
+  batchId: string;
+  suggestionId: string | null;
+  pictureIds: string[];
+  album: GroupTarget | null;
+  event: EventTarget | null;
+  linkEventId: string | null;
 }
 
 /** Payload of the `import-finished` event (a serialized Rust `Result`). */
@@ -279,6 +342,7 @@ export interface MapFilter {
   yearTo?: number | null;
   includeUndated?: boolean;
   albumId?: string | null;
+  eventId?: string | null;
   place?: string | null;
   matchAllPeople?: boolean;
   untaggedFaces?: boolean;
@@ -363,6 +427,10 @@ export interface NearDuplicate {
   distance: number;
   pictureHasThumbnail: boolean;
   otherHasThumbnail: boolean;
+  pictureWidth: number | null;
+  pictureHeight: number | null;
+  otherWidth: number | null;
+  otherHeight: number | null;
 }
 
 export interface NearDuplicateView {
@@ -535,6 +603,7 @@ export type TreeMode = "ancestors" | "descendants" | "hourglass" | "cropped";
 export type RelationKind =
   "parent" | "adoptiveParent" | "stepParent" | "partner" | "sibling" | "halfSibling";
 export type RelativeRole = "parent" | "child" | "partner" | "sibling";
+export type UnionKind = "marriage" | "pacs";
 
 export interface RelationshipView {
   id: string;
@@ -562,6 +631,8 @@ export interface TreeLink {
   fromId: string;
   toId: string;
   kind: RelationKind;
+  unionKind: UnionKind | null;
+  unionYear: number | null;
 }
 
 export interface FamilyTree {
@@ -592,6 +663,13 @@ export interface RelativeRequest {
   kind: RelationKind;
   start: PartialDate | null;
   end: PartialDate | null;
+  unionKind: UnionKind | null;
+}
+
+export interface PartnershipUpdate {
+  id: string;
+  unionKind: UnionKind | null;
+  start: PartialDate | null;
 }
 
 export interface PersonDraft {
@@ -611,6 +689,10 @@ export interface PersonDraft {
 export interface Attention {
   unknown: number;
   suggested: number;
+  /** Groups of similar unnamed faces. */
+  clusters: number;
+  /** Unnamed faces that are not in one of those groups. */
+  alone: number;
 }
 
 export interface FaceSettings {
@@ -628,6 +710,7 @@ export interface WithThumbs<T> {
 }
 
 export interface FaceScanProgress {
+  kind: "scan" | "match";
   total: number;
   processed: number;
 }
@@ -660,6 +743,18 @@ export const api = {
   startImport: (sources: string[]) => invoke<void>("start_import", { sources }),
   cancelImport: () => invoke<void>("cancel_import"),
   getImportProgress: () => invoke<ImportProgress | null>("get_import_progress"),
+  importReview: () =>
+    invoke<{ thumbnailsDir: string; review: ImportReview | null }>("import_review"),
+  assignImport: (request: AssignRequest) => invoke<void>("assign_import", { request }),
+  skipImportSuggestion: (suggestionId: string) =>
+    invoke<void>("skip_import_suggestion", { suggestionId }),
+  setImportPhase: (batchId: string, phase: "versions" | "organize" | "suggest" | "tag" | "recap") =>
+    invoke<void>("set_import_phase", { batchId, phase }),
+  dismissImportReview: (batchId: string) => invoke<void>("dismiss_import_review", { batchId }),
+  importFaces: (batchId: string) =>
+    invoke<{ thumbnailsDir: string; faces: FaceView[]; confirmed: number }>("import_faces", {
+      batchId,
+    }),
   getGallery: () => invoke<GalleryView>("get_gallery"),
   mapPictures: (filter: MapFilter) => invoke<MapPayload>("map_pictures", { filter }),
   searchPlaces: (query: string) => invoke<PlaceHit[]>("search_places", { query }),
@@ -681,6 +776,10 @@ export const api = {
     invoke<UserProfile>("set_profile_map_style", { id, mapStyle }),
   setProfileMapStripHeight: (id: string, height: number) =>
     invoke<UserProfile>("set_profile_map_strip_height", { id, height }),
+  setCollectionTab: (id: string, tab: CollectionTab) =>
+    invoke<UserProfile>("set_collection_tab", { id, tab }),
+  setPreviewSize: (id: string, kind: "cards" | "people" | "pictures", size: number) =>
+    invoke<UserProfile>("set_preview_size", { id, kind, size }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
   editPicture: (id: string, patch: MetadataPatch) =>
     invoke<PictureDetails>("edit_picture", { id, patch }),
@@ -709,8 +808,13 @@ export const api = {
     pictureId: string,
     otherId: string,
     kind: VersionKind,
+    name: string | null,
     makePrimary: boolean,
-  ) => invoke<VersionInfo>("link_near_duplicate", { pictureId, otherId, kind, makePrimary }),
+  ) =>
+    invoke<VersionInfo>("link_near_duplicate", {
+      request: { pictureId, otherId, kind, name, makePrimary },
+    }),
+  startFaceMatch: () => invoke<void>("start_face_match"),
   setPrimaryVersion: (versionId: string) => invoke<void>("set_primary_version", { versionId }),
   removeVersion: (versionId: string) => invoke<void>("remove_version", { versionId }),
   nearDuplicates: () => invoke<NearDuplicateView>("near_duplicates"),
@@ -749,6 +853,7 @@ export const api = {
   faceClusters: () => invoke<WithThumbs<FaceBox[][]>>("face_clusters"),
   unscannedFaces: () => invoke<number>("unscanned_faces"),
   faceAttention: () => invoke<Attention>("face_attention"),
+  aloneFaces: () => invoke<WithThumbs<FaceView[]>>("alone_faces"),
   getFaceSettings: () => invoke<FaceSettings>("get_face_settings"),
   setFaceSettings: (value: FaceSettings) => invoke<void>("set_face_settings", { value }),
   startFaceScan: () => invoke<void>("start_face_scan"),
@@ -782,6 +887,21 @@ export const api = {
     invoke<AlbumDetails>("set_album_pictures", { id, pictures }),
   setAlbumEvents: (id: string, events: string[]) =>
     invoke<AlbumDetails>("set_album_events", { id, events }),
+  addAlbumPictures: (id: string, pictures: string[]) =>
+    invoke<AlbumDetails>("add_album_pictures", { id, pictures }),
+  removeAlbumPictures: (id: string, pictures: string[]) =>
+    invoke<AlbumDetails>("remove_album_pictures", { id, pictures }),
+  setAlbumDescription: (id: string, description: string | null) =>
+    invoke<AlbumDetails>("set_album_description", { id, description }),
+  setAlbumCover: (id: string, pictureId: string | null) =>
+    invoke<AlbumDetails>("set_album_cover", { id, pictureId }),
+  setEventDescription: (id: string, description: string | null) =>
+    invoke<void>("set_event_description", { id, description }),
+  setEventCover: (id: string, pictureId: string | null) =>
+    invoke<void>("set_event_cover", { id, pictureId }),
+  movePicturesToEvent: (pictures: string[], eventId: string) =>
+    invoke<void>("move_pictures_to_event", { pictures, eventId }),
+  releasePictures: (pictures: string[]) => invoke<void>("release_pictures", { pictures }),
   placeAlbum: (request: PlaceRequest) => invoke<AlbumDetails>("place_album", { request }),
   clearAlbumLocation: (id: string) => invoke<AlbumDetails>("clear_album_location", { id }),
   previewDelete: (target: DeleteTarget) => invoke<DeletePreview>("preview_delete", { target }),
@@ -791,9 +911,12 @@ export const api = {
     invoke<BulkEditSummary>("rename_keyword", { from, to }),
   removeKeyword: (keyword: string) => invoke<BulkEditSummary>("remove_keyword", { keyword }),
   searchPictures: (query: PictureQuery) => invoke<SearchView>("search_pictures", { query }),
-  suggestSearch: (text: string) => invoke<SearchSuggestion[]>("suggest_search", { text }),
+  suggestSearch: (text: string) => invoke<SearchSuggestions>("suggest_search", { text }),
+  untaggedFaces: (eventId: string | null, albumId: string | null) =>
+    invoke<FaceView[]>("untagged_faces", { eventId, albumId }),
   homeBoard: () => invoke<HomeBoard>("home_board"),
   addRelative: (request: RelativeRequest) => invoke<string>("add_relative", { request }),
+  setPartnership: (request: PartnershipUpdate) => invoke<void>("set_partnership", { request }),
   removeRelationship: (id: string) => invoke<void>("remove_relationship", { id }),
   relationshipsOf: (personId: string) =>
     invoke<RelationshipView[]>("relationships_of", { personId }),

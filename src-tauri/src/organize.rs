@@ -221,6 +221,119 @@ pub fn set_album_events(
 }
 
 #[tauri::command]
+pub fn add_album_pictures(
+    state: State<'_, AppState>,
+    id: Uuid,
+    pictures: Vec<Uuid>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    Ok(organize::add_album_pictures(
+        inner.library()?.conn(),
+        id,
+        &pictures,
+    )?)
+}
+
+#[tauri::command]
+pub fn remove_album_pictures(
+    state: State<'_, AppState>,
+    id: Uuid,
+    pictures: Vec<Uuid>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    Ok(organize::remove_album_pictures(
+        inner.library()?.conn(),
+        id,
+        &pictures,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_album_description(
+    state: State<'_, AppState>,
+    id: Uuid,
+    description: Option<String>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    Ok(organize::set_album_description(
+        inner.library()?.conn(),
+        id,
+        description.as_deref(),
+    )?)
+}
+
+#[tauri::command]
+pub fn set_album_cover(
+    state: State<'_, AppState>,
+    id: Uuid,
+    picture_id: Option<Uuid>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    Ok(organize::set_album_cover(
+        inner.library()?.conn(),
+        id,
+        picture_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_event_description(
+    state: State<'_, AppState>,
+    id: Uuid,
+    description: Option<String>,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(organize::set_event_description(
+        inner.library()?.conn(),
+        id,
+        description.as_deref(),
+    )?)
+}
+
+#[tauri::command]
+pub fn set_event_cover(
+    state: State<'_, AppState>,
+    id: Uuid,
+    picture_id: Option<Uuid>,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    Ok(organize::set_event_cover(
+        inner.library()?.conn(),
+        id,
+        picture_id,
+    )?)
+}
+
+#[tauri::command]
+pub async fn move_pictures_to_event(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    pictures: Vec<Uuid>,
+    event_id: Uuid,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        memora_core::intake::move_to_event(&a.root, &mut a.conn, &pictures, event_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn release_pictures(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    pictures: Vec<Uuid>,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        memora_core::intake::release_pictures(&a.root, &mut a.conn, &pictures)
+    })
+    .await
+}
+
+#[tauri::command]
 pub fn place_album(
     state: State<'_, AppState>,
     request: PlaceRequest,
@@ -334,10 +447,24 @@ pub fn search_pictures(
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SearchSuggestions {
+    thumbnails_dir: String,
+    items: Vec<Suggestion>,
+}
+
 #[tauri::command]
-pub fn suggest_search(state: State<'_, AppState>, text: String) -> CommandResult<Vec<Suggestion>> {
+pub fn suggest_search(
+    state: State<'_, AppState>,
+    text: String,
+) -> CommandResult<SearchSuggestions> {
     let inner = state.lock();
-    Ok(search::suggest(inner.library()?.conn(), &text)?)
+    let library = inner.library()?;
+    Ok(SearchSuggestions {
+        thumbnails_dir: library.thumbnails_dir().display().to_string(),
+        items: search::suggest(library.conn(), &text)?,
+    })
 }
 
 #[tauri::command]

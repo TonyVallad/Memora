@@ -4,6 +4,7 @@ app-name = Memora
 
 nav-home = Home
 nav-gallery = Gallery
+nav-events = Events
 nav-albums = Albums
 nav-map = Map
 nav-people = People
@@ -48,6 +49,7 @@ settings-language-system = System language
 settings-theme = Theme
 settings-theme-dark = Dark
 settings-theme-light = Light
+settings-open-tab = When an album or event opens
 settings-profile-name = Profile name
 settings-save = Save
 settings-profiles = User profiles
@@ -112,6 +114,67 @@ import-failure-unsupportedFormat = Not a supported picture format
 import-failure-copyFailed = Could not be copied to the library
 import-failure-copyMismatch = The copy didn't match the original
 import-failure-database = Could not be saved in the library
+import-organize = Albums and events
+import-role-root = Folder you imported
+import-role-sub = Subfolder
+import-as-album = Album
+import-as-event = Event
+import-name = Name
+import-date-year = Year
+import-date-month = Month
+import-date-day = Day
+import-date-suggested = Suggested date: { $date }
+import-target-new = Create new
+import-target-existing = Add to an existing one
+import-album-target = Album
+import-event-target = Event
+import-link-event = Link this album to the main event
+import-link-waiting = Create the main folder's event first to link this album to it.
+import-validate = Create
+import-skip = Skip
+import-loose = Not in an album or event
+import-loose-empty = Every picture from this import is in an album or a named event.
+import-continue = Continue
+import-back = Back
+back = Back
+unsaved-title = Save changes?
+unsaved-body = This page has changes that are not saved yet.
+unsaved-save = Save
+unsaved-discard = Leave without saving
+size-preview = Preview size
+size-pictures = Picture size
+import-tag = Suggested names
+import-tag-title = Tag the people in these pictures
+import-tag-hint = Confirm or reject a suggestion. Anyone missed can be tagged on the next page.
+import-tag-manual = Tag someone yourself
+import-tag-manual-hint = Open a picture and tag the people in it.
+import-tag-back = Back to albums and events
+import-tag-done = Done
+import-tag-empty = No suggested names yet.
+import-tag-scanning = Looking for faces…
+import-recap-title = Recap
+import-recap-pictures = { $count ->
+    [one] 1 picture in this import
+   *[other] { $count } pictures in this import
+}
+import-recap-open = { $count ->
+    [one] 1 folder still to confirm
+   *[other] { $count } folders still to confirm
+}
+import-recap-loose = { $count ->
+    [one] 1 picture not in an album or event
+   *[other] { $count } pictures not in an album or event
+}
+import-recap-confirmed = { $count ->
+    [one] 1 face tagged
+   *[other] { $count } faces tagged
+}
+import-recap-suggested = { $count ->
+    [one] 1 name still suggested
+   *[other] { $count } names still suggested
+}
+event-empty = No named events yet.
+event-back = All events
 
 ## Errors
 
@@ -228,6 +291,7 @@ viewer-people-empty = No one is tagged in this picture yet.
 viewer-people-rescan = Find faces again
 viewer-people-detect = Detection sensitivity
 viewer-people-detect-hint = A lower number finds more faces, including ones that might not be faces.
+viewer-people-tag = Tag
 viewer-keys = Arrow keys change picture. F toggles. N names. + and − zoom. 0 fits. M magnifier. C cycles comparison. Escape closes.
 version-add = Add version
 version-kind-original = Original
@@ -249,8 +313,13 @@ version-add-notes = Notes
 version-add-primary = Show this version in the gallery
 version-add-save = Add version
 near-title = Possible versions
-near-body = These newly imported pictures look like pictures already in the library. You can link one as a version, or keep them separate.
+near-body = These newly imported pictures look like pictures already in the library. Choose which one stays the original, name the other if you want, and link it as a version or keep them separate.
 near-distance = Difference { $distance }
+near-size = { $width } × { $height }
+near-size-unknown = Size unknown
+near-original = Original
+near-name = Version name
+near-name-placeholder = HD
 near-link = Link as version
 near-dismiss = Keep separate
 error-cannot-remove-original = The original version stays in the library.
@@ -268,6 +337,8 @@ people-review = Suggestions
 people-review-empty = No suggestions to check.
 people-clusters = Similar faces
 people-clusters-empty = No group of similar unnamed faces.
+people-alone = Single faces
+people-alone-empty = No single unnamed face.
 people-pictures = { $count ->
     [one] { $count } picture
    *[other] { $count } pictures
@@ -277,6 +348,8 @@ people-back = All people
 people-close = Close
 people-tab-gallery = Gallery
 people-tab-information = Information
+people-tab-tree = Genealogy tree
+viewer-people-untagged = Not tagged yet
 people-tab-people = People
 people-together-empty = Not in any pictures with someone else yet.
 people-save = Save
@@ -310,6 +383,7 @@ people-full = Whole pictures
 people-profile-face = Use as the profile picture
 people-unknown = Unnamed
 people-confirm = Yes, this person
+people-tag-manual = Tag manually
 people-reject = Not this person
 people-remove = Remove face
 people-clear = Remove name
@@ -327,6 +401,14 @@ people-attention-suggested = { $count ->
     [one] { $count } suggestion to check
    *[other] { $count } suggestions to check
 }
+people-attention-clusters = { $count ->
+    [one] { $count } group of similar faces
+   *[other] { $count } groups of similar faces
+}
+people-attention-alone = { $count ->
+    [one] { $count } single face with no name
+   *[other] { $count } single faces with no name
+}
 people-attention-open = Review
 settings-faces = Faces
 settings-faces-threshold = How sure a suggestion must be
@@ -338,6 +420,8 @@ settings-faces-detect-hint = Lower finds more faces. The default is 0.8.
 settings-faces-hint = Faces are recognized on this computer. Nothing about them is sent anywhere.
 settings-faces-find = Find faces
 face-scan-running = Looking for faces ({ $processed } / { $total })
+face-match-running = Matching known faces ({ $processed } / { $total })
+people-review-matching = Matching faces you have already tagged…
 file-write-people = Updating names in pictures ({ $processed } / { $total })
 file-write-metadata = Updating pictures ({ $processed } / { $total })
 face-scan-cancel = Stop
@@ -417,6 +501,26 @@ album-link-none = Not linked
 album-link-hint = Linking an album to an event does not add that event's pictures. Include the event below to add all of them.
 album-events = Included events
 album-remove-picture = Remove from album
+album-back = All albums
+album-settings = Album settings
+event-settings = Event settings
+collection-description = Description
+collection-select = Select pictures
+collection-selected = { $count } selected
+collection-cover = Use as cover
+collection-cover-latest = Use the latest picture
+collection-remove-event = Remove from event
+collection-delete = Delete from library
+collection-move = Move to event
+collection-move-choose = Choose an event
+collection-add = Add to album
+collection-add-choose = Choose an album
+collection-new-album = New album name
+collection-people-empty = No one is tagged in these pictures.
+collection-person-tags = { $count ->
+    [one] { $count } time
+   *[other] { $count } times
+}
 album-location = Album location
 album-location-hint = Used on the map only for pictures that have no location of their own and whose event has none. The oldest album wins. This is not written into the pictures.
 album-membership = Albums
@@ -457,6 +561,7 @@ home-featured = Featured people
 home-recent-people = Newly tagged people
 home-recent-versions = New versions
 error-invalid-name = Enter a name of at most 80 characters.
+error-import-choice = That import choice is no longer available.
 
 ## Genealogy
 
@@ -625,6 +730,8 @@ tree-add-child = Child
 tree-add-sibling = Sibling
 tree-add-title = Add someone
 tree-add-existing = Someone already in the library
+tree-add-suggested = From this family
+tree-center = Center the tree here
 tree-add-new = A new person
 tree-add-biological = Parent
 tree-add-adoptive = Adoptive
@@ -633,12 +740,24 @@ tree-add-full = Sibling
 tree-add-half = Half-sibling
 tree-add-start = Together from
 tree-add-end = Until
+tree-union = Union
+tree-union-none = No official union
+tree-union-marriage = Marriage
+tree-union-pacs = PACS
+tree-union-year = Year of union
+tree-union-save = Save
 tree-add-save = Add
 tree-empty = No one is in the tree yet. Add a parent, partner, child or sibling, or name a face in a picture.
 tree-pick = Show
 tree-open = Open the full tree
 tree-collapse = Hide
 tree-expand = Show
+tree-present = Present
+tree-age =
+    { $years ->
+        [one] { $years } year
+       *[other] { $years } years
+    }
 tree-export = Export GEDCOM
 tree-calculator = How are two people related?
 tree-calculator-from = First person

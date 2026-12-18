@@ -4,6 +4,7 @@ app-name = Memora
 
 nav-home = Inicio
 nav-gallery = Galería
+nav-events = Eventos
 nav-albums = Álbumes
 nav-map = Mapa
 nav-people = Personas
@@ -48,6 +49,7 @@ settings-language-system = Idioma del sistema
 settings-theme = Tema
 settings-theme-dark = Oscuro
 settings-theme-light = Claro
+settings-open-tab = Al abrir un álbum o un evento
 settings-profile-name = Nombre del perfil
 settings-save = Guardar
 settings-profiles = Perfiles de usuario
@@ -112,6 +114,67 @@ import-failure-unsupportedFormat = Formato de imagen no compatible
 import-failure-copyFailed = No se pudo copiar a la biblioteca
 import-failure-copyMismatch = La copia no coincide con el original
 import-failure-database = No se pudo guardar en la biblioteca
+import-organize = Álbumes y eventos
+import-role-root = Carpeta importada
+import-role-sub = Subcarpeta
+import-as-album = Álbum
+import-as-event = Evento
+import-name = Nombre
+import-date-year = Año
+import-date-month = Mes
+import-date-day = Día
+import-date-suggested = Fecha sugerida: { $date }
+import-target-new = Crear
+import-target-existing = Añadir a uno existente
+import-album-target = Álbum
+import-event-target = Evento
+import-link-event = Vincular este álbum al evento principal
+import-link-waiting = Crea primero el evento de la carpeta principal para vincular este álbum.
+import-validate = Crear
+import-skip = Omitir
+import-loose = Sin álbum ni evento
+import-loose-empty = Cada foto de esta importación está en un álbum o en un evento con nombre.
+import-continue = Continuar
+import-back = Volver
+back = Volver
+unsaved-title = ¿Guardar los cambios?
+unsaved-body = Esta página tiene cambios que todavía no se han guardado.
+unsaved-save = Guardar
+unsaved-discard = Salir sin guardar
+size-preview = Tamaño de las vistas previas
+size-pictures = Tamaño de las fotos
+import-tag = Nombres sugeridos
+import-tag-title = Etiquetar a las personas de estas fotos
+import-tag-hint = Confirma o rechaza una sugerencia. En la página siguiente etiquetas a alguien a mano.
+import-tag-manual = Etiquetar a mano
+import-tag-manual-hint = Abre una foto y etiqueta a las personas.
+import-tag-back = Volver a álbumes y eventos
+import-tag-done = Listo
+import-tag-empty = Todavía no hay nombres sugeridos.
+import-tag-scanning = Buscando caras…
+import-recap-title = Resumen
+import-recap-pictures = { $count ->
+    [one] 1 foto en esta importación
+   *[other] { $count } fotos en esta importación
+}
+import-recap-open = { $count ->
+    [one] 1 carpeta aún por confirmar
+   *[other] { $count } carpetas aún por confirmar
+}
+import-recap-loose = { $count ->
+    [one] 1 foto sin álbum ni evento
+   *[other] { $count } fotos sin álbum ni evento
+}
+import-recap-confirmed = { $count ->
+    [one] 1 cara etiquetada
+   *[other] { $count } caras etiquetadas
+}
+import-recap-suggested = { $count ->
+    [one] 1 nombre aún sugerido
+   *[other] { $count } nombres aún sugeridos
+}
+event-empty = Todavía no hay eventos con nombre.
+event-back = Todos los eventos
 
 ## Errors
 
@@ -228,6 +291,7 @@ viewer-people-empty = Nadie está etiquetado en esta foto todavía.
 viewer-people-rescan = Buscar caras de nuevo
 viewer-people-detect = Sensibilidad de la detección
 viewer-people-detect-hint = Un número más bajo encuentra más caras, incluidas formas que no lo son.
+viewer-people-tag = Etiquetar
 viewer-keys = Las flechas cambian de foto. F alterna. N nombres. + y − hacen zoom. 0 ajusta. M lupa. C cambia la comparación. Escape cierra.
 version-add = Añadir versión
 version-kind-original = Original
@@ -249,8 +313,13 @@ version-add-notes = Notas
 version-add-primary = Mostrar esta versión en la galería
 version-add-save = Añadir versión
 near-title = Versiones posibles
-near-body = Estas fotos recién importadas se parecen a fotos que ya están en la biblioteca. Puede vincular una como versión, o mantenerlas separadas.
+near-body = Estas fotos recién importadas se parecen a fotos que ya están en la biblioteca. Elige cuál se queda como original, ponle un nombre a la otra si quieres, y vincúlala como versión o mantenlas separadas.
 near-distance = Diferencia { $distance }
+near-size = { $width } × { $height }
+near-size-unknown = Tamaño desconocido
+near-original = Original
+near-name = Nombre de la versión
+near-name-placeholder = HD
 near-link = Vincular como versión
 near-dismiss = Mantener separadas
 error-cannot-remove-original = La versión original permanece en la biblioteca.
@@ -268,6 +337,8 @@ people-review = Sugerencias
 people-review-empty = No hay sugerencias que revisar.
 people-clusters = Caras parecidas
 people-clusters-empty = No hay un grupo de caras parecidas sin nombre.
+people-alone = Caras sueltas
+people-alone-empty = Ninguna cara suelta sin nombre.
 people-pictures = { $count ->
     [one] { $count } foto
    *[other] { $count } fotos
@@ -277,6 +348,8 @@ people-back = Todas las personas
 people-close = Cerrar
 people-tab-gallery = Galería
 people-tab-information = Información
+people-tab-tree = Árbol genealógico
+viewer-people-untagged = Sin etiquetar
 people-tab-people = Personas
 people-together-empty = Todavía no aparece en fotos con nadie más.
 people-save = Guardar
@@ -310,6 +383,7 @@ people-full = Fotos completas
 people-profile-face = Usar como foto de perfil
 people-unknown = Sin nombre
 people-confirm = Sí, esta persona
+people-tag-manual = Etiquetar a mano
 people-reject = No es esta persona
 people-remove = Quitar cara
 people-clear = Quitar nombre
@@ -327,6 +401,14 @@ people-attention-suggested = { $count ->
     [one] { $count } sugerencia por revisar
    *[other] { $count } sugerencias por revisar
 }
+people-attention-clusters = { $count ->
+    [one] { $count } grupo de caras parecidas
+   *[other] { $count } grupos de caras parecidas
+}
+people-attention-alone = { $count ->
+    [one] { $count } cara suelta sin nombre
+   *[other] { $count } caras sueltas sin nombre
+}
 people-attention-open = Revisar
 settings-faces = Caras
 settings-faces-threshold = Seguridad mínima de una sugerencia
@@ -338,6 +420,8 @@ settings-faces-detect-hint = Más bajo conserva más caras. El valor predetermin
 settings-faces-hint = Las caras se reconocen en este ordenador. No se envía nada a ningún sitio.
 settings-faces-find = Buscar caras
 face-scan-running = Buscando caras ({ $processed } / { $total })
+face-match-running = Comparando con caras conocidas ({ $processed } / { $total })
+people-review-matching = Comparando con las caras que ya etiquetaste…
 file-write-people = Actualizando los nombres en las fotos ({ $processed } / { $total })
 file-write-metadata = Actualizando las fotos ({ $processed } / { $total })
 face-scan-cancel = Detener
@@ -417,6 +501,26 @@ album-link-none = Sin vínculo
 album-link-hint = Vincular un álbum a un evento no añade las fotos de ese evento. Incluye el evento abajo para añadirlas todas.
 album-events = Eventos incluidos
 album-remove-picture = Quitar del álbum
+album-back = Todos los álbumes
+album-settings = Ajustes del álbum
+event-settings = Ajustes del evento
+collection-description = Descripción
+collection-select = Seleccionar fotos
+collection-selected = { $count } seleccionadas
+collection-cover = Usar como portada
+collection-cover-latest = Usar la foto más reciente
+collection-remove-event = Quitar del evento
+collection-delete = Eliminar de la biblioteca
+collection-move = Mover a un evento
+collection-move-choose = Elige un evento
+collection-add = Añadir a un álbum
+collection-add-choose = Elige un álbum
+collection-new-album = Nombre del álbum nuevo
+collection-people-empty = Nadie está etiquetado en estas fotos.
+collection-person-tags = { $count ->
+    [one] { $count } vez
+   *[other] { $count } veces
+}
 album-location = Lugar del álbum
 album-location-hint = Se usa en el mapa solo para fotos que no tienen lugar y cuyo evento tampoco lo tiene. Gana el álbum más antiguo. No se escribe en las fotos.
 album-membership = Álbumes
@@ -457,6 +561,7 @@ home-featured = Personas destacadas
 home-recent-people = Personas recién identificadas
 home-recent-versions = Versiones nuevas
 error-invalid-name = Escribe un nombre de 80 caracteres como máximo.
+error-import-choice = Esa opción de importación ya no está disponible.
 
 ## Genealogy
 
@@ -629,6 +734,8 @@ tree-add-child = Hijo
 tree-add-sibling = Hermano
 tree-add-title = Añadir a alguien
 tree-add-existing = Alguien que ya está en la biblioteca
+tree-add-suggested = De esta familia
+tree-center = Centrar el árbol aquí
 tree-add-new = Una persona nueva
 tree-add-biological = Padre o madre
 tree-add-adoptive = Adoptivo
@@ -637,11 +744,23 @@ tree-add-full = Hermano
 tree-add-half = Medio hermano
 tree-add-start = Juntos desde
 tree-add-end = Hasta
+tree-union = Unión
+tree-union-none = Sin unión oficial
+tree-union-marriage = Matrimonio
+tree-union-pacs = PACS
+tree-union-year = Año de la unión
+tree-union-save = Guardar
 tree-add-save = Añadir
 tree-empty = El árbol aún está vacío. Añade un padre, una pareja, un hijo o un hermano, o pon nombre a una cara en una foto.
 tree-pick = Mostrar
 tree-open = Abrir el árbol completo
 tree-collapse = Ocultar
+tree-present = Presente
+tree-age =
+    { $years ->
+        [one] { $years } año
+       *[other] { $years } años
+    }
 tree-expand = Mostrar
 tree-export = Exportar GEDCOM
 tree-calculator = ¿Qué parentesco hay entre dos personas?
