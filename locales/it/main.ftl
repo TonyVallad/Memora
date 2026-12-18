@@ -626,6 +626,7 @@ tree-descendants = Discendenti
 tree-generations = Generazioni
 tree-zoom-in = Ingrandisci
 tree-zoom-out = Riduci
+tree-add-menu = Aggiungi un parente
 tree-add-parent = Genitore
 tree-add-partner = Partner
 tree-add-child = Figlio

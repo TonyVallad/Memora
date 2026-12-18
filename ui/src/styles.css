@@ -1881,19 +1881,45 @@ button.face-box.selected:focus-visible {
   align-items: center;
 }
 
+.content.fill:has(.tree-page) {
+  padding: 0.75rem 1rem;
+}
+
 .tree-page {
   display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+}
+
+.tree-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.tree-toolbar .field.inline {
+  margin: 0;
+}
+
+.tree-toolbar input[type="number"] {
+  width: 4.25rem;
+}
+
+.tree-board {
+  display: flex;
   flex-direction: column;
   gap: 0.75rem;
   min-height: 0;
 }
 
-.tree-board {
-  display: flex;
+.tree-board.fill {
   flex: 1;
-  flex-direction: column;
-  min-height: 24rem;
+  flex-direction: row;
+  align-items: stretch;
 }
 
 .tree-board.compact {
@@ -1901,10 +1927,16 @@ button.face-box.selected:focus-visible {
   min-height: 22rem;
 }
 
+.tree-board.fill > .side-panel {
+  margin-bottom: 0;
+  max-height: 100%;
+}
+
 .tree-viewport {
   position: relative;
   flex: 1;
-  min-height: 18rem;
+  min-width: 0;
+  min-height: 12rem;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1912,9 +1944,13 @@ button.face-box.selected:focus-visible {
   cursor: grab;
 }
 
+.tree-board.compact .tree-viewport {
+  min-height: 16rem;
+}
+
 .tree-canvas {
   position: absolute;
-  top: 42%;
+  top: 50%;
   left: 50%;
   width: 0;
   height: 0;
@@ -1940,7 +1976,7 @@ button.face-box.selected:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 156px;
+  width: 168px;
   transform: translate(-50%, -50%);
   gap: 0.15rem;
 }
@@ -1958,9 +1994,16 @@ button.face-box.selected:focus-visible {
   border-radius: var(--radius);
 }
 
+.tree-card .face-crop,
 .tree-card .thumb {
-  width: 64px;
-  height: 64px;
+  width: 80px;
+  height: 80px;
+  flex: none;
+}
+
+.tree-card .thumb.placeholder {
+  background: var(--bg);
+  border-radius: var(--radius);
 }
 
 .tree-name {
@@ -1979,17 +2022,38 @@ button.face-box.selected:focus-visible {
   color: var(--text-muted);
 }
 
-.tree-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.15rem;
-  justify-content: center;
+.tree-plus {
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 1.15rem;
+  line-height: 1;
 }
 
-.tree-actions button,
 .tree-branch {
   padding: 0.05rem 0.35rem;
   font-size: 0.7rem;
+}
+
+.tree-menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 11rem;
+  padding: 0.25rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+}
+
+.tree-menu button {
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  background: transparent;
+  text-align: start;
 }
 
 .tree-zoom,
@@ -2003,8 +2067,45 @@ button.face-box.selected:focus-visible {
 }
 
 .tree-zoom {
+  position: absolute;
+  bottom: 0.6rem;
+  left: 0.6rem;
+  z-index: 2;
   flex-direction: row;
-  margin-top: 0.4rem;
+  margin: 0;
+  max-width: none;
+}
+
+.tree-calculator {
+  flex: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  max-width: none;
+  gap: 0.5rem 0.75rem;
+}
+
+.tree-calculator .field {
+  margin: 0;
+  max-width: 16rem;
+}
+
+.tree-calculator-label {
+  align-self: center;
+  font-weight: 600;
+}
+
+.tree-calculator p {
+  margin: 0;
+  align-self: center;
+}
+
+.tree-editor {
+  flex: none;
+}
+
+.tree-editor .field {
+  max-width: none;
 }
 
 .profile-kin {

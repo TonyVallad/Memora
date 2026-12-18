@@ -291,11 +291,11 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - When "me" isn't set, the tree and profiles still work but no "relationship to me" labels are shown.
   - "Me" is a setting of each **user profile**, not part of the shared data, so each person using Memora (on the same computer or another install) sees relationships from their own point of view.
 - **Building the tree from scratch**: since there is no existing genealogy data, adding people must be fast:
-  - "Add parent / partner / child / sibling" buttons on every tree node and profile.
+  - A **+** on every tree node opens a menu: parent, partner, child, sibling, and “this is me”. Choosing a relative opens an editor on the right of the graph (the same kind of side panel as picture details). On a profile’s cropped tree the editor sits under the graph.
   - Create a person directly from an unknown face in a picture, then place them in the tree.
   - Partial data is fine (unknown birth date, first name only, approximate dates).
 - Relationship types: parent/child, partner/spouse (with marriage/divorce dates), siblings and half-siblings, adoptive and step relations. A parent link runs from parent to child. Partners and siblings are stored once for the pair. Siblings are also inferred when two people share a parent. A new link that would make someone their own ancestor is refused. Friends can stay out of the tree.
-- Node display: face thumbnail, name, birth–death years. Click → profile.
+- Node display: the person’s profile picture (a face crop), name, and years. Years are `YYYY` when only a birth year is known, and `YYYY - YYYY` when both birth and death are known. Click the name to open the profile. The graph fills the Family Tree page; zoom controls sit on the graph, and the relationship calculator is a single row under it.
 - **Views**:
   - Ancestors (pedigree) view.
   - Descendants view.

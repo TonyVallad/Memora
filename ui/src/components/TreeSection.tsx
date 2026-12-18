@@ -66,7 +66,7 @@ export function TreeSection({ profileId, focusId, onOpenPerson }: Props) {
 
   return (
     <div className="tree-page">
-      <div className="viewer-toolbar">
+      <div className="tree-toolbar">
         {(["hourglass", "ancestors", "descendants"] as const).map((item) => (
           <button
             key={item}
@@ -125,6 +125,7 @@ export function TreeSection({ profileId, focusId, onOpenPerson }: Props) {
           profileId={profileId}
           meId={me}
           people={people}
+          layout="fill"
           onOpenPerson={onOpenPerson}
           onChanged={reload}
         />
@@ -140,7 +141,7 @@ export function TreeSection({ profileId, focusId, onOpenPerson }: Props) {
           });
         }}
       >
-        <h3>{t("tree-calculator")}</h3>
+        <span className="tree-calculator-label">{t("tree-calculator")}</span>
         <label className="field">
           <span>{t("tree-calculator-from")}</span>
           <select value={fromId} onChange={(event) => setFromId(event.target.value)}>

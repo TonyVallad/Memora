@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   api,
@@ -16,8 +16,9 @@ import { ErrorText } from "./ErrorText";
 import { FaceCrop } from "./FaceCrop";
 import { PersonName } from "./PersonName";
 
-const NODE_W = 156;
-const NODE_H = 132;
+const NODE_W = 168;
+const NODE_H = 196;
+const ADD_ROLES = ["parent", "partner", "child", "sibling"] as const;
 
 interface Props {
   tree: FamilyTree;
@@ -26,6 +27,8 @@ interface Props {
   meId: string | null;
   people: PersonSummary[];
   compact?: boolean;
+  /** `fill` gives the graph the page and opens the add form beside it. */
+  layout?: "fill" | "stack";
   onOpenPerson: (id: string) => void;
   onChanged: () => void;
 }
@@ -37,6 +40,7 @@ export function FamilyBoard({
   meId,
   people,
   compact = false,
+  layout: frame = "stack",
   onOpenPerson,
   onChanged,
 }: Props) {
@@ -46,7 +50,20 @@ export function FamilyBoard({
   const [collapsedUp, setCollapsedUp] = useState<Set<string>>(new Set());
   const [collapsedDown, setCollapsedDown] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState<{ personId: string; role: RelativeRole } | null>(null);
+  const [menu, setMenu] = useState<{ personId: string; top: number; left: number } | null>(null);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (target.closest(".tree-menu, .tree-plus")) return;
+      setMenu(null);
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, [menu]);
 
   if (!tree.focusId || tree.people.length === 0) {
     return <p className="muted">{t("tree-empty")}</p>;
@@ -73,8 +90,21 @@ export function FamilyBoard({
     else setCollapsedDown(update);
   };
 
+  const openMenu = (personId: string, anchor: HTMLElement) => {
+    const rect = anchor.getBoundingClientRect();
+    const height = 240;
+    const top =
+      rect.bottom + 6 + height > window.innerHeight
+        ? Math.max(8, rect.top - height)
+        : rect.bottom + 6;
+    const left = Math.min(rect.left, window.innerWidth - 180);
+    setMenu({ personId, top, left: Math.max(8, left) });
+  };
+
+  const boardClass = ["tree-board", frame, compact ? "compact" : ""].filter(Boolean).join(" ");
+
   return (
-    <div className={compact ? "tree-board compact" : "tree-board"}>
+    <div className={boardClass}>
       <div
         className="tree-viewport"
         onWheel={(event) => {
@@ -85,6 +115,7 @@ export function FamilyBoard({
         }}
         onPointerDown={(event) => {
           if ((event.target as HTMLElement).closest("button, input, select, a")) return;
+          setMenu(null);
           drag.current = { x: event.clientX, y: event.clientY, px: pan.x, py: pan.y };
           event.currentTarget.setPointerCapture(event.pointerId);
         }}
@@ -148,46 +179,28 @@ export function FamilyBoard({
                   <button type="button" className="tree-name" onClick={() => onOpenPerson(id)}>
                     <PersonName person={person} />
                   </button>
-                  <span className="muted tree-years">{lifeYears(person)}</span>
+                  {lifeYears(person) && (
+                    <span className="muted tree-years">{lifeYears(person)}</span>
+                  )}
                   {person.kinship && (
                     <span className="tree-kin">{kinshipLabel(t, person.kinship)}</span>
                   )}
-                  <div className="tree-actions">
-                    <button
-                      type="button"
-                      onClick={() => setAdding({ personId: id, role: "parent" })}
-                    >
-                      {t("tree-add-parent")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAdding({ personId: id, role: "partner" })}
-                    >
-                      {t("tree-add-partner")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAdding({ personId: id, role: "child" })}
-                    >
-                      {t("tree-add-child")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAdding({ personId: id, role: "sibling" })}
-                    >
-                      {t("tree-add-sibling")}
-                    </button>
-                    {profileId && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void api.setMe(profileId, meId === id ? null : id).then(onChanged)
-                        }
-                      >
-                        {t(meId === id ? "people-me-clear" : "people-me")}
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    className="tree-plus"
+                    aria-haspopup="menu"
+                    aria-expanded={menu?.personId === id}
+                    aria-label={t("tree-add-menu")}
+                    onClick={(event) => {
+                      if (menu?.personId === id) {
+                        setMenu(null);
+                        return;
+                      }
+                      openMenu(id, event.currentTarget);
+                    }}
+                  >
+                    +
+                  </button>
                 </div>
                 {hasChildren && (
                   <button type="button" className="tree-branch" onClick={() => toggle(id, false)}>
@@ -198,20 +211,58 @@ export function FamilyBoard({
             );
           })}
         </div>
+        <div className="tree-zoom">
+          <button
+            type="button"
+            onClick={() => setScale((current) => Math.min(2.2, current * 1.15))}
+          >
+            {t("tree-zoom-in")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setScale((current) => Math.max(0.4, current / 1.15))}
+          >
+            {t("tree-zoom-out")}
+          </button>
+        </div>
       </div>
-      <div className="tree-zoom">
-        <button type="button" onClick={() => setScale((current) => Math.min(2.2, current * 1.15))}>
-          {t("tree-zoom-in")}
-        </button>
-        <button type="button" onClick={() => setScale((current) => Math.max(0.4, current / 1.15))}>
-          {t("tree-zoom-out")}
-        </button>
-      </div>
+      {menu && (
+        <div className="tree-menu" role="menu" style={{ top: menu.top, left: menu.left }}>
+          {ADD_ROLES.map((role) => (
+            <button
+              key={role}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setAdding({ personId: menu.personId, role });
+                setMenu(null);
+              }}
+            >
+              {t(`tree-add-${role}`)}
+            </button>
+          ))}
+          {profileId && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const personId = menu.personId;
+                setMenu(null);
+                void api.setMe(profileId, meId === personId ? null : personId).then(onChanged);
+              }}
+            >
+              {t(meId === menu.personId ? "people-me-clear" : "people-me")}
+            </button>
+          )}
+        </div>
+      )}
       {adding && (
         <AddRelativeForm
+          key={`${adding.personId}:${adding.role}`}
           focusId={adding.personId}
           role={adding.role}
           people={people}
+          panel={frame === "fill"}
           onClose={() => setAdding(null)}
           onSaved={() => {
             setAdding(null);
@@ -227,12 +278,14 @@ export function AddRelativeForm({
   focusId,
   role,
   people,
+  panel = false,
   onClose,
   onSaved,
 }: {
   focusId: string;
   role: RelativeRole;
   people: PersonSummary[];
+  panel?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -267,13 +320,20 @@ export function AddRelativeForm({
 
   return (
     <form
-      className="tree-add"
+      className={panel ? "side-panel tree-editor" : "tree-add"}
       onSubmit={(event) => {
         event.preventDefault();
         save();
       }}
     >
-      <h3>{t("tree-add-title")}</h3>
+      <div className={panel ? "side-panel-header" : undefined}>
+        <h3>{t("tree-add-title")}</h3>
+        {panel && (
+          <button type="button" onClick={onClose}>
+            {t("details-close")}
+          </button>
+        )}
+      </div>
       <label className="field">
         <span>{t("tree-add-existing")}</span>
         <select value={otherId} onChange={(event) => setOtherId(event.target.value)}>
@@ -325,9 +385,11 @@ export function AddRelativeForm({
         <button className="primary" disabled={busy || (!otherId && !name.trim())}>
           {t("tree-add-save")}
         </button>
-        <button type="button" onClick={onClose}>
-          {t("details-close")}
-        </button>
+        {!panel && (
+          <button type="button" onClick={onClose}>
+            {t("details-close")}
+          </button>
+        )}
       </div>
     </form>
   );
@@ -342,8 +404,11 @@ function kindFor(role: RelativeRole, variant: string): RelationKind {
 }
 
 function lifeYears(person: TreePerson): string {
-  if (person.birthYear == null && person.deathYear == null) return "";
-  return `${person.birthYear ?? ""}–${person.deathYear ?? ""}`;
+  const { birthYear, deathYear } = person;
+  if (birthYear != null && deathYear != null) return `${birthYear} - ${deathYear}`;
+  if (birthYear != null) return `${birthYear}`;
+  if (deathYear != null) return `- ${deathYear}`;
+  return "";
 }
 
 function shownIds(

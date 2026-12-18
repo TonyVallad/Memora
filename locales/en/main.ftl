@@ -618,6 +618,7 @@ tree-descendants = Descendants
 tree-generations = Generations
 tree-zoom-in = Zoom in
 tree-zoom-out = Zoom out
+tree-add-menu = Add a relative
 tree-add-parent = Parent
 tree-add-partner = Partner
 tree-add-child = Child

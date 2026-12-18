@@ -622,6 +622,7 @@ tree-descendants = Descendientes
 tree-generations = Generaciones
 tree-zoom-in = Acercar
 tree-zoom-out = Alejar
+tree-add-menu = Añadir un pariente
 tree-add-parent = Padre o madre
 tree-add-partner = Pareja
 tree-add-child = Hijo
