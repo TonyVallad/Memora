@@ -27,12 +27,15 @@ import {
   type CommandError,
   type FaceSettings,
   type FaceView,
+  type FamilyTree,
+  type Kinship,
   type PersonSummary,
   type PictureDetails,
   type PictureThumb,
   type VersionInfo,
   type VersionKind,
 } from "../api";
+import { kinshipLabel } from "../kinship";
 import { useT } from "../i18n";
 import { findNamedPerson, joinedName } from "../personLabel";
 import { useImport } from "../import/ImportProvider";
@@ -41,6 +44,7 @@ import { useAction } from "../useAction";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { FaceCrop } from "./FaceCrop";
+import { AddRelativeForm, FamilyBoard } from "./FamilyBoard";
 import { NameField, usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
 import { PictureDetailsPanel } from "./PictureDetailsPanel";
@@ -96,6 +100,8 @@ export function Viewer({
   const [showLeft, setShowLeft] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [relating, setRelating] = useState<string | null>(null);
   const [draft, setDraft] = useState<AlignmentDraft | null>(null);
   const aligning = useRef<string | null>(null);
   const [showNames, setShowNames] = useState(true);
@@ -433,6 +439,17 @@ export function Viewer({
           </button>
           <button
             type="button"
+            className={familyOpen ? "primary" : ""}
+            onClick={() => {
+              setFamilyOpen((value) => !value);
+              setDetailsOpen(false);
+              setPeopleOpen(false);
+            }}
+          >
+            {t("viewer-who")}
+          </button>
+          <button
+            type="button"
             className={peopleOpen ? "icon-button primary" : "icon-button"}
             aria-label={t("viewer-people")}
             onClick={() => {
@@ -635,6 +652,18 @@ export function Viewer({
             onClose={() => setPeopleOpen(false)}
             onChanged={refresh}
             onOpenPerson={onOpenPerson}
+            onRelate={setRelating}
+          />
+        )}
+        {familyOpen && (
+          <PictureFamily
+            pictureId={picture.id}
+            thumbnailsDir={thumbnailsDir}
+            onClose={() => setFamilyOpen(false)}
+            onOpenPerson={(id) => {
+              onOpenPerson(id);
+              onClose();
+            }}
           />
         )}
       </div>
@@ -659,7 +688,9 @@ export function Viewer({
           onClose();
         }}
         onChanged={refresh}
+        onRelate={setRelating}
       />
+      {relating && <RelateBox personId={relating} onClose={() => setRelating(null)} />}
       <p className="viewer-hint muted">{drawFace ? t("people-add-face-hint") : t("viewer-keys")}</p>
     </div>
   );
@@ -1203,6 +1234,98 @@ function distanceToRect(
   return Math.hypot(dx, dy);
 }
 
+function KinshipLine({ kinship }: { kinship: Kinship | null }) {
+  const t = useT();
+  if (!kinship || kinship.kind === "self") return null;
+  return <span className="muted tree-kin">{kinshipLabel(t, kinship)}</span>;
+}
+
+function PictureFamily({
+  pictureId,
+  thumbnailsDir,
+  onClose,
+  onOpenPerson,
+}: {
+  pictureId: string;
+  thumbnailsDir: string;
+  onClose: () => void;
+  onOpenPerson: (id: string) => void;
+}) {
+  const t = useT();
+  const { people } = usePeople();
+  const [tree, setTree] = useState<FamilyTree | null>(null);
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let cancelled = false;
+    void api.pictureFamily(pictureId).then((value) => {
+      if (!cancelled) setTree(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pictureId, revision]);
+  return (
+    <aside className="side-panel tree-overlay">
+      <div className="side-panel-header">
+        <h3>{t("viewer-who")}</h3>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("details-close")}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      {!tree || tree.people.length === 0 ? (
+        <p className="muted">{t("viewer-who-empty")}</p>
+      ) : (
+        <FamilyBoard
+          tree={tree}
+          thumbnailsDir={thumbnailsDir}
+          profileId=""
+          meId={null}
+          people={people}
+          onOpenPerson={onOpenPerson}
+          onChanged={() => setRevision((current) => current + 1)}
+        />
+      )}
+    </aside>
+  );
+}
+
+function RelateBox({ personId, onClose }: { personId: string; onClose: () => void }) {
+  const t = useT();
+  const { people } = usePeople();
+  const [role, setRole] = useState<"parent" | "partner" | "child" | "sibling">("parent");
+  return (
+    <div className="modal-backdrop">
+      <div className="modal">
+        <div className="viewer-toolbar">
+          {(["parent", "partner", "child", "sibling"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={role === item ? "primary" : ""}
+              onClick={() => setRole(item)}
+            >
+              {t(`tree-add-${item}`)}
+            </button>
+          ))}
+        </div>
+        <AddRelativeForm
+          key={role}
+          focusId={personId}
+          role={role}
+          people={people}
+          onClose={onClose}
+          onSaved={onClose}
+        />
+      </div>
+    </div>
+  );
+}
+
 function PicturePeoplePanel({
   pictureId,
   faces,
@@ -1210,6 +1333,7 @@ function PicturePeoplePanel({
   onClose,
   onChanged,
   onOpenPerson,
+  onRelate,
 }: {
   pictureId: string;
   faces: FaceView[];
@@ -1217,20 +1341,26 @@ function PicturePeoplePanel({
   onClose: () => void;
   onChanged: () => void;
   onOpenPerson: (id: string) => void;
+  onRelate: (id: string) => void;
 }) {
   const t = useT();
   const { people } = usePeople();
   const { run, busy, error } = useAction();
   const [settings, setSettings] = useState<FaceSettings | null>(null);
   const [detect, setDetect] = useState("0.8");
+  const [labels, setLabels] = useState<Record<string, Kinship | null>>({});
 
   useEffect(() => {
     void run(async () => {
       const value = await api.getFaceSettings();
       setSettings(value);
       setDetect(String(value.detectMinScore));
+      const family = await api.pictureFamily(pictureId);
+      const next: Record<string, Kinship | null> = {};
+      for (const person of family.people) next[person.id] = person.kinship;
+      setLabels(next);
     });
-  }, [run]);
+  }, [run, pictureId, faces]);
 
   const seen = new Set<string>();
   const tagged = faces.flatMap((face) => {
@@ -1274,11 +1404,23 @@ function PicturePeoplePanel({
                 height={crop.height}
                 alt=""
               />
-              <PersonName person={person ?? { displayName: face.personName ?? "" }} />
+              <span>
+                <PersonName person={person ?? { displayName: face.personName ?? "" }} />
+                <KinshipLine kinship={face.personId ? (labels[face.personId] ?? null) : null} />
+              </span>
             </button>
           );
         })
       )}
+      {tagged.map(({ face }) => {
+        const personId = face.personId;
+        if (!personId) return null;
+        return (
+          <button key={`relate-${personId}`} type="button" onClick={() => onRelate(personId)}>
+            {t("viewer-relate")}
+          </button>
+        );
+      })}
       <label className="field">
         <span>{t("viewer-people-detect")}</span>
         <input
@@ -1339,12 +1481,14 @@ function FaceBar({
   error,
   onOpenPerson,
   onChanged,
+  onRelate,
 }: {
   face: FaceView | null;
   busy: boolean;
   error: CommandError | null;
   onOpenPerson: (id: string) => void;
   onChanged: () => void;
+  onRelate: (id: string) => void;
 }) {
   const t = useT();
   const { run, busy } = useAction();
@@ -1395,6 +1539,15 @@ function FaceBar({
             {t("people-clear")}
           </button>
           <button onClick={() => onOpenPerson(face.personId!)}>{t("people-open")}</button>
+          <button
+            type="button"
+            onClick={() => {
+              const personId = face.personId;
+              if (personId) onRelate(personId);
+            }}
+          >
+            {t("viewer-relate")}
+          </button>
         </>
       )}
       <button disabled={busy} onClick={act(() => api.removeFace(face.id))}>

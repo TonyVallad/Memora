@@ -27,6 +27,7 @@ interface Props {
   events?: TimelineEvent[];
   thumbnailsDir: string;
   names: Record<string, string>;
+  birth?: PartialDate | null;
   lanes?: boolean;
   onOpen: (id: string) => void;
   onRange: (from: number | null, to: number | null) => void;
@@ -37,6 +38,7 @@ export function TimelineView({
   events = [],
   thumbnailsDir,
   names,
+  birth = null,
   lanes = false,
   onOpen,
   onRange,
@@ -128,6 +130,7 @@ export function TimelineView({
               events={events}
               columns={columns}
               thumbnailsDir={thumbnailsDir}
+              birth={birth}
               range={range}
               onOpen={onOpen}
               onSelect={selectColumn}
@@ -141,6 +144,7 @@ export function TimelineView({
             events={events}
             columns={columns}
             thumbnailsDir={thumbnailsDir}
+            birth={birth}
             range={range}
             onOpen={onOpen}
             onSelect={selectColumn}
@@ -176,6 +180,7 @@ function Lane({
   events,
   columns,
   thumbnailsDir,
+  birth = null,
   range,
   onOpen,
   onSelect,
@@ -186,6 +191,7 @@ function Lane({
   events: TimelineEvent[];
   columns: Column[];
   thumbnailsDir: string;
+  birth?: PartialDate | null;
   range: { from: number; to: number } | null;
   onOpen: (id: string) => void;
   onSelect: (column: Column, extend: boolean) => void;
@@ -227,6 +233,7 @@ function Lane({
                     onClick={() => onOpen(hit.id)}
                   >
                     <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
+                    <AgeCaption birth={birth ?? null} hit={hit} />
                   </button>
                 ))}
               </div>
@@ -389,4 +396,24 @@ function range(from: number, to: number, step: number): number[] {
 function clampMonth(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.min(12, Math.max(1, Math.trunc(value)));
+}
+
+function AgeCaption({ birth, hit }: { birth: PartialDate | null; hit: SearchHit }) {
+  const t = useT();
+  const taken = pictureDate(hit);
+  const age = birth && taken ? ageAt(birth, taken) : null;
+  if (age === null) return null;
+  return <span className="timeline-age">{t("timeline-age", { age })}</span>;
+}
+
+function ageAt(birth: PartialDate, at: PartialDate): number | null {
+  const birthYear = birth.precision === "decade" ? birth.decade : birth.year;
+  const atYear = at.precision === "decade" ? at.decade : at.year;
+  let age = atYear - birthYear;
+  if (birth.precision === "day" && (at.precision === "day" || at.precision === "month")) {
+    if (at.month < birth.month) age -= 1;
+    else if (at.precision === "day" && at.month === birth.month && at.day < birth.day) age -= 1;
+  }
+  if (age < 0 || age > 130) return null;
+  return age;
 }

@@ -22,6 +22,7 @@ import {
   type SearchChip,
 } from "./SearchSection";
 import { SettingsSection } from "./SettingsSection";
+import { TreeSection } from "./TreeSection";
 
 const SECTIONS = [
   "home",
@@ -96,6 +97,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const [reopenPictureId, setReopenPictureId] = useState<string | null>(null);
   const [returnPersonId, setReturnPersonId] = useState<string | null>(null);
   const [peopleNav, setPeopleNav] = useState(0);
+  const [treeFocus, setTreeFocus] = useState<string | null>(null);
   const { run, busy } = useAction();
   const [mapStyle, setMapStyle] = useState(profile.mapStyle);
   const [chips, setChips] = useState<SearchChip[]>([]);
@@ -283,6 +285,10 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             stripHeight={stripHeight}
             onStripHeight={resizeStrip}
             registerVersionDrop={registerVersionDrop}
+            onOpenTree={(id) => {
+              setTreeFocus(id);
+              setSection("tree");
+            }}
             onOpenPicture={(pictureId) => {
               if (!personId) return;
               setReturnPersonId(personId);
@@ -299,6 +305,19 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
                 return;
               }
               setPersonId(null);
+            }}
+          />
+        );
+      case "tree":
+        return (
+          <TreeSection
+            profileId={profile.id}
+            focusId={treeFocus}
+            onOpenPerson={(id) => {
+              setPersonFromPicture(null);
+              setReturnPersonId(null);
+              setPersonId(id);
+              setSection("people");
             }}
           />
         );
@@ -368,7 +387,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
 
         <section
           className={
-            section === "gallery" || section === "map" || section === "search"
+            section === "gallery" || section === "map" || section === "search" || section === "tree"
               ? "content fill"
               : "content"
           }

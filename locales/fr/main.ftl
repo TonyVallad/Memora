@@ -457,3 +457,227 @@ home-featured = Personnes en vue
 home-recent-people = Personnes récemment identifiées
 home-recent-versions = Nouvelles versions
 error-invalid-name = Saisissez un nom d'au plus 80 caractères.
+
+## Genealogy
+
+kin-you = Vous
+kin-label = Votre { $person }
+kin-with-side = { $side ->
+    [paternal] { $label } (côté paternel)
+    [maternal] { $label } (côté maternel)
+   *[other] { $label }
+}
+kin-adoptive = { $label } (par adoption)
+kin-partner-of = Partenaire de { $who }
+kin-in-law = { $person } de votre partenaire
+kin-noun-parent = { $adoptive ->
+    [yes] { $gender ->
+        [female] mère adoptive
+        [male] père adoptif
+       *[other] parent adoptif
+    }
+   *[other] { $gender ->
+        [female] mère
+        [male] père
+       *[other] parent
+    }
+}
+kin-noun-child = { $adoptive ->
+    [yes] { $gender ->
+        [female] fille adoptive
+        [male] fils adoptif
+       *[other] enfant adoptif
+    }
+   *[other] { $gender ->
+        [female] fille
+        [male] fils
+       *[other] enfant
+    }
+}
+kin-noun-sibling = { $half ->
+    [yes] { $gender ->
+        [female] demi-sœur
+        [male] demi-frère
+       *[other] demi-frère
+    }
+   *[other] { $gender ->
+        [female] sœur
+        [male] frère
+       *[other] frère ou sœur
+    }
+}
+kin-noun-ancestor = { $greats ->
+    [0] { $gender ->
+        [female] grand-mère
+        [male] grand-père
+       *[other] grand-parent
+    }
+    [1] { $gender ->
+        [female] arrière-grand-mère
+        [male] arrière-grand-père
+       *[other] arrière-grand-parent
+    }
+   *[other] { $gender ->
+        [female] arrière-grand-mère ({ $greats })
+        [male] arrière-grand-père ({ $greats })
+       *[other] arrière-grand-parent ({ $greats })
+    }
+}
+kin-noun-descendant = { $greats ->
+    [0] { $gender ->
+        [female] petite-fille
+        [male] petit-fils
+       *[other] petit-enfant
+    }
+    [1] { $gender ->
+        [female] arrière-petite-fille
+        [male] arrière-petit-fils
+       *[other] arrière-petit-enfant
+    }
+   *[other] { $gender ->
+        [female] arrière-petite-fille ({ $greats })
+        [male] arrière-petit-fils ({ $greats })
+       *[other] arrière-petit-enfant ({ $greats })
+    }
+}
+kin-noun-pibling = { $greats ->
+    [0] { $gender ->
+        [female] tante
+        [male] oncle
+       *[other] tante ou oncle
+    }
+    [1] { $gender ->
+        [female] grand-tante
+        [male] grand-oncle
+       *[other] grand-tante ou grand-oncle
+    }
+   *[other] { $gender ->
+        [female] arrière-grand-tante ({ $greats })
+        [male] arrière-grand-oncle ({ $greats })
+       *[other] arrière-grand-tante ({ $greats })
+    }
+}
+kin-noun-nibling = { $greats ->
+    [0] { $gender ->
+        [female] nièce
+        [male] neveu
+       *[other] nièce ou neveu
+    }
+    [1] { $gender ->
+        [female] petite-nièce
+        [male] petit-neveu
+       *[other] petite-nièce ou petit-neveu
+    }
+   *[other] { $gender ->
+        [female] arrière-petite-nièce ({ $greats })
+        [male] arrière-petit-neveu ({ $greats })
+       *[other] arrière-petite-nièce ({ $greats })
+    }
+}
+kin-noun-cousin = { $degree ->
+    [1] { $removal ->
+        [0] { $gender ->
+            [female] cousine
+            [male] cousin
+           *[other] cousin
+        }
+        [1] cousin issu de germain
+       *[other] cousin ({ $removal } générations d'écart)
+    }
+    [2] { $removal ->
+        [0] cousin au 2e degré
+        [1] cousin au 2e degré, une génération d'écart
+       *[other] cousin au 2e degré ({ $removal } générations d'écart)
+    }
+    [3] { $removal ->
+        [0] cousin au 3e degré
+        [1] cousin au 3e degré, une génération d'écart
+       *[other] cousin au 3e degré ({ $removal } générations d'écart)
+    }
+   *[other] { $removal ->
+        [0] cousin au { $degree }e degré
+        [1] cousin au { $degree }e degré, une génération d'écart
+       *[other] cousin au { $degree }e degré ({ $removal } générations d'écart)
+    }
+}
+kin-noun-partner = partenaire
+kin-noun-step-parent = { $gender ->
+    [female] belle-mère
+    [male] beau-père
+   *[other] beau-parent
+}
+kin-noun-step-child = { $gender ->
+    [female] belle-fille
+    [male] beau-fils
+   *[other] enfant du conjoint
+}
+kin-noun-step-sibling = { $gender ->
+    [female] belle-sœur
+    [male] beau-frère
+   *[other] beau-frère ou belle-sœur
+}
+tree-hourglass = Sablier
+tree-ancestors = Ancêtres
+tree-descendants = Descendants
+tree-generations = Générations
+tree-zoom-in = Zoom avant
+tree-zoom-out = Zoom arrière
+tree-add-parent = Parent
+tree-add-partner = Partenaire
+tree-add-child = Enfant
+tree-add-sibling = Frère ou sœur
+tree-add-title = Ajouter quelqu'un
+tree-add-existing = Une personne déjà dans la bibliothèque
+tree-add-new = Une nouvelle personne
+tree-add-biological = Parent
+tree-add-adoptive = Adoptif
+tree-add-step = Beau-parent
+tree-add-full = Frère ou sœur
+tree-add-half = Demi-frère ou demi-sœur
+tree-add-start = Ensemble depuis
+tree-add-end = Jusqu'à
+tree-add-save = Ajouter
+tree-empty = L'arbre est encore vide. Ajoutez un parent, un partenaire, un enfant ou un frère ou une sœur, ou nommez un visage sur une photo.
+tree-pick = Afficher
+tree-open = Ouvrir l'arbre complet
+tree-collapse = Masquer
+tree-expand = Afficher
+tree-export = Exporter en GEDCOM
+tree-calculator = Quel est le lien entre deux personnes ?
+tree-calculator-from = Première personne
+tree-calculator-to = Deuxième personne
+tree-calculator-go = Afficher le lien
+tree-unrelated = Ces deux personnes ne sont pas liées dans l'arbre.
+tree-remove = Retirer le lien familial avec { $name } ?
+tree-role-parent = Parent
+tree-role-child = Enfant
+tree-role-partner = Partenaire
+tree-role-sibling = Frère ou sœur
+tree-role-half-sibling = Demi-frère ou demi-sœur
+tree-role-adoptive-parent = Parent adoptif
+tree-role-adoptive-child = Enfant adoptif
+tree-role-step-parent = Beau-parent
+tree-role-step-child = Bel-enfant
+viewer-who = Qui est sur cette photo ?
+viewer-who-empty = Personne d'identifié sur cette photo n'est encore dans l'arbre.
+viewer-relate = Ajouter à l'arbre
+life-birth = Naissance
+life-birth-place = Naissance à { $place }
+life-death = Décès
+life-death-place = Décès à { $place }
+life-marriage = Avec { $name }
+life-separation = Séparation d'avec { $name }
+life-child = Naissance de { $name }
+life-move = Installation à { $place }
+life-event = Événement
+people-links = Famille
+people-residences = Lieux de vie
+people-residence-place = Lieu
+people-residence-year = Année
+people-residence-add = Ajouter un lieu
+timeline-age = { $age } ans
+settings-me = C'est moi
+settings-me-none = Non défini
+error-relationship-cycle = Cela ferait de quelqu'un son propre ancêtre.
+error-relationship-exists = Ce lien est déjà enregistré.
+error-relationship-invalid = Ces personnes ne peuvent pas être liées ainsi.

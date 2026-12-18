@@ -69,6 +69,9 @@ export type CommandError =
   | { kind: "invalidVersionKind" }
   | { kind: "unsupportedPicture" }
   | { kind: "invalidName" }
+  | { kind: "relationshipCycle" }
+  | { kind: "relationshipExists" }
+  | { kind: "relationshipInvalid" }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -511,6 +514,86 @@ export interface Person {
   profileFaceId: string | null;
 }
 
+export interface Kinship {
+  kind: string;
+  greats: number;
+  degree: number;
+  removal: number;
+  side: "paternal" | "maternal" | null;
+  half: boolean;
+  adoptive: boolean;
+  gender: string | null;
+  through: Kinship | null;
+}
+
+export interface KinshipReport {
+  kinship: Kinship | null;
+  path: string[];
+}
+
+export type TreeMode = "ancestors" | "descendants" | "hourglass" | "cropped";
+export type RelationKind =
+  "parent" | "adoptiveParent" | "stepParent" | "partner" | "sibling" | "halfSibling";
+export type RelativeRole = "parent" | "child" | "partner" | "sibling";
+
+export interface RelationshipView {
+  id: string;
+  personId: string;
+  role: string;
+  start: PartialDate | null;
+  end: PartialDate | null;
+}
+
+export interface TreePerson {
+  id: string;
+  displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+  nicknames: string[];
+  gender: string | null;
+  birthYear: number | null;
+  deathYear: number | null;
+  avatar: FaceBox | null;
+  kinship: Kinship | null;
+}
+
+export interface TreeLink {
+  id: string;
+  fromId: string;
+  toId: string;
+  kind: RelationKind;
+}
+
+export interface FamilyTree {
+  focusId: string | null;
+  people: TreePerson[];
+  links: TreeLink[];
+}
+
+export interface LifeMarker {
+  id: string;
+  kind: string;
+  name: string | null;
+  date: PartialDate | null;
+  end: PartialDate | null;
+}
+
+export interface Residence {
+  id: string;
+  place: string;
+  date: PartialDate | null;
+}
+
+export interface RelativeRequest {
+  focusId: string;
+  otherId: string | null;
+  name: string | null;
+  role: RelativeRole;
+  kind: RelationKind;
+  start: PartialDate | null;
+  end: PartialDate | null;
+}
+
 export interface PersonDraft {
   displayName: string;
   givenName: string | null;
@@ -710,4 +793,19 @@ export const api = {
   searchPictures: (query: PictureQuery) => invoke<SearchView>("search_pictures", { query }),
   suggestSearch: (text: string) => invoke<SearchSuggestion[]>("suggest_search", { text }),
   homeBoard: () => invoke<HomeBoard>("home_board"),
+  addRelative: (request: RelativeRequest) => invoke<string>("add_relative", { request }),
+  removeRelationship: (id: string) => invoke<void>("remove_relationship", { id }),
+  relationshipsOf: (personId: string) =>
+    invoke<RelationshipView[]>("relationships_of", { personId }),
+  kinshipBetween: (fromId: string, toId: string) =>
+    invoke<KinshipReport>("kinship_between", { fromId, toId }),
+  familyTree: (focusId: string, mode: TreeMode, depth: number) =>
+    invoke<FamilyTree>("family_tree", { focusId, mode, depth }),
+  pictureFamily: (pictureId: string) => invoke<FamilyTree>("picture_family", { pictureId }),
+  lifeMarkers: (personId: string) => invoke<LifeMarker[]>("life_markers", { personId }),
+  listResidences: (personId: string) => invoke<Residence[]>("list_residences", { personId }),
+  addResidence: (personId: string, place: string, date: PartialDate | null) =>
+    invoke<Residence>("add_residence", { personId, place, date }),
+  removeResidence: (id: string) => invoke<void>("remove_residence", { id }),
+  exportGedcom: (path: string) => invoke<void>("export_gedcom", { path }),
 };

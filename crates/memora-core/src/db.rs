@@ -231,6 +231,37 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE version ADD COLUMN align_x REAL NOT NULL DEFAULT 0;
     ALTER TABLE version ADD COLUMN align_y REAL NOT NULL DEFAULT 0;
     ALTER TABLE version ADD COLUMN align_scale REAL NOT NULL DEFAULT 0;",
+    // 11: family links (the tree) and places a person has lived
+    "CREATE TABLE relationship (
+        id                TEXT PRIMARY KEY NOT NULL,
+        person_a          TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        person_b          TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        kind              TEXT NOT NULL,
+        start_precision   TEXT,
+        start_year        INTEGER,
+        start_month       INTEGER,
+        start_day         INTEGER,
+        end_precision     TEXT,
+        end_year          INTEGER,
+        end_month         INTEGER,
+        end_day           INTEGER,
+        created_at        INTEGER NOT NULL,
+        CHECK (person_a != person_b)
+    );
+    CREATE UNIQUE INDEX relationship_edge ON relationship(person_a, person_b, kind);
+    CREATE INDEX relationship_b ON relationship(person_b);
+
+    CREATE TABLE residence (
+        id               TEXT PRIMARY KEY NOT NULL,
+        person_id        TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+        date_precision   TEXT,
+        date_year        INTEGER,
+        date_month       INTEGER,
+        date_day         INTEGER,
+        place            TEXT NOT NULL,
+        created_at       INTEGER NOT NULL
+    );
+    CREATE INDEX residence_person ON residence(person_id);",
 ];
 
 pub fn schema_version() -> u32 {

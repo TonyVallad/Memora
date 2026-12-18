@@ -10,6 +10,7 @@ pub mod error;
 pub mod faces;
 pub mod fingerprint;
 pub mod formats;
+pub mod genealogy;
 pub mod geo;
 pub mod import;
 pub mod layout;

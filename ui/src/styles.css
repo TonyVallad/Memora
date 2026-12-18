@@ -1880,3 +1880,142 @@ button.face-box.selected:focus-visible {
   gap: 0.4rem;
   align-items: center;
 }
+
+.tree-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+.tree-board {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 24rem;
+}
+
+.tree-board.compact {
+  flex: none;
+  min-height: 22rem;
+}
+
+.tree-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 18rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  cursor: grab;
+}
+
+.tree-canvas {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  width: 0;
+  height: 0;
+}
+
+.tree-lines {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.tree-link {
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+}
+
+.tree-link.partner {
+  stroke: var(--accent);
+}
+
+.tree-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 156px;
+  transform: translate(-50%, -50%);
+  gap: 0.15rem;
+}
+
+.tree-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  width: 100%;
+  padding: 0.35rem;
+  text-align: center;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.tree-card .thumb {
+  width: 64px;
+  height: 64px;
+}
+
+.tree-name {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+}
+
+.tree-years,
+.tree-kin,
+.timeline-age {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.tree-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+  justify-content: center;
+}
+
+.tree-actions button,
+.tree-branch {
+  padding: 0.05rem 0.35rem;
+  font-size: 0.7rem;
+}
+
+.tree-zoom,
+.tree-add,
+.tree-calculator,
+.profile-family {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  max-width: 36rem;
+}
+
+.tree-zoom {
+  flex-direction: row;
+  margin-top: 0.4rem;
+}
+
+.profile-kin {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tree-overlay {
+  position: absolute;
+  z-index: 6;
+  inset: 0.75rem;
+  width: auto;
+  max-width: none;
+}

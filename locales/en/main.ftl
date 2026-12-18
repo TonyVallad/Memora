@@ -457,3 +457,223 @@ home-featured = Featured people
 home-recent-people = Newly tagged people
 home-recent-versions = New versions
 error-invalid-name = Enter a name of at most 80 characters.
+
+## Genealogy
+
+kin-you = You
+kin-label = Your { $person }
+kin-with-side = { $side ->
+    [paternal] { $label } (paternal side)
+    [maternal] { $label } (maternal side)
+   *[other] { $label }
+}
+kin-adoptive = { $label } (adoptive)
+kin-partner-of = Partner of { $who }
+kin-in-law = Your partner's { $person }
+kin-noun-parent = { $adoptive ->
+    [yes] { $gender ->
+        [female] adoptive mother
+        [male] adoptive father
+       *[other] adoptive parent
+    }
+   *[other] { $gender ->
+        [female] mother
+        [male] father
+       *[other] parent
+    }
+}
+kin-noun-child = { $adoptive ->
+    [yes] { $gender ->
+        [female] adoptive daughter
+        [male] adoptive son
+       *[other] adoptive child
+    }
+   *[other] { $gender ->
+        [female] daughter
+        [male] son
+       *[other] child
+    }
+}
+kin-noun-sibling = { $half ->
+    [yes] { $gender ->
+        [female] half-sister
+        [male] half-brother
+       *[other] half-sibling
+    }
+   *[other] { $gender ->
+        [female] sister
+        [male] brother
+       *[other] sibling
+    }
+}
+kin-noun-ancestor = { $greats ->
+    [0] { $gender ->
+        [female] grandmother
+        [male] grandfather
+       *[other] grandparent
+    }
+    [1] { $gender ->
+        [female] great-grandmother
+        [male] great-grandfather
+       *[other] great-grandparent
+    }
+   *[other] { $gender ->
+        [female] { $greats }th great-grandmother
+        [male] { $greats }th great-grandfather
+       *[other] { $greats }th great-grandparent
+    }
+}
+kin-noun-descendant = { $greats ->
+    [0] { $gender ->
+        [female] granddaughter
+        [male] grandson
+       *[other] grandchild
+    }
+    [1] { $gender ->
+        [female] great-granddaughter
+        [male] great-grandson
+       *[other] great-grandchild
+    }
+   *[other] { $gender ->
+        [female] { $greats }th great-granddaughter
+        [male] { $greats }th great-grandson
+       *[other] { $greats }th great-grandchild
+    }
+}
+kin-noun-pibling = { $greats ->
+    [0] { $gender ->
+        [female] aunt
+        [male] uncle
+       *[other] aunt or uncle
+    }
+    [1] { $gender ->
+        [female] great-aunt
+        [male] great-uncle
+       *[other] great-aunt or great-uncle
+    }
+   *[other] { $gender ->
+        [female] { $greats }th great-aunt
+        [male] { $greats }th great-uncle
+       *[other] { $greats }th great-aunt or great-uncle
+    }
+}
+kin-noun-nibling = { $greats ->
+    [0] { $gender ->
+        [female] niece
+        [male] nephew
+       *[other] niece or nephew
+    }
+    [1] { $gender ->
+        [female] great-niece
+        [male] great-nephew
+       *[other] great-niece or great-nephew
+    }
+   *[other] { $gender ->
+        [female] { $greats }th great-niece
+        [male] { $greats }th great-nephew
+       *[other] { $greats }th great-niece or great-nephew
+    }
+}
+kin-noun-cousin = { $degree ->
+    [1] { $removal ->
+        [0] first cousin
+        [1] first cousin once removed
+       *[other] first cousin { $removal } times removed
+    }
+    [2] { $removal ->
+        [0] second cousin
+        [1] second cousin once removed
+       *[other] second cousin { $removal } times removed
+    }
+    [3] { $removal ->
+        [0] third cousin
+        [1] third cousin once removed
+       *[other] third cousin { $removal } times removed
+    }
+   *[other] { $removal ->
+        [0] { $degree }th cousin
+        [1] { $degree }th cousin once removed
+       *[other] { $degree }th cousin { $removal } times removed
+    }
+}
+kin-noun-partner = partner
+kin-noun-step-parent = { $gender ->
+    [female] stepmother
+    [male] stepfather
+   *[other] stepparent
+}
+kin-noun-step-child = { $gender ->
+    [female] stepdaughter
+    [male] stepson
+   *[other] stepchild
+}
+kin-noun-step-sibling = { $gender ->
+    [female] stepsister
+    [male] stepbrother
+   *[other] stepsibling
+}
+tree-hourglass = Hourglass
+tree-ancestors = Ancestors
+tree-descendants = Descendants
+tree-generations = Generations
+tree-zoom-in = Zoom in
+tree-zoom-out = Zoom out
+tree-add-parent = Parent
+tree-add-partner = Partner
+tree-add-child = Child
+tree-add-sibling = Sibling
+tree-add-title = Add someone
+tree-add-existing = Someone already in the library
+tree-add-new = A new person
+tree-add-biological = Parent
+tree-add-adoptive = Adoptive
+tree-add-step = Step
+tree-add-full = Sibling
+tree-add-half = Half-sibling
+tree-add-start = Together from
+tree-add-end = Until
+tree-add-save = Add
+tree-empty = No one is in the tree yet. Add a parent, partner, child or sibling, or name a face in a picture.
+tree-pick = Show
+tree-open = Open the full tree
+tree-collapse = Hide
+tree-expand = Show
+tree-export = Export GEDCOM
+tree-calculator = How are two people related?
+tree-calculator-from = First person
+tree-calculator-to = Second person
+tree-calculator-go = Show the relationship
+tree-unrelated = These two people are not linked in the tree.
+tree-remove = Remove the family link with { $name }?
+tree-role-parent = Parent
+tree-role-child = Child
+tree-role-partner = Partner
+tree-role-sibling = Sibling
+tree-role-half-sibling = Half-sibling
+tree-role-adoptive-parent = Adoptive parent
+tree-role-adoptive-child = Adoptive child
+tree-role-step-parent = Step-parent
+tree-role-step-child = Stepchild
+viewer-who = Who is in this picture?
+viewer-who-empty = No one tagged in this picture is in the tree yet.
+viewer-relate = Add to the tree
+life-birth = Born
+life-birth-place = Born in { $place }
+life-death = Died
+life-death-place = Died in { $place }
+life-marriage = With { $name }
+life-separation = Separated from { $name }
+life-child = { $name } was born
+life-move = Moved to { $place }
+life-event = Event
+people-links = Family
+people-residences = Places lived
+people-residence-place = Place
+people-residence-year = Year
+people-residence-add = Add a place
+timeline-age = Age { $age }
+settings-me = This is me
+settings-me-none = Not set
+error-relationship-cycle = That would make someone their own ancestor.
+error-relationship-exists = That relationship is already recorded.
+error-relationship-invalid = Those people cannot be linked that way.

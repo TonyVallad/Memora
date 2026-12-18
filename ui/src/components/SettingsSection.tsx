@@ -7,6 +7,7 @@ import {
   type KeywordCount,
   type Language,
   type MetadataWriting,
+  type PersonSummary,
   type Theme,
   type UserProfile,
 } from "../api";
@@ -324,6 +325,7 @@ function PersonalSettings({
         initialName={profile.name}
         onSubmit={rename}
       />
+      <MeField profileId={profile.id} />
     </>
   );
 }
@@ -385,5 +387,45 @@ function ProfileList({
       </ul>
       <ErrorText error={error} />
     </>
+  );
+}
+
+function MeField({ profileId }: { profileId: string }) {
+  const t = useT();
+  const [people, setPeople] = useState<PersonSummary[]>([]);
+  const [me, setMe] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.listPeople().then((listed) => {
+      if (!cancelled) setPeople(listed.items);
+    });
+    void api.getMe(profileId).then((id) => {
+      if (!cancelled) setMe(id ?? "");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
+
+  return (
+    <label className="field">
+      <span>{t("settings-me")}</span>
+      <select
+        value={me}
+        onChange={(event) => {
+          const next = event.target.value;
+          setMe(next);
+          void api.setMe(profileId, next || null);
+        }}
+      >
+        <option value="">{t("settings-me-none")}</option>
+        {people.map((person) => (
+          <option key={person.id} value={person.id}>
+            {person.displayName}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -8,17 +8,23 @@ import {
   type Person,
   type PersonDraft,
   type MapStyle,
+  type Kinship,
+  type LifeMarker,
   type PersonSummary,
   type PersonTogether,
+  type RelationshipView,
+  type Residence,
   type SearchHit,
 } from "../api";
 import { formatPartialDate } from "../dates";
+import { kinshipLabel } from "../kinship";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { FamilyBoard } from "./FamilyBoard";
 import { GroupsSection } from "./GroupsSection";
 import { TimelineView } from "./TimelineView";
 import { rememberView } from "./ViewModeBar";
@@ -55,6 +61,7 @@ interface Props {
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   /** Opens a picture from a profile gallery. */
   onOpenPicture: (pictureId: string) => void;
+  onOpenTree: (personId: string) => void;
 }
 
 export function PeopleSection({
@@ -70,6 +77,7 @@ export function PeopleSection({
   onStripHeight,
   registerVersionDrop,
   onOpenPicture,
+  onOpenTree,
 }: Props) {
   const t = useT();
   const [screen, setScreen] = useState<Screen>("list");
@@ -89,6 +97,7 @@ export function PeopleSection({
         stripHeight={stripHeight}
         onStripHeight={onStripHeight}
         registerVersionDrop={registerVersionDrop}
+        onOpenTree={onOpenTree}
       />
     );
   }
@@ -409,6 +418,7 @@ function PersonProfile({
   stripHeight,
   onStripHeight,
   registerVersionDrop,
+  onOpenTree,
 }: {
   profileId: string;
   personId: string;
@@ -422,6 +432,7 @@ function PersonProfile({
   stripHeight: number;
   onStripHeight: (height: number, commit: boolean) => void;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+  onOpenTree: (personId: string) => void;
 }) {
   const t = useT();
   const { refresh } = useImport();
@@ -548,6 +559,7 @@ function PersonProfile({
           <PersonName person={person} />
           {!personLabel(person) && t("people-new")}
         </h3>
+        {person.id && <ProfileKinship me={me} personId={person.id} />}
       </header>
       {person.id && (
         <div className="viewer-toolbar profile-tabs">
@@ -733,15 +745,27 @@ function PersonProfile({
               </button>
             )}
           </div>
+          {person.id && (
+            <ProfileFamily
+              personId={person.id}
+              profileId={profileId}
+              meId={me}
+              people={known}
+              thumbnailsDir={dir}
+              onOpen={onOpen}
+              onOpenTree={onOpenTree}
+            />
+          )}
         </div>
       )}
       {showTimeline && timeline && person.id && (
-        <TimelineView
+        <PersonTimeline
+          personId={person.id}
           hits={timeline.hits}
           thumbnailsDir={timeline.dir}
           names={names}
+          birth={person.birth}
           onOpen={onOpenPicture}
-          onRange={() => undefined}
         />
       )}
       {showMap && (
@@ -1016,4 +1040,257 @@ function emptyDraft(displayName: string): PersonDraft {
 function emptyToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
+}
+
+function ProfileKinship({ me, personId }: { me: string | null; personId: string }) {
+  const t = useT();
+  const key = `${me ?? ""}:${personId}`;
+  const [shown, setShown] = useState(key);
+  const [kinship, setKinship] = useState<Kinship | null>(null);
+  if (shown !== key) {
+    setShown(key);
+    setKinship(null);
+  }
+  useEffect(() => {
+    if (!me || me === personId) return;
+    let cancelled = false;
+    void api.kinshipBetween(me, personId).then((report) => {
+      if (!cancelled) setKinship(report.kinship);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [me, personId]);
+  if (!me) return null;
+  const label = me === personId ? t("kin-you") : kinship ? kinshipLabel(t, kinship) : null;
+  if (!label) return null;
+  return <p className="profile-kin">{label}</p>;
+}
+
+function ProfileFamily({
+  personId,
+  profileId,
+  meId,
+  people,
+  thumbnailsDir,
+  onOpen,
+  onOpenTree,
+}: {
+  personId: string;
+  profileId: string;
+  meId: string | null;
+  people: PersonSummary[];
+  thumbnailsDir: string;
+  onOpen: (id: string) => void;
+  onOpenTree: (id: string) => void;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const { run, error } = useAction();
+  const [tree, setTree] = useState<Awaited<ReturnType<typeof api.familyTree>> | null>(null);
+  const [links, setLinks] = useState<RelationshipView[]>([]);
+  const [homes, setHomes] = useState<Residence[]>([]);
+  const [place, setPlace] = useState("");
+  const [year, setYear] = useState("");
+  const [revision, setRevision] = useState(0);
+  const reload = () => setRevision((current) => current + 1);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      api.familyTree(personId, "cropped", 2),
+      api.relationshipsOf(personId),
+      api.listResidences(personId),
+    ]).then(([family, relatives, residences]) => {
+      if (cancelled) return;
+      setTree(family);
+      setLinks(relatives);
+      setHomes(residences);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personId, revision]);
+
+  const names = new Map(people.map((person) => [person.id, person.displayName]));
+
+  return (
+    <div className="profile-family">
+      {tree && (
+        <>
+          <FamilyBoard
+            tree={tree}
+            thumbnailsDir={thumbnailsDir}
+            profileId={profileId}
+            meId={meId}
+            people={people}
+            compact
+            onOpenPerson={onOpen}
+            onChanged={reload}
+          />
+          <button type="button" onClick={() => onOpenTree(personId)}>
+            {t("tree-open")}
+          </button>
+        </>
+      )}
+      <h3>{t("people-links")}</h3>
+      {links.length === 0 && <p className="muted">{t("tree-empty")}</p>}
+      {links.map((link) => (
+        <div key={link.id} className="field-row">
+          <button type="button" onClick={() => onOpen(link.personId)}>
+            {names.get(link.personId) ?? link.role}
+          </button>
+          <span className="muted">{t(roleKey(link.role))}</span>
+          <button
+            type="button"
+            onClick={() => {
+              const name = names.get(link.personId) ?? "";
+              if (!window.confirm(t("tree-remove", { name }))) return;
+              void run(async () => {
+                await api.removeRelationship(link.id);
+                reload();
+              });
+            }}
+          >
+            {t("people-delete")}
+          </button>
+        </div>
+      ))}
+      <h3>{t("people-residences")}</h3>
+      {homes.map((home) => (
+        <div key={home.id} className="field-row">
+          <span>
+            {home.place}
+            {home.date ? ` (${formatPartialDate(home.date, language, t)})` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              void run(async () => {
+                await api.removeResidence(home.id);
+                reload();
+              })
+            }
+          >
+            {t("people-delete")}
+          </button>
+        </div>
+      ))}
+      <div className="field-row">
+        <input
+          value={place}
+          placeholder={t("people-residence-place")}
+          onChange={(event) => setPlace(event.target.value)}
+        />
+        <input
+          value={year}
+          placeholder={t("people-residence-year")}
+          onChange={(event) => setYear(event.target.value)}
+        />
+        <button
+          type="button"
+          disabled={!place.trim()}
+          onClick={() =>
+            void run(async () => {
+              const parsed = Number(year);
+              await api.addResidence(
+                personId,
+                place.trim(),
+                year.trim() && Number.isInteger(parsed)
+                  ? { precision: "year", year: parsed }
+                  : null,
+              );
+              setPlace("");
+              setYear("");
+              reload();
+            })
+          }
+        >
+          {t("people-residence-add")}
+        </button>
+      </div>
+      {error && <ErrorText error={error} />}
+    </div>
+  );
+}
+
+function PersonTimeline({
+  personId,
+  hits,
+  thumbnailsDir,
+  names,
+  birth,
+  onOpen,
+}: {
+  personId: string;
+  hits: SearchHit[];
+  thumbnailsDir: string;
+  names: Record<string, string>;
+  birth: PartialDate | null;
+  onOpen: (id: string) => void;
+}) {
+  const t = useT();
+  const [markers, setMarkers] = useState<LifeMarker[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    void api.lifeMarkers(personId).then((items) => {
+      if (!cancelled) setMarkers(items);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [personId]);
+  return (
+    <TimelineView
+      hits={hits}
+      events={markers.map((marker) => ({
+        id: marker.id,
+        label: lifeLabel(t, marker),
+        date: marker.date,
+        end: marker.end,
+      }))}
+      thumbnailsDir={thumbnailsDir}
+      names={names}
+      birth={birth}
+      onOpen={onOpen}
+      onRange={() => undefined}
+    />
+  );
+}
+
+function roleKey(role: string): string {
+  switch (role) {
+    case "adoptiveParent":
+      return "tree-role-adoptive-parent";
+    case "adoptiveChild":
+      return "tree-role-adoptive-child";
+    case "stepParent":
+      return "tree-role-step-parent";
+    case "stepChild":
+      return "tree-role-step-child";
+    case "halfSibling":
+      return "tree-role-half-sibling";
+    default:
+      return `tree-role-${role}`;
+  }
+}
+
+function lifeLabel(t: ReturnType<typeof useT>, marker: LifeMarker): string {
+  const name = marker.name ?? "";
+  switch (marker.kind) {
+    case "birth":
+      return name ? t("life-birth-place", { place: name }) : t("life-birth");
+    case "death":
+      return name ? t("life-death-place", { place: name }) : t("life-death");
+    case "marriage":
+      return t("life-marriage", { name });
+    case "separation":
+      return t("life-separation", { name });
+    case "child":
+      return t("life-child", { name });
+    case "move":
+      return t("life-move", { place: name });
+    default:
+      return name || t("life-event");
+  }
 }

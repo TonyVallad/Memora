@@ -6,6 +6,7 @@ mod error;
 mod face_job;
 mod file_job;
 mod gallery;
+mod genealogy;
 mod import_job;
 mod map;
 mod organize;
@@ -137,6 +138,17 @@ pub fn run() {
             organize::search_pictures,
             organize::suggest_search,
             organize::home_board,
+            genealogy::add_relative,
+            genealogy::remove_relationship,
+            genealogy::relationships_of,
+            genealogy::kinship_between,
+            genealogy::family_tree,
+            genealogy::picture_family,
+            genealogy::life_markers,
+            genealogy::list_residences,
+            genealogy::add_residence,
+            genealogy::remove_residence,
+            genealogy::export_gedcom,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Memora");

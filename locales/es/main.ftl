@@ -457,3 +457,227 @@ home-featured = Personas destacadas
 home-recent-people = Personas recién identificadas
 home-recent-versions = Versiones nuevas
 error-invalid-name = Escribe un nombre de 80 caracteres como máximo.
+
+## Genealogy
+
+kin-you = Tú
+kin-label = Tu { $person }
+kin-with-side = { $side ->
+    [paternal] { $label } (por parte de padre)
+    [maternal] { $label } (por parte de madre)
+   *[other] { $label }
+}
+kin-adoptive = { $label } (por adopción)
+kin-partner-of = Pareja de { $who }
+kin-in-law = { $person } de tu pareja
+kin-noun-parent = { $adoptive ->
+    [yes] { $gender ->
+        [female] madre adoptiva
+        [male] padre adoptivo
+       *[other] padre adoptivo
+    }
+   *[other] { $gender ->
+        [female] madre
+        [male] padre
+       *[other] padre o madre
+    }
+}
+kin-noun-child = { $adoptive ->
+    [yes] { $gender ->
+        [female] hija adoptiva
+        [male] hijo adoptivo
+       *[other] hijo adoptivo
+    }
+   *[other] { $gender ->
+        [female] hija
+        [male] hijo
+       *[other] hijo
+    }
+}
+kin-noun-sibling = { $half ->
+    [yes] { $gender ->
+        [female] hermanastra
+        [male] hermanastro
+       *[other] hermanastro
+    }
+   *[other] { $gender ->
+        [female] hermana
+        [male] hermano
+       *[other] hermano
+    }
+}
+kin-noun-ancestor = { $greats ->
+    [0] { $gender ->
+        [female] abuela
+        [male] abuelo
+       *[other] abuelo
+    }
+    [1] { $gender ->
+        [female] bisabuela
+        [male] bisabuelo
+       *[other] bisabuelo
+    }
+   *[other] { $gender ->
+        [female] tatarabuela ({ $greats })
+        [male] tatarabuelo ({ $greats })
+       *[other] tatarabuelo ({ $greats })
+    }
+}
+kin-noun-descendant = { $greats ->
+    [0] { $gender ->
+        [female] nieta
+        [male] nieto
+       *[other] nieto
+    }
+    [1] { $gender ->
+        [female] bisnieta
+        [male] bisnieto
+       *[other] bisnieto
+    }
+   *[other] { $gender ->
+        [female] tataranieta ({ $greats })
+        [male] tataranieto ({ $greats })
+       *[other] tataranieto ({ $greats })
+    }
+}
+kin-noun-pibling = { $greats ->
+    [0] { $gender ->
+        [female] tía
+        [male] tío
+       *[other] tío
+    }
+    [1] { $gender ->
+        [female] tía abuela
+        [male] tío abuelo
+       *[other] tío abuelo
+    }
+   *[other] { $gender ->
+        [female] tía bisabuela ({ $greats })
+        [male] tío bisabuelo ({ $greats })
+       *[other] tío bisabuelo ({ $greats })
+    }
+}
+kin-noun-nibling = { $greats ->
+    [0] { $gender ->
+        [female] sobrina
+        [male] sobrino
+       *[other] sobrino
+    }
+    [1] { $gender ->
+        [female] sobrina nieta
+        [male] sobrino nieto
+       *[other] sobrino nieto
+    }
+   *[other] { $gender ->
+        [female] sobrina bisnieta ({ $greats })
+        [male] sobrino bisnieto ({ $greats })
+       *[other] sobrino bisnieto ({ $greats })
+    }
+}
+kin-noun-cousin = { $degree ->
+    [1] { $removal ->
+        [0] { $gender ->
+            [female] prima
+            [male] primo
+           *[other] primo
+        }
+        [1] primo segundo
+       *[other] primo ({ $removal } generaciones)
+    }
+    [2] { $removal ->
+        [0] primo en 2.º grado
+        [1] primo en 2.º grado, una generación
+       *[other] primo en 2.º grado ({ $removal } generaciones)
+    }
+    [3] { $removal ->
+        [0] primo en 3.º grado
+        [1] primo en 3.º grado, una generación
+       *[other] primo en 3.º grado ({ $removal } generaciones)
+    }
+   *[other] { $removal ->
+        [0] primo en { $degree }.º grado
+        [1] primo en { $degree }.º grado, una generación
+       *[other] primo en { $degree }.º grado ({ $removal } generaciones)
+    }
+}
+kin-noun-partner = pareja
+kin-noun-step-parent = { $gender ->
+    [female] madrastra
+    [male] padrastro
+   *[other] padrastro
+}
+kin-noun-step-child = { $gender ->
+    [female] hijastra
+    [male] hijastro
+   *[other] hijastro
+}
+kin-noun-step-sibling = { $gender ->
+    [female] hermanastra
+    [male] hermanastro
+   *[other] hermanastro
+}
+tree-hourglass = Reloj de arena
+tree-ancestors = Antepasados
+tree-descendants = Descendientes
+tree-generations = Generaciones
+tree-zoom-in = Acercar
+tree-zoom-out = Alejar
+tree-add-parent = Padre o madre
+tree-add-partner = Pareja
+tree-add-child = Hijo
+tree-add-sibling = Hermano
+tree-add-title = Añadir a alguien
+tree-add-existing = Alguien que ya está en la biblioteca
+tree-add-new = Una persona nueva
+tree-add-biological = Padre o madre
+tree-add-adoptive = Adoptivo
+tree-add-step = Por matrimonio
+tree-add-full = Hermano
+tree-add-half = Medio hermano
+tree-add-start = Juntos desde
+tree-add-end = Hasta
+tree-add-save = Añadir
+tree-empty = El árbol aún está vacío. Añade un padre, una pareja, un hijo o un hermano, o pon nombre a una cara en una foto.
+tree-pick = Mostrar
+tree-open = Abrir el árbol completo
+tree-collapse = Ocultar
+tree-expand = Mostrar
+tree-export = Exportar GEDCOM
+tree-calculator = ¿Qué parentesco hay entre dos personas?
+tree-calculator-from = Primera persona
+tree-calculator-to = Segunda persona
+tree-calculator-go = Mostrar el parentesco
+tree-unrelated = Estas dos personas no están unidas en el árbol.
+tree-remove = ¿Quitar el vínculo familiar con { $name }?
+tree-role-parent = Padre o madre
+tree-role-child = Hijo
+tree-role-partner = Pareja
+tree-role-sibling = Hermano
+tree-role-half-sibling = Medio hermano
+tree-role-adoptive-parent = Padre adoptivo
+tree-role-adoptive-child = Hijo adoptivo
+tree-role-step-parent = Padrastro o madrastra
+tree-role-step-child = Hijastro
+viewer-who = ¿Quién sale en esta foto?
+viewer-who-empty = Nadie etiquetado en esta foto está todavía en el árbol.
+viewer-relate = Añadir al árbol
+life-birth = Nacimiento
+life-birth-place = Nacimiento en { $place }
+life-death = Fallecimiento
+life-death-place = Fallecimiento en { $place }
+life-marriage = Con { $name }
+life-separation = Separación de { $name }
+life-child = Nacimiento de { $name }
+life-move = Traslado a { $place }
+life-event = Acontecimiento
+people-links = Familia
+people-residences = Lugares donde vivió
+people-residence-place = Lugar
+people-residence-year = Año
+people-residence-add = Añadir un lugar
+timeline-age = { $age } años
+settings-me = Soy yo
+settings-me-none = Sin definir
+error-relationship-cycle = Eso haría que alguien fuera su propio antepasado.
+error-relationship-exists = Ese parentesco ya está guardado.
+error-relationship-invalid = Esas personas no se pueden vincular así.

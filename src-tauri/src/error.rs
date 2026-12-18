@@ -23,6 +23,9 @@ pub enum CommandError {
     InvalidFaceBox,
     InvalidLocation,
     InvalidName,
+    RelationshipCycle,
+    RelationshipExists,
+    RelationshipInvalid,
     PictureNotFound,
     EventNotFound,
     EventFolderTaken { folder: String },
@@ -67,6 +70,9 @@ impl From<CoreError> for CommandError {
             CoreError::InvalidLocation => Self::InvalidLocation,
             CoreError::AlbumNotFound(_) | CoreError::GroupNotFound(_) => Self::PictureNotFound,
             CoreError::InvalidName => Self::InvalidName,
+            CoreError::RelationshipCycle => Self::RelationshipCycle,
+            CoreError::RelationshipExists => Self::RelationshipExists,
+            CoreError::RelationshipInvalid => Self::RelationshipInvalid,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

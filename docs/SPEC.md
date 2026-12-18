@@ -263,7 +263,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - **Information**: given name, family name, maiden name and nicknames in two columns, then gender. Birth and death are shown as dates (with the place when there is one), each with a button that opens the year, month, day and place fields. Notes, and "This is me". Saving writes the details and updates the picture files.
   - **People**: others confirmed in the same pictures, each with their face, the same name format, and how many pictures they share (for example `Anthony Vallad (Tony) (3)`).
 - **Lifespan** (e.g. 1921 – 1998) once birth and death are known.
-- **Relationship to me**: e.g. "Your great-grandfather (paternal side)". Hidden if "me" isn't set.
+- **Relationship to me**: e.g. "Your great-grandfather (paternal side)". Calculated from the family links and hidden if "me" isn't set, or if the two people are not connected.
 - **"This is me" button**: sets this person as "me" (or removes it if they already are).
 - **Information recorded**:
   - First name(s), last name, maiden name, nicknames.
@@ -281,7 +281,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Sort by date (oldest/newest), filter by album, other people present, place.
   - Option to see "pictures with this person AND someone else".
 - **Map of this person's pictures**: all locations where pictures they appear in were taken, with the same pin/cluster behavior as the main map.
-- **Timeline of this person's life**: their pictures and life events on a time axis, with their age at each picture (see "Timeline view"). Events assigned to them, or to a group they belong to, are marked on that timeline, including events that have no pictures.
+- **Timeline of this person's life**: their pictures and life events on a time axis, with their age at each picture (see "Timeline view"). Life events come from the tree: birth, death, a partnership's start and end, the birth of a child, and each place they lived. Events assigned to them, or to a group they belong to, are marked on that timeline, including events that have no pictures.
 
 ### Genealogy Tree
 
@@ -294,7 +294,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - "Add parent / partner / child / sibling" buttons on every tree node and profile.
   - Create a person directly from an unknown face in a picture, then place them in the tree.
   - Partial data is fine (unknown birth date, first name only, approximate dates).
-- Relationship types: parent/child, partner/spouse (with marriage/divorce dates), siblings and half-siblings, adoptive and step relations.
+- Relationship types: parent/child, partner/spouse (with marriage/divorce dates), siblings and half-siblings, adoptive and step relations. A parent link runs from parent to child. Partners and siblings are stored once for the pair. Siblings are also inferred when two people share a parent. A new link that would make someone their own ancestor is refused. Friends can stay out of the tree.
 - Node display: face thumbnail, name, birth–death years. Click → profile.
 - **Views**:
   - Ancestors (pedigree) view.
@@ -303,7 +303,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 - **"Who is in this picture?" view**: from a picture, open a tree that highlights only the people tagged in it plus the links that connect them (and connect them to "me"), with each person's relationship to me shown (e.g. "Your aunt", "Your 2nd cousin once removed").
 - **Relationship calculator**: pick two people and see how they are related, with the path shown in the tree.
 - People who appear in photos but aren't related (friends, neighbors) can exist without being placed in the tree.
-- **GEDCOM export** (the standard genealogy file format) to use the tree in other genealogy software (Geneanet, MyHeritage, Ancestry, Gramps…). GEDCOM import is lower priority.
+- **GEDCOM export** (GEDCOM 5.5.1) to use the tree in other genealogy software (Geneanet, MyHeritage, Ancestry, Gramps…). The file is written only where the user chooses to save it. GEDCOM import is lower priority.
 
 ### Albums, events & people groups
 

@@ -100,6 +100,15 @@ pub enum CoreError {
 
     #[error("invalid name")]
     InvalidName,
+
+    #[error("that relationship would make someone their own ancestor")]
+    RelationshipCycle,
+
+    #[error("that relationship is already recorded")]
+    RelationshipExists,
+
+    #[error("those people cannot be linked that way")]
+    RelationshipInvalid,
 }
 
 impl CoreError {

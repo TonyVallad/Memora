@@ -137,16 +137,16 @@ Tick tasks (`- [x]`) as they are completed.
 
 ## Milestone 7 – Genealogy
 
-- [ ] Relationships: parent/child, partners (with dates), siblings, half/step/adoptive
-- [ ] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
-- [ ] "Me": set / change / remove at any time, stored per user profile
-- [ ] "Relationship to me" labels in all four languages
-- [ ] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
-- [ ] Cropped tree in person profiles
-- [ ] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
-- [ ] "Who is in this picture?" view
-- [ ] Relationship calculator between any two people
-- [ ] GEDCOM export
+- [x] Relationships: parent/child, partners (with dates), siblings, half/step/adoptive
+- [x] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
+- [x] "Me": set / change / remove at any time, stored per user profile
+- [x] "Relationship to me" labels in all four languages
+- [x] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse
+- [x] Cropped tree in person profiles
+- [x] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
+- [x] "Who is in this picture?" view
+- [x] Relationship calculator between any two people
+- [x] GEDCOM export
 
 **Done when**: from any picture, you can see how everyone in it is related to you.
 
