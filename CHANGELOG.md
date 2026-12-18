@@ -2,7 +2,11 @@
 
 What has shipped in Memora. The [roadmap](docs/ROADMAP.md) is what is still to do, including ideas for later.
 
+Write new entries under Unreleased while the change is only on your machine. The commit that pushes them moves those entries under that day's date (`YYYY-MM-DD`) and leaves Unreleased empty.
+
 ## Unreleased
+
+## 2026-12-18
 
 - The hourglass tree and a person's tree include aunts, uncles, first cousins, nieces and nephews, and stop before their children. Each family is spaced so its child lines stay clear of the next family. A couple can be a marriage, a PACS, or have no official union; a marriage or a PACS shows an icon and the year on the bar between them.
 - Leaving a person's page with unsaved edits asks whether to save them, or to leave without saving.

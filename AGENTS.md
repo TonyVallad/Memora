@@ -11,7 +11,7 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - [docs/SPEC.md](docs/SPEC.md): what the app does and how it should behave.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): decisions, code layout, technology choices, data model.
 - [docs/ROADMAP.md](docs/ROADMAP.md): milestones, current progress, and ideas still to do. Work on the current milestone unless asked otherwise. When the user asks for something later, add it to the roadmap (the milestone it belongs to, or "Later / ideas") instead of leaving it only in the chat.
-- [CHANGELOG.md](CHANGELOG.md): what has already shipped. Add an entry under Unreleased whenever a task is implemented.
+- [CHANGELOG.md](CHANGELOG.md): what has already shipped. Add an entry under Unreleased while a change is only local. When that change is committed and pushed, move those entries under a `YYYY-MM-DD` heading in the same commit and leave Unreleased empty. Never push with shipped changes still listed under Unreleased.
 
 ## Rules that must never be broken
 
@@ -29,7 +29,7 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - For changes that affect multiple files or system behavior, summarize the plan and ask for confirmation before implementing.
 - When unsure of intent, ask a brief clarifying question.
 - Before adding a dependency (crate or npm package), justify it and ask for approval.
-- When a task from the roadmap is completed, tick it in `docs/ROADMAP.md` and add it to `CHANGELOG.md` under Unreleased.
+- When a task from the roadmap is completed, tick it in `docs/ROADMAP.md` and add it to `CHANGELOG.md` under Unreleased. Move that entry under the day's date in the commit that pushes it, and leave Unreleased empty.
 - Keep a todo list of future work in `docs/ROADMAP.md`. An idea that is not part of the current milestone goes under the milestone it belongs to, or under "Later / ideas", still unchecked.
 - Keep `docs/SPEC.md`, `docs/ARCHITECTURE.md`, and `docs/ROADMAP.md` up to date with the behavior and decisions of the same change.
 - When a milestone is finished and the checks pass, commit it and push it.
