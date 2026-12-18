@@ -72,6 +72,28 @@ export function fromDateDraft(draft: DateDraft): DraftResult {
   }
 }
 
+/** Completed years from `birth` to `at`. A month or day is used only when both dates have it. */
+export function completedAge(birth: PartialDate, at: PartialDate): number | null {
+  const birthYear = birth.precision === "decade" ? birth.decade : birth.year;
+  const atYear = at.precision === "decade" ? at.decade : at.year;
+  let age = atYear - birthYear;
+  const birthMonth = birth.precision === "day" || birth.precision === "month" ? birth.month : null;
+  const atMonth = at.precision === "day" || at.precision === "month" ? at.month : null;
+  if (birthMonth != null && atMonth != null) {
+    if (atMonth < birthMonth) age -= 1;
+    else if (
+      atMonth === birthMonth &&
+      birth.precision === "day" &&
+      at.precision === "day" &&
+      at.day < birth.day
+    ) {
+      age -= 1;
+    }
+  }
+  if (age < 0 || age > 130) return null;
+  return age;
+}
+
 function parseTime(text: string): TimeOfDay | null {
   const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
   if (!match) return null;

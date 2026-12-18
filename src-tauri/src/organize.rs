@@ -370,6 +370,7 @@ pub async fn delete_library_items(
     rescans: State<'_, RescanJobs>,
     writes: State<'_, FileJobs>,
     target: DeleteTarget,
+    remove_pictures: bool,
 ) -> CommandResult<u32> {
     let access = prepare(&state, &imports, &rescans)?;
     let writes = writes.inner().clone();
@@ -379,10 +380,15 @@ pub async fn delete_library_items(
                 organize::delete_pictures(&a.root, &a.thumbnails_dir, &mut a.conn, &ids)
             }
             DeleteTarget::Album { id } => {
-                organize::delete_album(&a.root, &a.thumbnails_dir, &mut a.conn, id)
+                organize::delete_album(&a.root, &a.thumbnails_dir, &mut a.conn, id, remove_pictures)
             }
             DeleteTarget::Event { id } => {
-                organize::delete_event(&a.root, &a.thumbnails_dir, &mut a.conn, id)
+                if remove_pictures {
+                    organize::delete_event(&a.root, &a.thumbnails_dir, &mut a.conn, id)
+                } else {
+                    memora_core::intake::delete_event_keeping_pictures(&a.root, &mut a.conn, id)?;
+                    Ok(0)
+                }
             }
         })
     })

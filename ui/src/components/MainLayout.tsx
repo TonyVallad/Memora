@@ -336,6 +336,8 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
               setTreeFocus(id);
               setSection("tree");
             }}
+            cursorZoom={profile.treeZoom !== "center"}
+            treeDepth={profile.treeDepth ?? 2}
             onOpenPicture={(pictureId) => {
               if (!personId) return;
               setReturnPersonId(personId);
@@ -361,6 +363,8 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
           <TreeSection
             profileId={profile.id}
             focusId={treeFocus}
+            cursorZoom={profile.treeZoom !== "center"}
+            defaultMode={profile.treeMode ?? "full"}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
               setReturnPersonId(null);

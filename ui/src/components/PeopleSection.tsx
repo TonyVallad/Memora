@@ -12,6 +12,7 @@ import {
   type LifeMarker,
   type PersonSummary,
   type PersonTogether,
+  type TreeMode,
   type RelationshipView,
   type Residence,
   type SearchHit,
@@ -25,7 +26,7 @@ import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
-import { UnsavedDialog } from "./ConfirmDialog";
+import { ConfirmDialog, UnsavedDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { FamilyBoard } from "./FamilyBoard";
 import { GroupsSection } from "./GroupsSection";
@@ -33,6 +34,7 @@ import { TimelineView } from "./TimelineView";
 import { rememberView } from "./ViewModeBar";
 import { MapView } from "./MapSection";
 import { FaceCrop, PictureHover } from "./FaceCrop";
+import { Portrait } from "./Portrait";
 import { useFaceAttention } from "./FaceStatus";
 import { FaceActionRow } from "./FaceActionRow";
 import { FaceTagForm, UntaggedFaces } from "./Viewer";
@@ -70,6 +72,8 @@ interface Props {
   onOpenTree: (personId: string) => void;
   /** Asks before a sidebar or header action leaves a profile that still has edits. */
   registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
+  cursorZoom: boolean;
+  treeDepth: number;
 }
 
 export function PeopleSection({
@@ -87,6 +91,8 @@ export function PeopleSection({
   onOpenPicture,
   onOpenTree,
   registerLeaveGuard,
+  cursorZoom,
+  treeDepth,
 }: Props) {
   const t = useT();
   const [screen, setScreen] = useState<Screen>("list");
@@ -109,6 +115,8 @@ export function PeopleSection({
         registerVersionDrop={registerVersionDrop}
         onOpenTree={onOpenTree}
         registerLeaveGuard={registerLeaveGuard}
+        cursorZoom={cursorZoom}
+        treeDepth={treeDepth}
       />
     );
   }
@@ -260,7 +268,9 @@ function PeopleList({ onOpen, margin }: { onOpen: (id: string) => void; margin: 
                 alt=""
                 margin={margin}
               />
-            ) : null}
+            ) : (
+              <Portrait gender={person.gender} />
+            )}
           </span>
           <PersonName person={person} />
           <span className="muted">{t("people-pictures", { count: person.pictureCount })}</span>
@@ -524,6 +534,8 @@ function PersonProfile({
   registerVersionDrop,
   onOpenTree,
   registerLeaveGuard,
+  cursorZoom,
+  treeDepth,
 }: {
   profileId: string;
   personId: string;
@@ -539,6 +551,8 @@ function PersonProfile({
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenTree: (personId: string) => void;
   registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
+  cursorZoom: boolean;
+  treeDepth: number;
 }) {
   const t = useT();
   const { refresh } = useImport();
@@ -546,6 +560,7 @@ function PersonProfile({
   const [known, setKnown] = useState<PersonSummary[]>([]);
   const [together, setTogether] = useState<PersonTogether[]>([]);
   const [me, setMe] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [pictures, setPictures] = useState<FaceBox[]>([]);
   const [dir, setDir] = useState("");
   const [tab, setTab] = useState<
@@ -699,7 +714,7 @@ function PersonProfile({
               margin={margin}
             />
           ) : (
-            <div className="thumb placeholder profile-hero-photo" />
+            <Portrait gender={person.gender} />
           )}
           {person.id && pictures.length > 0 && (
             <button
@@ -910,18 +925,7 @@ function PersonProfile({
               </button>
             )}
             {person.id && (
-              <button
-                disabled={busy}
-                onClick={() => {
-                  if (!window.confirm(t("people-delete-confirm", { name: person.displayName })))
-                    return;
-                  void run(async () => {
-                    await api.deletePerson(person.id);
-                    refresh();
-                    onBack();
-                  });
-                }}
-              >
+              <button disabled={busy} onClick={() => setConfirmDelete(true)}>
                 {t("people-delete")}
               </button>
             )}
@@ -942,6 +946,25 @@ function PersonProfile({
           thumbnailsDir={dir}
           onOpen={(id) => askLeave(() => onOpen(id))}
           onOpenTree={(id) => askLeave(() => onOpenTree(id))}
+          cursorZoom={cursorZoom}
+          treeDepth={treeDepth}
+        />
+      )}
+      {confirmDelete && person?.id && (
+        <ConfirmDialog
+          title={t("people-delete")}
+          confirmLabel={t("delete-confirm")}
+          busy={busy}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() =>
+            void run(async () => {
+              await api.deletePerson(person.id);
+              setConfirmDelete(false);
+              refresh();
+              onBack();
+            })
+          }
+          body={<p>{t("people-delete-confirm", { name: person.displayName })}</p>}
         />
       )}
       {showTimeline && timeline && person.id && (
@@ -1064,7 +1087,7 @@ function PersonProfile({
                       margin={margin}
                     />
                   ) : (
-                    <div className="thumb placeholder" />
+                    <Portrait gender={other.gender} />
                   )}
                 </button>
                 <button
@@ -1344,6 +1367,8 @@ function ProfileKinship({ me, personId }: { me: string | null; personId: string 
   return <p className="profile-kin">{label}</p>;
 }
 
+const TREE_DEPTHS = [1, 2, 3, 4, 5, 6, 8];
+
 function ProfileFamily({
   personId,
   profileId,
@@ -1352,6 +1377,8 @@ function ProfileFamily({
   thumbnailsDir,
   onOpen,
   onOpenTree,
+  cursorZoom,
+  treeDepth,
 }: {
   personId: string;
   profileId: string;
@@ -1360,14 +1387,20 @@ function ProfileFamily({
   thumbnailsDir: string;
   onOpen: (id: string) => void;
   onOpenTree: (id: string) => void;
+  cursorZoom: boolean;
+  treeDepth: number;
 }) {
   const t = useT();
-  const { run, error } = useAction();
+  const { run, error, busy } = useAction();
   const [focusId, setFocusId] = useState(personId);
   const [seenPerson, setSeenPerson] = useState(personId);
+  const [mode, setMode] = useState<TreeMode>("hourglass");
+  const [depth, setDepth] = useState(treeDepth > 0 ? treeDepth : 2);
+  const [everyone, setEveryone] = useState(treeDepth === 0);
   const [tree, setTree] = useState<Awaited<ReturnType<typeof api.familyTree>> | null>(null);
   const [links, setLinks] = useState<RelationshipView[]>([]);
   const [revision, setRevision] = useState(0);
+  const [removing, setRemoving] = useState<RelationshipView | null>(null);
   if (seenPerson !== personId) {
     setSeenPerson(personId);
     setFocusId(personId);
@@ -1377,23 +1410,58 @@ function ProfileFamily({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([api.familyTree(focusId, "cropped", 2), api.relationshipsOf(personId)]).then(
-      ([family, relatives]) => {
-        if (cancelled) return;
-        setTree(family);
-        setLinks(relatives);
-      },
-    );
+    void Promise.all([
+      api.familyTree(focusId, mode, everyone ? 0 : depth),
+      api.relationshipsOf(personId),
+    ]).then(([family, relatives]) => {
+      if (cancelled) return;
+      setTree(family);
+      setLinks(relatives);
+    });
     return () => {
       cancelled = true;
     };
-  }, [personId, focusId, revision]);
+  }, [personId, focusId, mode, depth, everyone, revision]);
 
   const names = new Map(people.map((person) => [person.id, person.displayName]));
 
   return (
     <div className="profile-tree">
       <div className="profile-tree-board">
+        <div className="profile-tree-tools">
+          <select
+            value={mode}
+            title={t("tree-view-hint")}
+            onChange={(event) => setMode(event.target.value as TreeMode)}
+          >
+            {(["hourglass", "full", "ancestors", "descendants"] as const).map((item) => (
+              <option key={item} value={item}>
+                {t(`tree-${item}`)}
+              </option>
+            ))}
+          </select>
+          <label className="field inline">
+            <span>{t("tree-generations")}</span>
+            <select
+              value={everyone ? "all" : String(depth)}
+              onChange={(event) => {
+                if (event.target.value === "all") {
+                  setEveryone(true);
+                  return;
+                }
+                setEveryone(false);
+                setDepth(Number(event.target.value));
+              }}
+            >
+              {TREE_DEPTHS.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+              <option value="all">{t("tree-generations-all")}</option>
+            </select>
+          </label>
+        </div>
         {tree && (
           <FamilyBoard
             tree={tree}
@@ -1402,6 +1470,8 @@ function ProfileFamily({
             meId={meId}
             people={people}
             layout="fill"
+            cursorZoom={cursorZoom}
+            fit
             onFocusPerson={setFocusId}
             onOpenPerson={onOpen}
             onChanged={reload}
@@ -1420,23 +1490,29 @@ function ProfileFamily({
               {names.get(link.personId) ?? link.role}
             </button>
             <span className="muted">{t(roleKey(link.role))}</span>
-            <button
-              type="button"
-              onClick={() => {
-                const name = names.get(link.personId) ?? "";
-                if (!window.confirm(t("tree-remove", { name }))) return;
-                void run(async () => {
-                  await api.removeRelationship(link.id);
-                  reload();
-                });
-              }}
-            >
+            <button type="button" onClick={() => setRemoving(link)}>
               {t("people-delete")}
             </button>
           </div>
         ))}
         {error && <ErrorText error={error} />}
       </aside>
+      {removing && (
+        <ConfirmDialog
+          title={t("people-links")}
+          confirmLabel={t("people-delete")}
+          busy={busy}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() =>
+            void run(async () => {
+              await api.removeRelationship(removing.id);
+              setRemoving(null);
+              reload();
+            })
+          }
+          body={<p>{t("tree-remove", { name: names.get(removing.personId) ?? "" })}</p>}
+        />
+      )}
     </div>
   );
 }

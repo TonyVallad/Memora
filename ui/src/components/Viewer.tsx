@@ -1734,7 +1734,6 @@ export function FaceTagForm({
     >
       <NameField
         part="nickname"
-        light
         side
         value={nickname}
         people={people}
@@ -1745,7 +1744,6 @@ export function FaceTagForm({
       />
       <NameField
         part="given"
-        light
         side
         value={given}
         people={people}
@@ -1756,7 +1754,6 @@ export function FaceTagForm({
       />
       <NameField
         part="family"
-        light
         side
         value={family}
         people={people}

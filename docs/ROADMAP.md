@@ -132,7 +132,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
 - [x] Manual albums that include whole events and individual pictures; a picture can be in several albums and the file stays in its event folder
 - [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
-- [x] Delete one picture, or every picture in an album or an event, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
+- [x] Delete one picture, or an album or an event. Deleting an album or an event can leave its pictures in the library, or delete those pictures too, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
 - [ ] Smart albums (saved searches) (leave for later development, do not do during milestone 6)
 - [x] Tags/keywords management
 - [x] Full home screen: recent activity, needs attention, quick access, featured people
@@ -145,8 +145,8 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
 - [x] "Me": set / change / remove at any time, stored per user profile
 - [x] "Relationship to me" labels in all four languages
-- [x] Tree views: ancestors, descendants, hourglass; zoom, pan, expand/collapse. Clicking a photo selects that person, the same as Show, and centers them. Lines use a couple bar and a child rail, and each family is wide enough that those rails do not overlap. Hourglass and the profile tree include aunts, uncles, first cousins, nieces and nephews. Hide and show are icons. Living people show `YYYY - Present` and an age. A marriage or a PACS shows an icon and the year on the couple bar
-- [x] Cropped tree in person profiles, on a Genealogy tree tab. The tree fills the page and the family links sit beside it. Places lived stay on Information
+- [x] Tree views: ancestors, descendants, hourglass, and full family, chosen from one menu. Full family is the default, and Settings remembers which view opens. Clicking a photo selects that person and centers them. Centered on searches by given name, family name, or nickname and shows a picture with the name. Every view opens fitted to the window, with a blue border on the person the tree is built around. Lines use a couple bar under the couple and a child rail above the next photos. Hourglass stays the direct line. Living people show `YYYY - Present` and an age counted from the full date when it is known. A marriage or a PACS shows an icon and the year on the couple bar. How two people are related opens in a panel beside the tree
+- [x] A person's genealogy tree, on its own tab. It opens fitted, with the view and the number of generations on the graph. Settings remembers how far it reaches. Family links sit beside it, and places lived stay on Information
 - [x] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
 - [x] "Who is in this picture?" view
 - [x] Relationship calculator between any two people

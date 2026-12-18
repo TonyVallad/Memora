@@ -201,6 +201,40 @@ pub fn set_collection_tab(
 }
 
 #[tauri::command]
+pub fn set_tree_zoom(
+    state: State<'_, AppState>,
+    id: Uuid,
+    zoom: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_zoom(inner.library()?.conn(), id, &zoom)?)
+}
+
+#[tauri::command]
+pub fn set_tree_mode(
+    state: State<'_, AppState>,
+    id: Uuid,
+    mode: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_mode(inner.library()?.conn(), id, &mode)?)
+}
+
+#[tauri::command]
+pub fn set_tree_depth(
+    state: State<'_, AppState>,
+    id: Uuid,
+    depth: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_depth(
+        inner.library()?.conn(),
+        id,
+        depth,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_profile_map_strip_height(
     state: State<'_, AppState>,
     id: Uuid,

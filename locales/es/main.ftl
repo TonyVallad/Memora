@@ -47,6 +47,17 @@ settings-personal-hint = Estos ajustes solo se aplican a tu perfil.
 settings-language = Idioma
 settings-language-system = Idioma del sistema
 settings-theme = Tema
+settings-tree-zoom = Zoom del árbol
+settings-tree-zoom-cursor = Hacia el cursor
+settings-tree-zoom-center = Desde el centro
+settings-tree-view = Vista del árbol
+settings-tree-depth = Generaciones en un perfil
+settings-tree-depth-hint = Hasta dónde llega el árbol genealógico en la página de una persona. Todos sigue a la familia mientras esté conectada.
+settings-tab-general = General
+settings-tab-library = Biblioteca
+settings-tab-people = Personas
+settings-tab-tree = Árbol
+settings-tab-keywords = Palabras clave
 settings-theme-dark = Oscuro
 settings-theme-light = Claro
 settings-open-tab = Al abrir un álbum o un evento
@@ -412,11 +423,23 @@ people-attention-alone = { $count ->
 people-attention-open = Revisar
 settings-faces = Caras
 settings-faces-threshold = Seguridad mínima de una sugerencia
+settings-faces-threshold-tip = Un número más alto exige un parecido más fuerte antes de proponer una cara como alguien ya nombrado.
+settings-faces-threshold-range = 0.1–0.95. Valor predeterminado: 0.36.
 settings-faces-seed = Semilla de agrupación
+settings-faces-seed-tip = Cambiar este número agrupa de otra forma las caras sin nombre. El mismo número da siempre los mismos grupos.
+settings-faces-seed-range = 1 o más. Valor predeterminado: 1.
 settings-faces-margin = Espacio alrededor de una cara
 settings-faces-margin-hint = 1 se queda cerca de la cara. Un número mayor muestra más de la foto alrededor.
+settings-faces-margin-range = 1–3. Valor predeterminado: 1.6.
 settings-faces-detect = Puntuación mínima de una cara
-settings-faces-detect-hint = Más bajo conserva más caras. El valor predeterminado es 0,8.
+settings-faces-detect-hint = Más bajo conserva más caras.
+settings-faces-detect-range = 0.3–0.95. Valor predeterminado: 0.8.
+settings-reset = Restablecer
+settings-open-tab-tip = La primera pestaña al abrir un álbum o un evento.
+settings-tree-zoom-tip = La rueda puede ampliar hacia el cursor, o dejar quieto el centro del árbol.
+settings-tree-view-tip = La vista con la que se abre la página del árbol genealógico.
+settings-me-tip = Los parentescos como «tu padre» se calculan a partir de esta persona.
+settings-metadata-writing-tip = Dónde se guardan las fechas, los lugares, las descripciones y las palabras clave.
 settings-faces-hint = Las caras se reconocen en este ordenador. No se envía nada a ningún sitio.
 settings-faces-find = Buscar caras
 face-scan-running = Buscando caras ({ $processed } / { $total })
@@ -536,6 +559,23 @@ event-groups = Grupos
 event-assign-hint = Un evento sin fotos se conserva mientras esté asignado a alguien o incluido en un álbum.
 event-delete = Eliminar
 delete-title = ¿Eliminar fotos?
+delete-album-title = ¿Eliminar este álbum?
+delete-event-title = ¿Eliminar este evento?
+delete-album-only = Eliminar solo el álbum
+delete-album-pictures = Eliminar el álbum y sus fotos
+delete-event-only = Eliminar solo el evento
+delete-event-pictures = Eliminar el evento y sus fotos
+delete-album-choice =
+    { $count ->
+        [one] Este álbum tiene { $count } foto.
+       *[other] Este álbum tiene { $count } fotos.
+    }
+delete-event-choice =
+    { $count ->
+        [one] Este evento tiene { $count } foto.
+       *[other] Este evento tiene { $count } fotos.
+    }
+delete-event-keep-note = Las fotos que se quedan vuelven a la carpeta de su propia fecha.
 delete-confirm = Eliminar
 delete-pictures = { $count ->
     [one] Se quitará { $count } foto de la biblioteca, con todas sus versiones.
@@ -722,9 +762,11 @@ kin-noun-step-sibling = { $gender ->
    *[other] hermanastro
 }
 tree-hourglass = Reloj de arena
+tree-full = Toda la familia
 tree-ancestors = Antepasados
 tree-descendants = Descendientes
 tree-generations = Generaciones
+tree-generations-all = Todos
 tree-zoom-in = Acercar
 tree-zoom-out = Alejar
 tree-add-menu = Añadir un pariente
@@ -752,7 +794,10 @@ tree-union-year = Año de la unión
 tree-union-save = Guardar
 tree-add-save = Añadir
 tree-empty = El árbol aún está vacío. Añade un padre, una pareja, un hijo o un hermano, o pon nombre a una cara en una foto.
-tree-pick = Mostrar
+tree-pick = Centrado en
+tree-pick-hint = Elige la persona alrededor de la cual se construye el árbol. La búsqueda usa el nombre, el apellido o el apodo.
+tree-pick-search = Nombre, apellido o apodo
+tree-view-hint = Qué parientes incluir.
 tree-open = Abrir el árbol completo
 tree-collapse = Ocultar
 tree-present = Presente

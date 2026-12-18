@@ -8,6 +8,17 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## 2026-12-18
 
+- The generations control can load the whole connected family, including cousins' children and further. A person with no picture is shown as a portrait, one for a woman, one for a man, and one when the gender is unknown. The tree wheel zooms toward the cursor, and Settings can switch that back to zooming from the center.
+- The Family tree page chooses hourglass, full family, ancestors, or descendants from one menu. Full family is the default, and Settings can change which view opens. Full family opens fitted so the whole tree is visible, with a blue border on your picture.
+- Centered on replaces Show. Hovering it explains that it chooses who the tree is built around. Clicking it searches by given name, family name, or nickname, and each match is a picture with the name underneath.
+- How two people are related opens from a button at the top, in a panel on the right of the tree. The two people are chosen with the same picture search as Centered on.
+- Age on the tree uses the month and day when the birth and death dates have them. Zoom is + and − at the top right. Every view opens fitted to the window, and a blue border marks the person the tree is built around. The sibling line sits further above the photos, and a couple's own line sits below their names.
+- Dialogs, the face name card, and suggestion lists follow the dark theme.
+- Deleting an album or an event can remove only that album or event, or also delete its pictures from the library. Pictures kept from an event go back to the folder for their own date.
+- A person's genealogy tree opens fitted to the window, with the view and the number of generations on the graph. Settings remembers how far that tree reaches.
+- Settings are grouped into General, Library, People, Family tree, and Keywords.
+- A profile can be deleted only from Settings while that profile is open. Face settings show the accepted range and can be reset to the default. Hovering a setting that is not obvious explains what it does.
+
 - The hourglass tree and a person's tree include aunts, uncles, first cousins, nieces and nephews, and stop before their children. Each family is spaced so its child lines stay clear of the next family. A couple can be a marriage, a PACS, or have no official union; a marriage or a PACS shows an icon and the year on the bar between them.
 - Leaving a person's page with unsaved edits asks whether to save them, or to leave without saving.
 - A suggested profile photo opens larger as the same crop. Genealogy lines meet on a bar under a couple, and children hang from one rail. Hide and show are icons. Living people are shown as `YYYY - Present`, with their age, or the age at death.

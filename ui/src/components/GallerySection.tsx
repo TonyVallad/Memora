@@ -15,7 +15,7 @@ import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { DeleteCollectionDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { EventEditPanel, type EventPanelMode } from "./EventEditPanel";
 import { MapView } from "./MapSection";
@@ -181,7 +181,6 @@ function GalleryWithPanel({
   onMode: (mode: ViewMode) => void;
 }) {
   const [selection, setSelection] = useState<Selection>(null);
-  const t = useT();
   const pictures = view.events.flatMap((event) => event.pictures);
   const reopenIndex = reopenPictureId
     ? pictures.findIndex((picture) => picture.id === reopenPictureId)
@@ -274,32 +273,21 @@ function GalleryWithPanel({
         )}
         <ErrorText error={error} />
         {preview && pendingEvent && (
-          <ConfirmDialog
-            title={t("delete-title")}
-            confirmLabel={t("delete-confirm")}
+          <DeleteCollectionDialog
+            kind="event"
+            preview={preview}
             busy={busy}
             onCancel={() => {
               setPreview(null);
               setPendingEvent(null);
             }}
-            onConfirm={() =>
+            onDelete={(removePictures) =>
               void run(async () => {
-                await api.deleteLibraryItems({ kind: "event", id: pendingEvent });
+                await api.deleteLibraryItems({ kind: "event", id: pendingEvent }, removePictures);
                 setPreview(null);
                 setPendingEvent(null);
                 refresh();
               })
-            }
-            body={
-              <>
-                <p>{t("delete-pictures", { count: preview.pictures })}</p>
-                {preview.otherAlbums.length > 0 && (
-                  <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
-                )}
-                {preview.removedAlbums.length > 0 && (
-                  <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
-                )}
-              </>
             }
           />
         )}

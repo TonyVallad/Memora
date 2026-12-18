@@ -70,6 +70,20 @@ export function personMatches(person: NamedPerson, query: string, part: NamePart
   return startsWith(lastWord(person.displayName), needle);
 }
 
+/** True when the query appears in the given name, family name, nickname, or full name. */
+export function personMatchesAnyName(person: NamedPerson, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const fields = [
+    person.displayName,
+    joinedName(person.givenName, person.familyName),
+    person.givenName ?? "",
+    person.familyName ?? "",
+    ...(person.nicknames ?? []),
+  ];
+  return fields.some((field) => field.trim().toLocaleLowerCase().includes(needle));
+}
+
 function startsWith(value: string | null | undefined, needle: string): boolean {
   return (value ?? "").trim().toLocaleLowerCase().startsWith(needle);
 }

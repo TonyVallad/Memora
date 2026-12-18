@@ -10,12 +10,15 @@ import {
   type MetadataWriting,
   type PersonSummary,
   type Theme,
+  type TreeView,
+  type TreeZoom,
   type UserProfile,
 } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { Avatar } from "./Avatar";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { LibraryChooser } from "./LibraryChooser";
 import { NameForm } from "./NameForm";
@@ -36,73 +39,108 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
+const SETTINGS_TABS = ["general", "library", "people", "tree", "keywords"] as const;
+type SettingsTab = (typeof SETTINGS_TABS)[number];
+
 export function SettingsSection({ profile, profiles, libraryPath, onChanged }: Props) {
   const t = useT();
   const { progress, rescan, faces } = useImport();
   const importRunning = progress !== null;
+  const [tab, setTab] = useState<SettingsTab>("general");
 
   return (
     <div className="settings">
-      <section>
-        <h3>{t("settings-personal")}</h3>
-        <p className="muted">{t("settings-personal-hint")}</p>
-        <PersonalSettings profile={profile} onChanged={onChanged} />
-      </section>
+      <div className="tabs" role="tablist">
+        {SETTINGS_TABS.map((item) => (
+          <button
+            key={item}
+            type="button"
+            role="tab"
+            className={tab === item ? "tab active" : "tab"}
+            aria-selected={tab === item}
+            onClick={() => setTab(item)}
+          >
+            {t(`settings-tab-${item}`)}
+          </button>
+        ))}
+      </div>
 
-      <section>
-        <h3>{t("settings-profiles")}</h3>
-        <p className="muted">{t("settings-profiles-hint")}</p>
-        <ProfileList currentId={profile.id} profiles={profiles} onChanged={onChanged} />
-      </section>
+      {tab === "general" && (
+        <>
+          <section>
+            <h3>{t("settings-personal")}</h3>
+            <p className="muted">{t("settings-personal-hint")}</p>
+            <PersonalSettings profile={profile} onChanged={onChanged} />
+          </section>
+          <section>
+            <h3>{t("settings-profiles")}</h3>
+            <p className="muted">{t("settings-profiles-hint")}</p>
+            <ProfileList currentId={profile.id} profiles={profiles} />
+          </section>
+        </>
+      )}
 
-      <section>
-        <h3>{t("settings-library")}</h3>
-        <div className="field">
-          <span>{t("settings-library-folder")}</span>
-          <code>{libraryPath}</code>
-        </div>
-        <LibraryChooser
-          label={t("settings-library-change")}
-          disabled={importRunning || rescan.progress !== null}
-          onOpened={onChanged}
-        />
-      </section>
+      {tab === "library" && (
+        <>
+          <section>
+            <h3>{t("settings-library")}</h3>
+            <div className="field">
+              <span>{t("settings-library-folder")}</span>
+              <code>{libraryPath}</code>
+            </div>
+            <LibraryChooser
+              label={t("settings-library-change")}
+              disabled={importRunning || rescan.progress !== null}
+              onOpened={onChanged}
+            />
+          </section>
+          <section>
+            <h3>{t("settings-metadata")}</h3>
+            <MetadataWritingSetting />
+            <p className="muted">{t("settings-rescan-hint")}</p>
+            <button
+              title={t("settings-rescan-hint")}
+              onClick={() => void rescan.start()}
+              disabled={importRunning || rescan.progress !== null}
+            >
+              {t("settings-rescan")}
+            </button>
+            <RescanStatus />
+          </section>
+        </>
+      )}
 
-      <section>
-        <h3>{t("settings-metadata")}</h3>
-        <MetadataWritingSetting />
-        <p className="muted">{t("settings-rescan-hint")}</p>
-        <button
-          onClick={() => void rescan.start()}
-          disabled={importRunning || rescan.progress !== null}
-        >
-          {t("settings-rescan")}
-        </button>
-        <RescanStatus />
-      </section>
+      {tab === "people" && (
+        <section>
+          <h3>{t("settings-faces")}</h3>
+          <p className="muted">{t("settings-faces-hint")}</p>
+          <FaceSettingsForm />
+          <button
+            onClick={() => void faces.start()}
+            disabled={importRunning || rescan.progress !== null || faces.progress !== null}
+          >
+            {t("settings-faces-find")}
+          </button>
+          {faces.progress && (
+            <p className="muted">
+              {t("face-scan-running", {
+                processed: faces.progress.processed,
+                total: faces.progress.total,
+              })}
+            </p>
+          )}
+          {faces.error && <ErrorText error={faces.error} />}
+        </section>
+      )}
 
-      <section>
-        <h3>{t("settings-faces")}</h3>
-        <p className="muted">{t("settings-faces-hint")}</p>
-        <FaceSettingsForm />
-        <button
-          onClick={() => void faces.start()}
-          disabled={importRunning || rescan.progress !== null || faces.progress !== null}
-        >
-          {t("settings-faces-find")}
-        </button>
-        {faces.progress && (
-          <p className="muted">
-            {t("face-scan-running", {
-              processed: faces.progress.processed,
-              total: faces.progress.total,
-            })}
-          </p>
-        )}
-        {faces.error && <ErrorText error={faces.error} />}
-      </section>
+      {tab === "tree" && (
+        <section>
+          <h3>{t("settings-tab-tree")}</h3>
+          <TreeSettings profile={profile} onChanged={onChanged} />
+        </section>
+      )}
 
-      <KeywordSettings />
+      {tab === "keywords" && <KeywordSettings />}
     </div>
   );
 }
@@ -165,6 +203,13 @@ function KeywordSettings() {
   );
 }
 
+const FACE_DEFAULTS = {
+  matchThreshold: 0.36,
+  clusterSeed: 1,
+  cropMargin: 1.6,
+  detectMinScore: 0.8,
+};
+
 function FaceSettingsForm() {
   const t = useT();
   const [threshold, setThreshold] = useState("");
@@ -172,6 +217,21 @@ function FaceSettingsForm() {
   const [margin, setMargin] = useState("");
   const [detect, setDetect] = useState("");
   const { run, error, busy } = useAction();
+
+  const apply = (next: {
+    matchThreshold: number;
+    clusterSeed: number;
+    cropMargin: number;
+    detectMinScore: number;
+  }) =>
+    run(async () => {
+      await api.setFaceSettings(next);
+      const saved = await api.getFaceSettings();
+      setThreshold(String(saved.matchThreshold));
+      setSeed(String(saved.clusterSeed));
+      setMargin(String(saved.cropMargin));
+      setDetect(String(saved.detectMinScore));
+    });
 
   useEffect(() => {
     void run(async () => {
@@ -183,43 +243,113 @@ function FaceSettingsForm() {
     });
   }, [run]);
 
+  const current = () => ({
+    matchThreshold: Number(threshold),
+    clusterSeed: Number(seed),
+    cropMargin: Number(margin),
+    detectMinScore: Number(detect),
+  });
+
   return (
     <>
-      <label className="field">
-        <span>{t("settings-faces-threshold")}</span>
-        <input value={threshold} onChange={(event) => setThreshold(event.target.value)} />
-      </label>
-      <label className="field">
-        <span>{t("settings-faces-seed")}</span>
-        <input value={seed} onChange={(event) => setSeed(event.target.value)} />
-      </label>
-      <label className="field">
-        <span>{t("settings-faces-margin")}</span>
-        <input value={margin} onChange={(event) => setMargin(event.target.value)} />
-        <span className="muted">{t("settings-faces-margin-hint")}</span>
-      </label>
-      <label className="field">
-        <span>{t("settings-faces-detect")}</span>
-        <input value={detect} onChange={(event) => setDetect(event.target.value)} />
-        <span className="muted">{t("settings-faces-detect-hint")}</span>
-      </label>
-      <button
+      <NumberSetting
+        label={t("settings-faces-threshold")}
+        tip={t("settings-faces-threshold-tip")}
+        range={t("settings-faces-threshold-range")}
+        value={threshold}
+        min={0.1}
+        max={0.95}
+        step={0.01}
         disabled={busy}
-        onClick={() =>
-          void run(async () => {
-            await api.setFaceSettings({
-              matchThreshold: Number(threshold),
-              clusterSeed: Number(seed),
-              cropMargin: Number(margin),
-              detectMinScore: Number(detect),
-            });
-          })
-        }
-      >
+        onChange={setThreshold}
+        onReset={() => void apply({ ...current(), matchThreshold: FACE_DEFAULTS.matchThreshold })}
+      />
+      <NumberSetting
+        label={t("settings-faces-seed")}
+        tip={t("settings-faces-seed-tip")}
+        range={t("settings-faces-seed-range")}
+        value={seed}
+        min={1}
+        step={1}
+        disabled={busy}
+        onChange={setSeed}
+        onReset={() => void apply({ ...current(), clusterSeed: FACE_DEFAULTS.clusterSeed })}
+      />
+      <NumberSetting
+        label={t("settings-faces-margin")}
+        tip={t("settings-faces-margin-hint")}
+        range={t("settings-faces-margin-range")}
+        value={margin}
+        min={1}
+        max={3}
+        step={0.1}
+        disabled={busy}
+        onChange={setMargin}
+        onReset={() => void apply({ ...current(), cropMargin: FACE_DEFAULTS.cropMargin })}
+      />
+      <NumberSetting
+        label={t("settings-faces-detect")}
+        tip={t("settings-faces-detect-hint")}
+        range={t("settings-faces-detect-range")}
+        value={detect}
+        min={0.3}
+        max={0.95}
+        step={0.01}
+        disabled={busy}
+        onChange={setDetect}
+        onReset={() => void apply({ ...current(), detectMinScore: FACE_DEFAULTS.detectMinScore })}
+      />
+      <button disabled={busy} onClick={() => void apply(current())}>
         {t("people-save")}
       </button>
       {error && <ErrorText error={error} />}
     </>
+  );
+}
+
+function NumberSetting({
+  label,
+  tip,
+  range,
+  value,
+  min,
+  max,
+  step,
+  disabled,
+  onChange,
+  onReset,
+}: {
+  label: string;
+  tip: string;
+  range: string;
+  value: string;
+  min: number;
+  max?: number;
+  step: number;
+  disabled: boolean;
+  onChange: (value: string) => void;
+  onReset: () => void;
+}) {
+  const t = useT();
+  return (
+    <div className="field" title={tip}>
+      <span>{label}</span>
+      <span className="muted">{range}</span>
+      <span className="row">
+        <input
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button type="button" className="small" disabled={disabled} onClick={onReset}>
+          {t("settings-reset")}
+        </button>
+      </span>
+    </div>
   );
 }
 
@@ -240,7 +370,7 @@ function MetadataWritingSetting() {
 
   return (
     <>
-      <label className="field wide">
+      <label className="field wide" title={t("settings-metadata-writing-tip")}>
         <span>{t("settings-metadata-writing")}</span>
         <select
           value={value ?? ""}
@@ -277,6 +407,8 @@ function PersonalSettings({
       await onChanged();
     });
 
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
   const setTheme = (theme: Theme) =>
     run(async () => {
       await api.setProfileTheme(profile.id, theme);
@@ -306,7 +438,7 @@ function PersonalSettings({
         </select>
       </label>
 
-      <label className="field">
+      <label className="field" title={t("settings-open-tab-tip")}>
         <span>{t("settings-open-tab")}</span>
         <select
           value={profile.collectionTab ?? "gallery"}
@@ -346,67 +478,125 @@ function PersonalSettings({
         onSubmit={rename}
       />
       <MeField profileId={profile.id} />
+      <button
+        type="button"
+        className="danger"
+        disabled={busy}
+        onClick={() => setConfirmDelete(true)}
+      >
+        {t("settings-profile-delete")}
+      </button>
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t("settings-profile-delete-yes")}
+          confirmLabel={t("settings-profile-delete-yes")}
+          busy={busy}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() =>
+            void run(async () => {
+              await api.deleteProfile(profile.id);
+              setConfirmDelete(false);
+              await onChanged();
+            })
+          }
+          body={<p>{t("settings-profile-delete-confirm", { name: profile.name })}</p>}
+        />
+      )}
     </>
   );
 }
 
-function ProfileList({
-  currentId,
-  profiles,
+const TREE_DEPTHS = [1, 2, 3, 4, 5, 6, 8];
+
+function TreeSettings({
+  profile,
   onChanged,
 }: {
-  currentId: string;
-  profiles: UserProfile[];
+  profile: UserProfile;
   onChanged: () => Promise<void>;
 }) {
   const t = useT();
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const { run, error, busy } = useAction();
-
-  const remove = (id: string) =>
-    run(async () => {
-      await api.deleteProfile(id);
-      setConfirmingId(null);
-      await onChanged();
-    });
-
   return (
     <>
-      <ul className="profile-list">
-        {profiles.map((p) => (
-          <li key={p.id}>
-            <div className="row">
-              <Avatar name={p.name} size={28} />
-              <span className="grow">
-                {p.name}
-                {p.id === currentId && (
-                  <span className="muted"> ({t("settings-profile-current")})</span>
-                )}
-              </span>
-              {confirmingId !== p.id && (
-                <button onClick={() => setConfirmingId(p.id)} disabled={busy}>
-                  {t("settings-profile-delete")}
-                </button>
-              )}
-            </div>
-            {confirmingId === p.id && (
-              <div className="confirm">
-                <p>{t("settings-profile-delete-confirm", { name: p.name })}</p>
-                <div className="row">
-                  <button className="danger" onClick={() => remove(p.id)} disabled={busy}>
-                    {t("settings-profile-delete-yes")}
-                  </button>
-                  <button onClick={() => setConfirmingId(null)} disabled={busy}>
-                    {t("cancel")}
-                  </button>
-                </div>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      <label className="field" title={t("settings-tree-zoom-tip")}>
+        <span>{t("settings-tree-zoom")}</span>
+        <select
+          value={profile.treeZoom ?? "cursor"}
+          onChange={(e) =>
+            run(async () => {
+              await api.setTreeZoom(profile.id, e.target.value as TreeZoom);
+              await onChanged();
+            })
+          }
+          disabled={busy}
+        >
+          <option value="cursor">{t("settings-tree-zoom-cursor")}</option>
+          <option value="center">{t("settings-tree-zoom-center")}</option>
+        </select>
+      </label>
+      <label className="field" title={t("settings-tree-view-tip")}>
+        <span>{t("settings-tree-view")}</span>
+        <select
+          value={profile.treeMode ?? "full"}
+          onChange={(e) =>
+            run(async () => {
+              await api.setTreeMode(profile.id, e.target.value as TreeView);
+              await onChanged();
+            })
+          }
+          disabled={busy}
+        >
+          <option value="full">{t("tree-full")}</option>
+          <option value="hourglass">{t("tree-hourglass")}</option>
+          <option value="ancestors">{t("tree-ancestors")}</option>
+          <option value="descendants">{t("tree-descendants")}</option>
+        </select>
+      </label>
+      <label className="field" title={t("settings-tree-depth-hint")}>
+        <span>{t("settings-tree-depth")}</span>
+        <select
+          value={String(profile.treeDepth ?? 2)}
+          onChange={(e) =>
+            run(async () => {
+              await api.setTreeDepth(profile.id, Number(e.target.value));
+              await onChanged();
+            })
+          }
+          disabled={busy}
+        >
+          {TREE_DEPTHS.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+          <option value="0">{t("tree-generations-all")}</option>
+        </select>
+      </label>
       <ErrorText error={error} />
     </>
+  );
+}
+
+function ProfileList({ currentId, profiles }: { currentId: string; profiles: UserProfile[] }) {
+  const t = useT();
+
+  return (
+    <ul className="profile-list">
+      {profiles.map((p) => (
+        <li key={p.id}>
+          <div className="row">
+            <Avatar name={p.name} size={28} />
+            <span className="grow">
+              {p.name}
+              {p.id === currentId && (
+                <span className="muted"> ({t("settings-profile-current")})</span>
+              )}
+            </span>
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -429,7 +619,7 @@ function MeField({ profileId }: { profileId: string }) {
   }, [profileId]);
 
   return (
-    <label className="field">
+    <label className="field" title={t("settings-me-tip")}>
       <span>{t("settings-me")}</span>
       <select
         value={me}

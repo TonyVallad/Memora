@@ -742,6 +742,16 @@ pub fn release_pictures(root: &Path, conn: &mut Connection, pictures: &[Uuid]) -
     Ok(())
 }
 
+/// Removes the event and puts its pictures back in the folder for their own date.
+pub fn delete_event_keeping_pictures(root: &Path, conn: &mut Connection, id: Uuid) -> Result<()> {
+    catalog::event(conn, id)?;
+    let pictures = catalog::event_picture_ids(conn, id)?;
+    release_pictures(root, conn, &pictures)?;
+    conn.execute("DELETE FROM event WHERE id = ?1", params![id.to_string()])?;
+    tracing::info!(%id, pictures = pictures.len(), "event deleted, pictures kept");
+    Ok(())
+}
+
 fn picture_home(conn: &Connection, id: Uuid) -> Result<(Uuid, Option<PartialDate>)> {
     let row = conn
         .query_row(

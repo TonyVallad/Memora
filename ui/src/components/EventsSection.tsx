@@ -14,7 +14,7 @@ import { useImport } from "../import/ImportProvider";
 import { cardStyle, SizeSlider, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
 import { CollectionView, eventCover } from "./CollectionView";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { DeleteCollectionDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { EventEditPanel, type EventPanelMode } from "./EventEditPanel";
 import { Thumbnail } from "./Thumbnail";
@@ -234,20 +234,19 @@ function EventPage({
         )}
       />
       {preview && (
-        <ConfirmDialog
-          title={t("delete-title")}
-          confirmLabel={t("delete-confirm")}
+        <DeleteCollectionDialog
+          kind="event"
+          preview={preview}
           busy={busy}
           onCancel={() => setPreview(null)}
-          onConfirm={() =>
+          onDelete={(removePictures) =>
             void run(async () => {
-              await api.deleteLibraryItems({ kind: "event", id: event.id });
+              await api.deleteLibraryItems({ kind: "event", id: event.id }, removePictures);
               setPreview(null);
               refresh();
               onBack();
             })
           }
-          body={<p>{t("delete-pictures", { count: preview.pictures })}</p>}
         />
       )}
     </div>

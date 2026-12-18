@@ -5,6 +5,8 @@ export type Language = (typeof LANGUAGES)[number];
 export type Theme = "light" | "dark";
 export type MapStyle = "map" | "satellite" | "dark" | "grey";
 export type CollectionTab = "gallery" | "timeline" | "map" | "people";
+export type TreeZoom = "cursor" | "center";
+export type TreeView = "full" | "hourglass" | "ancestors" | "descendants";
 
 /** Must match `MAX_NAME_LEN` in `memora-core/src/profiles.rs`. */
 export const MAX_PROFILE_NAME_LEN = 50;
@@ -26,6 +28,12 @@ export interface UserProfile {
   pictureSize: number;
   /** Tab shown when an album or an event opens. */
   collectionTab: CollectionTab;
+  /** `cursor` zooms the tree toward the pointer. `center` zooms the middle. */
+  treeZoom: TreeZoom;
+  /** The view the Family tree page opens on. */
+  treeMode: TreeView;
+  /** How many generations a person's genealogy tree shows. Zero means everyone. */
+  treeDepth: number;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -560,6 +568,7 @@ export interface PersonSummary {
   nicknames: string[];
   pictureCount: number;
   avatar: FaceBox | null;
+  gender: "female" | "male" | "other" | null;
 }
 
 export interface PersonTogether extends PersonSummary {
@@ -599,7 +608,7 @@ export interface KinshipReport {
   path: string[];
 }
 
-export type TreeMode = "ancestors" | "descendants" | "hourglass" | "cropped";
+export type TreeMode = "ancestors" | "descendants" | "hourglass" | "full" | "cropped";
 export type RelationKind =
   "parent" | "adoptiveParent" | "stepParent" | "partner" | "sibling" | "halfSibling";
 export type RelativeRole = "parent" | "child" | "partner" | "sibling";
@@ -622,6 +631,8 @@ export interface TreePerson {
   gender: string | null;
   birthYear: number | null;
   deathYear: number | null;
+  birth: PartialDate | null;
+  death: PartialDate | null;
   avatar: FaceBox | null;
   kinship: Kinship | null;
 }
@@ -778,6 +789,9 @@ export const api = {
     invoke<UserProfile>("set_profile_map_strip_height", { id, height }),
   setCollectionTab: (id: string, tab: CollectionTab) =>
     invoke<UserProfile>("set_collection_tab", { id, tab }),
+  setTreeZoom: (id: string, zoom: TreeZoom) => invoke<UserProfile>("set_tree_zoom", { id, zoom }),
+  setTreeMode: (id: string, mode: TreeView) => invoke<UserProfile>("set_tree_mode", { id, mode }),
+  setTreeDepth: (id: string, depth: number) => invoke<UserProfile>("set_tree_depth", { id, depth }),
   setPreviewSize: (id: string, kind: "cards" | "people" | "pictures", size: number) =>
     invoke<UserProfile>("set_preview_size", { id, kind, size }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
@@ -905,7 +919,8 @@ export const api = {
   placeAlbum: (request: PlaceRequest) => invoke<AlbumDetails>("place_album", { request }),
   clearAlbumLocation: (id: string) => invoke<AlbumDetails>("clear_album_location", { id }),
   previewDelete: (target: DeleteTarget) => invoke<DeletePreview>("preview_delete", { target }),
-  deleteLibraryItems: (target: DeleteTarget) => invoke<number>("delete_library_items", { target }),
+  deleteLibraryItems: (target: DeleteTarget, removePictures = true) =>
+    invoke<number>("delete_library_items", { target, removePictures }),
   listKeywords: () => invoke<KeywordCount[]>("list_keywords"),
   renameKeyword: (from: string, to: string) =>
     invoke<BulkEditSummary>("rename_keyword", { from, to }),

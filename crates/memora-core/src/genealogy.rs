@@ -18,7 +18,7 @@ use crate::error::{CoreError, Result};
 use crate::people::{self, FaceBox, PersonDraft};
 use crate::time::now_unix;
 
-const MAX_DEPTH: u32 = 6;
+const MAX_DEPTH: u32 = 32;
 const MAX_PLACE_LEN: usize = 120;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +55,9 @@ pub enum TreeMode {
     Ancestors,
     Descendants,
     Hourglass,
+    /// Relatives within `depth` steps in every direction. `0` walks until the
+    /// connected family ends.
+    Full,
     Cropped,
 }
 
@@ -127,6 +130,8 @@ pub struct TreePerson {
     pub gender: Option<String>,
     pub birth_year: Option<i32>,
     pub death_year: Option<i32>,
+    pub birth: Option<PartialDate>,
+    pub death: Option<PartialDate>,
     pub avatar: Option<FaceBox>,
     pub kinship: Option<Kinship>,
 }
@@ -430,7 +435,12 @@ pub fn family_tree(
     ensure_person(conn, focus)?;
     let links = load_links(conn)?;
     let people = load_people(conn)?;
-    let depth = depth.clamp(1, MAX_DEPTH);
+    // Zero means the whole connected line (or, for Full, the whole connected family).
+    let depth = if depth == 0 {
+        MAX_DEPTH
+    } else {
+        depth.clamp(1, MAX_DEPTH)
+    };
     let mut ids = HashSet::new();
     match mode {
         TreeMode::Ancestors => {
@@ -444,13 +454,14 @@ pub fn family_tree(
         TreeMode::Hourglass => {
             walk(focus, depth, &links, true, &mut ids);
             walk(focus, depth, &links, false, &mut ids);
-            add_close_collateral(focus, &links, &mut ids);
+            add_siblings(focus, &links, &mut ids);
             add_partners(&links, &mut ids);
         }
+        TreeMode::Full => expand_family(focus, depth, &links, &mut ids),
         TreeMode::Cropped => {
             walk(focus, 2, &links, true, &mut ids);
             walk(focus, 1, &links, false, &mut ids);
-            add_close_collateral(focus, &links, &mut ids);
+            add_siblings(focus, &links, &mut ids);
             add_partners(&links, &mut ids);
         }
     }
@@ -942,6 +953,8 @@ fn tree_from(
             gender: person.gender.clone(),
             birth_year: person.birth_year,
             death_year: person.death_year,
+            birth: person.birth,
+            death: person.death,
             avatar: avatar(conn, person)?,
             kinship,
         });
@@ -1028,39 +1041,45 @@ fn walk(start: Uuid, depth: u32, links: &[Link], up: bool, out: &mut HashSet<Uui
     }
 }
 
-/// Aunts, uncles, first cousins, nieces and nephews. Not their children, and not
-/// siblings of grandparents.
-fn add_close_collateral(focus: Uuid, links: &[Link], out: &mut HashSet<Uuid>) {
-    let parents = parents_of(focus, links);
+fn add_siblings(focus: Uuid, links: &[Link], out: &mut HashSet<Uuid>) {
     for sibling in siblings_of(focus, links) {
         out.insert(sibling);
-        for niece in children_of(sibling, links) {
-            out.insert(niece);
-        }
     }
-    let mut aunts = Vec::new();
-    for parent in &parents {
-        for relative in siblings_of(*parent, links) {
-            if relative == focus || parents.contains(&relative) {
-                continue;
-            }
-            aunts.push(relative);
-        }
-    }
-    for aunt in aunts {
-        out.insert(aunt);
-        for grand in parents_of(aunt, links) {
-            if parents
-                .iter()
-                .any(|parent| parents_of(*parent, links).contains(&grand))
-            {
-                out.insert(grand);
+}
+
+/// Parents, children, siblings, and partners, repeated `depth` times.
+fn expand_family(focus: Uuid, depth: u32, links: &[Link], out: &mut HashSet<Uuid>) {
+    out.insert(focus);
+    let mut frontier = vec![focus];
+    for _ in 0..depth {
+        let mut next = Vec::new();
+        for id in frontier {
+            for relative in around(id, links) {
+                if out.insert(relative) {
+                    next.push(relative);
+                }
             }
         }
-        for cousin in children_of(aunt, links) {
-            out.insert(cousin);
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+}
+
+fn around(id: Uuid, links: &[Link]) -> Vec<Uuid> {
+    let mut found = Vec::new();
+    for person in parents_of(id, links)
+        .into_iter()
+        .chain(children_of(id, links))
+        .chain(siblings_of(id, links))
+        .chain(partners_of(id, links))
+    {
+        if person != id && !found.contains(&person) {
+            found.push(person);
         }
     }
+    found
 }
 
 fn siblings_of(focus: Uuid, links: &[Link]) -> Vec<Uuid> {
@@ -2098,9 +2117,41 @@ mod tests {
         assert!(names.contains("Sis"));
         assert!(names.contains("Child"));
         assert!(names.contains("Spouse"));
-        assert!(names.contains("Aunt"));
-        assert!(names.contains("Cousin"));
-        assert!(!names.contains("Second"));
+        assert!(!names.contains("Aunt"));
+        assert!(!names.contains("Cousin"));
+        let hourglass =
+            family_tree(&conn, ids["me"], TreeMode::Hourglass, 3, Some(ids["me"])).unwrap();
+        let hourglass_names: HashSet<_> = hourglass
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(hourglass_names.contains("Sis"));
+        assert!(!hourglass_names.contains("Aunt"));
+        assert!(!hourglass_names.contains("Cousin"));
+        let full = family_tree(&conn, ids["me"], TreeMode::Full, 3, Some(ids["me"])).unwrap();
+        let full_names: HashSet<_> = full
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(full_names.contains("Aunt"));
+        assert!(full_names.contains("Cousin"));
+        assert!(!full_names.contains("Second"));
+        let further = family_tree(&conn, ids["me"], TreeMode::Full, 4, Some(ids["me"])).unwrap();
+        assert!(
+            further
+                .people
+                .iter()
+                .any(|person| person.display_name == "Second")
+        );
+        let everyone = family_tree(&conn, ids["me"], TreeMode::Full, 0, Some(ids["me"])).unwrap();
+        assert!(
+            everyone
+                .people
+                .iter()
+                .any(|person| person.display_name == "Second")
+        );
         let ancestors =
             family_tree(&conn, ids["me"], TreeMode::Ancestors, 6, Some(ids["me"])).unwrap();
         let ancestor_names: HashSet<_> = ancestors

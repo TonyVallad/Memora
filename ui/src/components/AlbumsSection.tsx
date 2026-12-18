@@ -18,7 +18,7 @@ import { useImport } from "../import/ImportProvider";
 import { cardStyle, SizeSlider, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
 import { CollectionView } from "./CollectionView";
-import { ConfirmDialog } from "./ConfirmDialog";
+import { DeleteCollectionDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { Thumbnail } from "./Thumbnail";
 
@@ -361,28 +361,17 @@ function AlbumSettings({
       </button>
       <ErrorText error={error} />
       {preview && (
-        <ConfirmDialog
-          title={t("delete-title")}
-          confirmLabel={t("delete-confirm")}
+        <DeleteCollectionDialog
+          kind="album"
+          preview={preview}
           busy={busy}
           onCancel={() => setPreview(null)}
-          onConfirm={() =>
+          onDelete={(removePictures) =>
             void run(async () => {
-              await api.deleteLibraryItems({ kind: "album", id: album.id });
+              await api.deleteLibraryItems({ kind: "album", id: album.id }, removePictures);
               setPreview(null);
               onDeleted();
             })
-          }
-          body={
-            <>
-              <p>{t("delete-pictures", { count: preview.pictures })}</p>
-              {preview.otherAlbums.length > 0 && (
-                <p>{t("delete-other-albums", { names: preview.otherAlbums.join(", ") })}</p>
-              )}
-              {preview.removedAlbums.length > 0 && (
-                <p>{t("delete-removed-albums", { names: preview.removedAlbums.join(", ") })}</p>
-              )}
-            </>
           }
         />
       )}

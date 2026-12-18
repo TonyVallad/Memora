@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   api,
@@ -7,23 +7,34 @@ import {
   type RelationKind,
   type RelativeRole,
   type TreeLink,
+  type PartialDate,
   type TreePerson,
   type UnionKind,
 } from "../api";
+import { completedAge } from "../dates";
 import { kinshipLabel } from "../kinship";
 import { useT } from "../i18n";
 import { findNamedPerson, joinedName } from "../personLabel";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { Portrait } from "./Portrait";
 import { dismissPreviews, FaceCrop } from "./FaceCrop";
 import { NameField } from "./NameField";
 import { PersonName } from "./PersonName";
 
 const NODE_W = 168;
-const NODE_H = 196;
+/** Used until each card has been measured. Photo plus one line of each caption. */
+const NODE_FALLBACK = 192;
+/** From the bottom of the names to the couple bar. */
+const AFTER_CARD = 14;
+/** From the couple bar down to the rail the children hang from. */
+const BAR_TO_RAIL = 20;
+/** Air between that rail and the next photo. */
+const RAIL_GAP = 32;
+const MIN_SCALE = 0.08;
+const MAX_SCALE = 2.2;
 const PERSON_GAP = 36;
 const FAMILY_GAP = 96;
-const ROW_GAP = 64;
 const ADD_ROLES = ["parent", "partner", "child", "sibling"] as const;
 
 interface Props {
@@ -35,8 +46,12 @@ interface Props {
   compact?: boolean;
   /** `fill` gives the graph the page and opens the add form beside it. */
   layout?: "fill" | "stack";
+  /** Wheel zoom moves toward the pointer. Off keeps the middle of the view. */
+  cursorZoom?: boolean;
+  /** Fit the whole graph in the view. Used for the full family tree. */
+  fit?: boolean;
   onOpenPerson: (id: string) => void;
-  /** Rebuild the tree around this person, the same as the Show list. */
+  /** Rebuild the tree around this person. */
   onFocusPerson?: (id: string) => void;
   onChanged: () => void;
 }
@@ -49,6 +64,8 @@ export function FamilyBoard({
   people,
   compact = false,
   layout: frame = "stack",
+  cursorZoom = true,
+  fit = false,
   onOpenPerson,
   onFocusPerson,
   onChanged,
@@ -56,16 +73,20 @@ export function FamilyBoard({
   const t = useT();
   const [scale, setScale] = useState(compact ? 0.85 : 1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [collapsedUp, setCollapsedUp] = useState<Set<string>>(new Set());
-  const [collapsedDown, setCollapsedDown] = useState<Set<string>>(new Set());
+  const camera = useRef({ scale, pan });
+  useEffect(() => {
+    camera.current = { scale, pan };
+  }, [scale, pan]);
   const [adding, setAdding] = useState<{ personId: string; role: RelativeRole } | null>(null);
   const [unionId, setUnionId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ personId: string; top: number; left: number } | null>(null);
   const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
+  const [cardHeights, setCardHeights] = useState<Map<string, number>>(() => new Map());
+  const canvasRef = useRef<HTMLDivElement>(null);
   const [shownFocus, setShownFocus] = useState(tree.focusId);
   if (shownFocus !== tree.focusId) {
     setShownFocus(tree.focusId);
-    setPan({ x: 0, y: 0 });
+    if (!fit) setPan({ x: 0, y: 0 });
   }
 
   useEffect(() => {
@@ -80,32 +101,81 @@ export function FamilyBoard({
     return () => window.removeEventListener("pointerdown", close);
   }, [menu]);
 
-  if (!tree.focusId || tree.people.length === 0) {
+  const ready = Boolean(tree.focusId) && tree.people.length > 0;
+  const visible = ready ? shownIds(tree) : new Set<string>();
+  const peopleById = new Map(tree.people.map((person) => [person.id, person]));
+  const positions = ready
+    ? layout(
+        tree.people.filter((person) => visible.has(person.id)),
+        tree.links,
+        tree.focusId ?? "",
+        cardHeights,
+      )
+    : new Map<string, { x: number; y: number }>();
+  if (ready && tree.focusId) centerOn(positions, tree.focusId);
+  const box = extent(positions);
+  const minX = box?.minX ?? 0;
+  const maxX = box?.maxX ?? 0;
+  const minY = box?.minY ?? 0;
+  const maxY = box?.maxY ?? 0;
+  const hasBox = box !== null;
+  const hang =
+    cardHeights.size === 0 ? NODE_FALLBACK : Math.max(...cardHeights.values(), NODE_FALLBACK);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const root = canvasRef.current;
+    if (!root) return;
+    const next = new Map<string, number>();
+    for (const node of root.querySelectorAll<HTMLElement>("[data-person]")) {
+      const id = node.dataset.person;
+      if (id) next.set(id, Math.ceil(node.offsetHeight));
+    }
+    setCardHeights((current) => (sameHeights(current, next) ? current : next));
+  }, [tree]);
+  const fitted = useRef(false);
+  useEffect(() => {
+    const node = viewportRef.current;
+    if (!fit || !hasBox) {
+      if (fitted.current) {
+        fitted.current = false;
+        const reset = { x: 0, y: 0 };
+        camera.current = { scale: 1, pan: reset };
+        setScale(1);
+        setPan(reset);
+      }
+      return;
+    }
+    if (!node) return;
+    let done = false;
+    const apply = () => {
+      if (done) return;
+      const rect = node.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 40) return;
+      done = true;
+      const contentW = maxX - minX + NODE_W + 96;
+      const contentH = maxY - minY + hang + RAIL_GAP + 24;
+      const next = Math.min(1.35, (rect.width - 24) / contentW, (rect.height - 24) / contentH);
+      const fittedScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, next));
+      const moved = {
+        x: -((minX + maxX) / 2) * fittedScale,
+        y: -((minY - RAIL_GAP + maxY + hang) / 2) * fittedScale,
+      };
+      fitted.current = true;
+      camera.current = { scale: fittedScale, pan: moved };
+      setScale(fittedScale);
+      setPan(moved);
+    };
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fit, hasBox, minX, maxX, minY, maxY, hang]);
+
+  if (!ready || !tree.focusId) {
     return <p className="muted">{t("tree-empty")}</p>;
   }
 
-  const visible = shownIds(tree, collapsedUp, collapsedDown);
-  const peopleById = new Map(tree.people.map((person) => [person.id, person]));
-  const positions = layout(
-    tree.people.filter((person) => visible.has(person.id)),
-    tree.links,
-    tree.focusId,
-  );
-  centerOn(positions, tree.focusId);
-  const parents = parentMap(tree.links);
-  const children = childMap(tree.links);
   const unionLink = tree.links.find((link) => link.id === unionId);
-
-  const toggle = (id: string, up: boolean) => {
-    const update = (current: Set<string>) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    };
-    if (up) setCollapsedUp(update);
-    else setCollapsedDown(update);
-  };
 
   const openMenu = (personId: string, anchor: HTMLElement) => {
     const rect = anchor.getBoundingClientRect();
@@ -124,11 +194,27 @@ export function FamilyBoard({
     <div className={boardClass}>
       <div
         className="tree-viewport"
+        ref={viewportRef}
         onWheel={(event) => {
           event.preventDefault();
-          setScale((current) =>
-            Math.min(2.2, Math.max(0.4, current * (event.deltaY > 0 ? 0.9 : 1.1))),
+          const { scale: current, pan: origin } = camera.current;
+          const next = Math.min(
+            MAX_SCALE,
+            Math.max(MIN_SCALE, current * (event.deltaY > 0 ? 0.9 : 1.1)),
           );
+          if (cursorZoom && current > 0) {
+            const rect = event.currentTarget.getBoundingClientRect();
+            const cx = event.clientX - rect.left - rect.width / 2;
+            const cy = event.clientY - rect.top - rect.height / 2;
+            const worldX = (cx - origin.x) / current;
+            const worldY = (cy - origin.y) / current;
+            const moved = { x: cx - worldX * next, y: cy - worldY * next };
+            camera.current = { scale: next, pan: moved };
+            setPan(moved);
+          } else {
+            camera.current = { ...camera.current, scale: next };
+          }
+          setScale(next);
         }}
         onPointerDown={(event) => {
           if ((event.target as HTMLElement).closest("button, input, select, a")) return;
@@ -149,6 +235,7 @@ export function FamilyBoard({
       >
         <div
           className="tree-canvas"
+          ref={canvasRef}
           style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})` }}
         >
           <svg
@@ -158,7 +245,7 @@ export function FamilyBoard({
             height={16000}
             style={{ left: -8000, top: -8000 }}
           >
-            {familyLines(tree.links, positions).map((line) => (
+            {familyLines(tree.links, positions, cardHeights).map((line) => (
               <path
                 key={line.id}
                 d={line.d}
@@ -166,7 +253,7 @@ export function FamilyBoard({
               />
             ))}
           </svg>
-          {coupleMarks(tree.links, positions).map((mark) => (
+          {coupleMarks(tree.links, positions, cardHeights).map((mark) => (
             <button
               key={mark.id}
               type="button"
@@ -187,27 +274,19 @@ export function FamilyBoard({
           {[...positions].map(([id, point]) => {
             const person = peopleById.get(id);
             if (!person) return null;
-            const hasParents = (parents.get(id) ?? []).length > 0;
-            const hasChildren = (children.get(id) ?? []).length > 0;
             const years = lifeYears(person, t("tree-present"));
             const age = lifeAge(person);
             return (
-              <article key={id} className="tree-node" style={{ left: point.x, top: point.y }}>
-                {hasParents && (
-                  <button
-                    type="button"
-                    className="tree-branch"
-                    aria-label={t(collapsedUp.has(id) ? "tree-expand" : "tree-collapse")}
-                    title={t(collapsedUp.has(id) ? "tree-expand" : "tree-collapse")}
-                    onClick={() => toggle(id, true)}
-                  >
-                    <BranchIcon open={!collapsedUp.has(id)} up />
-                  </button>
-                )}
+              <article
+                key={id}
+                className="tree-node"
+                data-person={id}
+                style={{ left: point.x, top: point.y }}
+              >
                 <div className="tree-card">
                   <button
                     type="button"
-                    className="tree-photo"
+                    className={id === tree.focusId ? "tree-photo is-focus" : "tree-photo"}
                     aria-label={t("tree-center")}
                     onClick={() => {
                       dismissPreviews();
@@ -229,7 +308,7 @@ export function FamilyBoard({
                         alt=""
                       />
                     ) : (
-                      <div className="thumb placeholder" />
+                      <Portrait gender={person.gender} />
                     )}
                   </button>
                   <span className="tree-name-row">
@@ -259,20 +338,11 @@ export function FamilyBoard({
                       openMenu(id, event.currentTarget);
                     }}
                   >
-                    +
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 5v14M5 12h14" />
+                    </svg>
                   </button>
                 </div>
-                {hasChildren && (
-                  <button
-                    type="button"
-                    className="tree-branch"
-                    aria-label={t(collapsedDown.has(id) ? "tree-expand" : "tree-collapse")}
-                    title={t(collapsedDown.has(id) ? "tree-expand" : "tree-collapse")}
-                    onClick={() => toggle(id, false)}
-                  >
-                    <BranchIcon open={!collapsedDown.has(id)} up={false} />
-                  </button>
-                )}
               </article>
             );
           })}
@@ -280,15 +350,19 @@ export function FamilyBoard({
         <div className="tree-zoom">
           <button
             type="button"
-            onClick={() => setScale((current) => Math.min(2.2, current * 1.15))}
+            aria-label={t("tree-zoom-in")}
+            title={t("tree-zoom-in")}
+            onClick={() => setScale((current) => Math.min(MAX_SCALE, current * 1.15))}
           >
-            {t("tree-zoom-in")}
+            +
           </button>
           <button
             type="button"
-            onClick={() => setScale((current) => Math.max(0.4, current / 1.15))}
+            aria-label={t("tree-zoom-out")}
+            title={t("tree-zoom-out")}
+            onClick={() => setScale((current) => Math.max(MIN_SCALE, current / 1.15))}
           >
-            {t("tree-zoom-out")}
+            −
           </button>
         </div>
       </div>
@@ -473,7 +547,7 @@ export function AddRelativeForm({
                     alt=""
                   />
                 ) : (
-                  <span className="thumb placeholder" />
+                  <Portrait gender={person.gender} />
                 )}
                 <PersonName person={person} />
               </button>
@@ -716,20 +790,39 @@ function kindFor(role: RelativeRole, variant: string): RelationKind {
 }
 
 function lifeYears(person: TreePerson, present: string): string {
-  const { birthYear, deathYear } = person;
+  const birthYear = yearOf(person.birth, person.birthYear);
+  const deathYear = yearOf(person.death, person.deathYear);
   if (birthYear != null && deathYear != null) return `${birthYear} - ${deathYear}`;
   if (birthYear != null) return `${birthYear} - ${present}`;
   if (deathYear != null) return `${deathYear}`;
   return "";
 }
 
-/** Years lived so far, or the age at death. Year precision only. */
+/** Years lived so far, or the age at death. Uses the month and day when both dates have them. */
 function lifeAge(person: TreePerson): number | null {
-  if (person.birthYear == null) return null;
-  const end = person.deathYear ?? new Date().getFullYear();
-  const age = end - person.birthYear;
-  if (age < 0 || age > 130) return null;
-  return age;
+  const birth = person.birth ?? yearDate(person.birthYear);
+  if (!birth) return null;
+  const end = person.death ?? yearDate(person.deathYear) ?? today();
+  return completedAge(birth, end);
+}
+
+function yearOf(date: PartialDate | null, fallback: number | null): number | null {
+  if (!date) return fallback;
+  return date.precision === "decade" ? date.decade : date.year;
+}
+
+function yearDate(year: number | null): PartialDate | null {
+  return year == null ? null : { precision: "year", year };
+}
+
+function today(): PartialDate {
+  const now = new Date();
+  return {
+    precision: "day",
+    year: now.getFullYear(),
+    month: now.getMonth() + 1,
+    day: now.getDate(),
+  };
 }
 
 function ends(values: number[]): { first: number; last: number } | null {
@@ -740,19 +833,11 @@ function ends(values: number[]): { first: number; last: number } | null {
   return { first, last };
 }
 
-function BranchIcon({ open, up }: { open: boolean; up: boolean }) {
-  return (
-    <svg className="branch-icon" viewBox="0 0 24 24" aria-hidden="true">
-      {open ? <path d={up ? "M6 14l6-6 6 6" : "M6 10l6 6 6-6"} /> : <path d="M12 6v12M6 12h12" />}
-    </svg>
-  );
-}
-
 function coupleMarks(
   links: TreeLink[],
   positions: Map<string, { x: number; y: number }>,
+  heights: Map<string, number>,
 ): { id: string; x: number; y: number; kind: UnionKind | null; year: number | null }[] {
-  const half = NODE_H / 2;
   const at = (id: string) => positions.get(id);
   const marks = [];
   for (const link of links) {
@@ -760,24 +845,9 @@ function coupleMarks(
     const from = at(link.fromId);
     const to = at(link.toId);
     if (!from || !to) continue;
-    const childYs: number[] = [];
-    const seen = new Set<string>();
-    for (const item of links) {
-      if (!directed(item.kind) || seen.has(item.toId)) continue;
-      const parentIds = links
-        .filter((other) => directed(other.kind) && other.toId === item.toId && at(other.fromId))
-        .map((other) => other.fromId);
-      if (!parentIds.includes(link.fromId) || !parentIds.includes(link.toId)) continue;
-      const point = at(item.toId);
-      if (!point) continue;
-      seen.add(item.toId);
-      childYs.push(point.y);
-    }
-    const parentBottom = Math.max(from.y, to.y) + half;
     const y =
-      childYs.length === 0
-        ? parentBottom + 16
-        : parentBottom + Math.max(Math.min(...childYs) - half - parentBottom, 24) / 3;
+      Math.max(nodeBottom(link.fromId, from.y, heights), nodeBottom(link.toId, to.y, heights)) +
+      AFTER_CARD;
     marks.push({
       id: link.id,
       x: (from.x + to.x) / 2,
@@ -823,8 +893,8 @@ function UnionIcon({ kind }: { kind: UnionKind | null }) {
 function familyLines(
   links: TreeLink[],
   positions: Map<string, { x: number; y: number }>,
+  heights: Map<string, number>,
 ): { id: string; d: string; partner: boolean }[] {
-  const half = NODE_H / 2;
   const at = (id: string) => positions.get(id);
   const groups = new Map<string, { parents: string[]; children: string[] }>();
   for (const link of links) {
@@ -844,36 +914,44 @@ function familyLines(
   for (const [key, group] of groups) {
     const parents = group.parents.flatMap((id) => {
       const point = at(id);
-      return point ? [point] : [];
+      return point ? [{ id, ...point }] : [];
     });
     const children = group.children.flatMap((id) => {
       const point = at(id);
-      return point ? [point] : [];
+      return point ? [{ id, ...point }] : [];
     });
     if (parents.length === 0 || children.length === 0) continue;
-    const parentBottom = Math.max(...parents.map((point) => point.y)) + half;
-    const childTop = Math.min(...children.map((point) => point.y)) - half;
-    const gap = Math.max(childTop - parentBottom, 24);
-    const joinY = parentBottom + gap / 3;
-    const railY = childTop - gap / 3;
+    const parentBottom = Math.max(
+      ...parents.map((point) => nodeBottom(point.id, point.y, heights)),
+    );
+    const childTop = Math.min(...children.map((point) => point.y));
+    const joinY = parentBottom + AFTER_CARD;
+    const railY = Math.max(joinY + BAR_TO_RAIL, childTop - RAIL_GAP);
     const parentSpan = ends(parents.map((point) => point.x));
     const childSpan = ends(children.map((point) => point.x));
     if (!parentSpan || !childSpan) continue;
-    const parts: string[] = [];
-    for (const point of parents) parts.push(`M ${point.x} ${point.y + half} V ${joinY}`);
+    const couple: string[] = [];
+    for (const point of parents) {
+      couple.push(`M ${point.x} ${nodeBottom(point.id, point.y, heights)} V ${joinY}`);
+    }
     const parentMid = (parentSpan.first + parentSpan.last) / 2;
     if (parentSpan.first !== parentSpan.last) {
-      parts.push(`M ${parentSpan.first} ${joinY} H ${parentSpan.last}`);
+      couple.push(`M ${parentSpan.first} ${joinY} H ${parentSpan.last}`);
     }
-    parts.push(`M ${parentMid} ${joinY} V ${railY}`);
+    const down: string[] = [`M ${parentMid} ${joinY} V ${railY}`];
     if (childSpan.first !== childSpan.last || childSpan.first !== parentMid) {
       const left = Math.min(childSpan.first, parentMid);
       const right = Math.max(childSpan.last, parentMid);
-      parts.push(`M ${left} ${railY} H ${right}`);
+      down.push(`M ${left} ${railY} H ${right}`);
     }
-    for (const point of children) parts.push(`M ${point.x} ${railY} V ${point.y - half}`);
-    if (group.parents.length > 1) joined.add([...group.parents].sort().join("|"));
-    lines.push({ id: key, d: parts.join(" "), partner: false });
+    for (const point of children) down.push(`M ${point.x} ${railY} V ${point.y - 8}`);
+    if (group.parents.length > 1) {
+      joined.add([...group.parents].sort().join("|"));
+      lines.push({ id: `${key}-couple`, d: couple.join(" "), partner: true });
+    } else {
+      down.unshift(...couple);
+    }
+    lines.push({ id: key, d: down.join(" "), partner: false });
   }
 
   for (const link of links) {
@@ -883,78 +961,62 @@ function familyLines(
     if (!from || !to) continue;
     const pair = [link.fromId, link.toId].sort().join("|");
     if (joined.has(pair)) continue;
-    const y = Math.max(from.y, to.y) + half + 16;
+    const y =
+      Math.max(nodeBottom(link.fromId, from.y, heights), nodeBottom(link.toId, to.y, heights)) +
+      AFTER_CARD;
     lines.push({
       id: link.id,
-      d: `M ${from.x} ${from.y + half} V ${y} H ${to.x} V ${to.y + half}`,
+      d: `M ${from.x} ${nodeBottom(link.fromId, from.y, heights)} V ${y} H ${to.x} V ${nodeBottom(link.toId, to.y, heights)}`,
       partner: true,
     });
   }
   return lines;
 }
 
-function shownIds(
-  tree: FamilyTree,
-  collapsedUp: Set<string>,
-  collapsedDown: Set<string>,
-): Set<string> {
+function nodeHeight(id: string, heights: Map<string, number>): number {
+  return heights.get(id) ?? NODE_FALLBACK;
+}
+
+function nodeBottom(id: string, y: number, heights: Map<string, number>): number {
+  return y + nodeHeight(id, heights);
+}
+
+function sameHeights(current: Map<string, number>, next: Map<string, number>): boolean {
+  if (current.size !== next.size) return false;
+  for (const [id, height] of next) {
+    if (current.get(id) !== height) return false;
+  }
+  return true;
+}
+
+function shownIds(tree: FamilyTree): Set<string> {
   const focus = tree.focusId;
   if (!focus) return new Set();
   const parents = parentMap(tree.links);
   const children = childMap(tree.links);
   const show = new Set<string>([focus]);
-  const walk = (next: Map<string, string[]>, blocked: Set<string>) => {
-    let frontier = [focus];
-    const guard = new Set([focus]);
-    for (let step = 0; step < 8 && frontier.length > 0; step += 1) {
-      const following: string[] = [];
-      for (const id of frontier) {
-        if (blocked.has(id)) continue;
-        for (const relative of next.get(id) ?? []) {
-          if (guard.has(relative)) continue;
-          guard.add(relative);
-          show.add(relative);
-          following.push(relative);
-        }
-      }
-      frontier = following;
-    }
+  const guard = new Set<string>([focus]);
+  let frontier = [focus];
+  const add = (id: string, following: string[]) => {
+    if (guard.has(id)) return;
+    guard.add(id);
+    show.add(id);
+    following.push(id);
   };
-  walk(parents, collapsedUp);
-  walk(children, collapsedDown);
-  for (const parent of parents.get(focus) ?? []) {
-    for (const child of children.get(parent) ?? []) show.add(child);
-  }
-  for (const link of tree.links) {
-    if (link.kind !== "sibling" && link.kind !== "halfSibling") continue;
-    if (link.fromId === focus) show.add(link.toId);
-    if (link.toId === focus) show.add(link.fromId);
-  }
-  const parentsOfFocus = (parents.get(focus) ?? []).filter((id) => show.has(id));
-  const aunts = new Set<string>();
-  for (const parent of parentsOfFocus) {
-    for (const grand of parents.get(parent) ?? []) {
-      if (!show.has(grand) || collapsedDown.has(grand)) continue;
-      for (const child of children.get(grand) ?? []) {
-        if (child !== focus && !parentsOfFocus.includes(child)) aunts.add(child);
+  for (let step = 0; step < 64 && frontier.length > 0; step += 1) {
+    const following: string[] = [];
+    for (const id of frontier) {
+      for (const parent of parents.get(id) ?? []) add(parent, following);
+      for (const child of children.get(id) ?? []) add(child, following);
+      for (const link of tree.links) {
+        if (link.kind !== "partner" && link.kind !== "sibling" && link.kind !== "halfSibling") {
+          continue;
+        }
+        const other = link.fromId === id ? link.toId : link.toId === id ? link.fromId : null;
+        if (other) add(other, following);
       }
     }
-  }
-  for (const aunt of aunts) show.add(aunt);
-  const lateral = new Set<string>(aunts);
-  for (const parent of parentsOfFocus) {
-    for (const child of children.get(parent) ?? []) {
-      if (child !== focus && show.has(child)) lateral.add(child);
-    }
-  }
-  for (const person of lateral) {
-    if (collapsedDown.has(person)) continue;
-    for (const child of children.get(person) ?? []) show.add(child);
-  }
-  for (const link of tree.links) {
-    if (link.kind !== "partner") continue;
-    if (show.has(link.fromId)) show.add(link.toId);
-    if (show.has(link.toId)) show.add(link.fromId);
+    frontier = following;
   }
   return show;
 }
@@ -989,6 +1051,7 @@ function layout(
   people: TreePerson[],
   links: TreeLink[],
   focus: string,
+  heights: Map<string, number>,
 ): Map<string, { x: number; y: number }> {
   const parents = parentMap(links);
   const children = childMap(links);
@@ -1075,7 +1138,7 @@ function layout(
     const own = unit.length * NODE_W + Math.max(0, unit.length - 1) * PERSON_GAP;
     let x = left + (width - own) / 2 + NODE_W / 2;
     for (const id of unit) {
-      if (!placed.has(id)) placed.set(id, { x, y: level * (NODE_H + ROW_GAP) });
+      if (!placed.has(id)) placed.set(id, { x, y: level });
       x += NODE_W + PERSON_GAP;
     }
     const kids = childUnits(unit, level, rows, parents, partners);
@@ -1108,7 +1171,34 @@ function layout(
       place(unit, level, edge + FAMILY_GAP);
     }
   }
+  assignRows(placed, heights);
   return placed;
+}
+
+/** Stacks each generation just below the measured cards of the one above. */
+function assignRows(
+  placed: Map<string, { x: number; y: number }>,
+  heights: Map<string, number>,
+): void {
+  const levels = new Map<number, string[]>();
+  for (const [id, point] of placed) {
+    const list = levels.get(point.y) ?? [];
+    list.push(id);
+    levels.set(point.y, list);
+  }
+  const yAt = new Map<number, number>();
+  let cursor = 0;
+  for (const level of [...levels.keys()].sort((a, b) => a - b)) {
+    yAt.set(level, cursor);
+    let bottom = cursor;
+    for (const id of levels.get(level) ?? []) {
+      bottom = Math.max(bottom, cursor + nodeHeight(id, heights));
+    }
+    cursor = bottom + AFTER_CARD + BAR_TO_RAIL + RAIL_GAP;
+  }
+  for (const point of placed.values()) {
+    point.y = yAt.get(point.y) ?? point.y;
+  }
 }
 
 function unitsOf(ids: string[], partners: Map<string, string[]>): string[][] {
@@ -1167,6 +1257,26 @@ function ownerKey(
     if (via) return via;
   }
   return null;
+}
+
+function extent(positions: Map<string, { x: number; y: number }>): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} | null {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const point of positions.values()) {
+    minX = Math.min(minX, point.x);
+    maxX = Math.max(maxX, point.x);
+    minY = Math.min(minY, point.y);
+    maxY = Math.max(maxY, point.y);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, maxX, minY, maxY };
 }
 
 function centerOn(positions: Map<string, { x: number; y: number }>, focusId: string): void {

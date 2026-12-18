@@ -313,6 +313,12 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE user_profile ADD COLUMN collection_tab TEXT NOT NULL DEFAULT 'gallery';",
     // 16: a partner link can record a marriage, a PACS, or no official union (NULL).
     "ALTER TABLE relationship ADD COLUMN union_kind TEXT;",
+    // 17: tree wheel zoom. `cursor` zooms toward the pointer; `center` keeps the middle.
+    "ALTER TABLE user_profile ADD COLUMN tree_zoom TEXT NOT NULL DEFAULT 'cursor';",
+    // 18: which tree opens from the Family tree page. Full, hourglass, ancestors, or descendants.
+    "ALTER TABLE user_profile ADD COLUMN tree_mode TEXT NOT NULL DEFAULT 'full';",
+    // 19: how many generations a person's genealogy tree shows. Zero means everyone connected.
+    "ALTER TABLE user_profile ADD COLUMN tree_depth INTEGER NOT NULL DEFAULT 2;",
 ];
 
 pub fn schema_version() -> u32 {

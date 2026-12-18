@@ -227,7 +227,7 @@ A chronological view of pictures, available wherever a set of pictures is shown.
 
 ### People & face recognition
 
-- **People list**: each person is a square face preview with the name underneath. A slider at the top right changes that size. It is remembered on its own, separately from the album and event previews. The list, suggestions, similar faces, single faces and groups are tabs, with a small gap above the cards. The line under the tabs runs to the right edge of the page. When a tab needs attention, its name shows the count in parentheses and an orange dot. Suggestions are names to check. Similar faces are groups of unnamed faces that look alike. Single faces are unnamed faces that are not in such a group. The home screen keeps its attention banner. Hovering a face on Suggestions, Similar faces or Single faces shows the whole picture, with that face marked. Suggestions and Single faces use the same row: the face, the suggested profile photo, the name, a check, a red cross, and Tag manually. Hovering that profile photo shows it larger. New person is a button on the right of the People tab, in the accent colour: a person icon with a plus.
+- **People list**: each person is a square face preview with the name underneath. A person with no picture yet shows a portrait, one for a woman and one for a man, and a plain one when the gender is unknown. A slider at the top right changes that size. It is remembered on its own, separately from the album and event previews. The list, suggestions, similar faces, single faces and groups are tabs, with a small gap above the cards. The line under the tabs runs to the right edge of the page. When a tab needs attention, its name shows the count in parentheses and an orange dot. Suggestions are names to check. Similar faces are groups of unnamed faces that look alike. Single faces are unnamed faces that are not in such a group. The home screen keeps its attention banner. Hovering a face on Suggestions, Similar faces or Single faces shows the whole picture, with that face marked. Suggestions and Single faces use the same row: the face, the suggested profile photo, the name, a check, a red cross, and Tag manually. Hovering that profile photo shows it larger. New person is a button on the right of the People tab, in the accent colour: a person icon with a plus.
 
 **Detection & recognition**
 
@@ -277,7 +277,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Occupation(s), places lived.
   - Biography / notes, stories, documents.
   - Custom fields.
-- **Cropped genealogy tree**: its own profile tab, named Genealogy tree. The tree fills that page. Family links sit to its right, and a button there opens the full tree centered on this person. Clicking a name in the tree opens their profile. Clicking a photo selects that person, the same as the Show list, and centers the tree on them. Couples meet on a bar, and their children hang from one rail under it. A round icon above or below a person hides or shows those links. Years are shown as `YYYY - YYYY`, or `YYYY - Present` when the person is living, with the current age or the age at death underneath. On the profile's People tab, the photo or the shared-picture count shows pictures of both people; the name still opens the other profile.
+- **Genealogy tree**: its own profile tab. The tree fills that page and opens fitted to the window. A menu on the top left of the graph chooses hourglass, full family, ancestors, or descendants, and how many generations to show. Settings remembers how far that tree reaches; two generations is the default, which includes grandchildren. Family links sit to its right, and a button there opens the Family tree page centered on this person. Clicking a name in the tree opens their profile. Clicking a photo selects that person, the same as Centered on, and centers the tree on them. Couples meet on a bar, and their children hang from one rail under it. Years are shown as `YYYY - YYYY`, or `YYYY - Present` when the person is living, with the current age or the age at death underneath. The age uses the month and day when both dates have them. On the profile's People tab, the photo or the shared-picture count shows pictures of both people; the name still opens the other profile.
 - **Pictures of this person**:
   - Grid of every picture they are tagged in, showing the whole photo.
   - Choosing a new profile photo shows only the face crops.
@@ -288,7 +288,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 
 ### Genealogy Tree
 
-- Interactive graph of the family: zoom, pan, expand/collapse branches.
+- Interactive graph of the family: zoom and pan.
 - **"Me" (root person)**: the user defines who they are in the tree, and all relationships are calculated from that person.
   - "Me" can be **set, changed or removed at any time** (from a profile, the tree or settings). All "relationship to me" labels update immediately.
   - When "me" isn't set, the tree and profiles still work but no "relationship to me" labels are shown.
@@ -298,13 +298,16 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
   - Create a person directly from an unknown face in a picture, then place them in the tree.
   - Partial data is fine (unknown birth date, first name only, approximate dates).
 - Relationship types: parent/child, partner/spouse, siblings and half-siblings, adoptive and step relations. A parent link runs from parent to child. Partners and siblings are stored once for the pair. Siblings are also inferred when two people share a parent. A couple can be a marriage, a French PACS, or partners with no official union. When a union is set, the bar between them shows an icon and the year; a couple with no official union has no icon. Click that mark to change it. A new link that would make someone their own ancestor is refused. Friends can stay out of the tree.
-- Node display: the person’s profile picture (a face crop), name, a small mark for gender when it is known, and years. There is no box around the person. Years are `YYYY` when only a birth year is known, and `YYYY - YYYY` when both birth and death are known. Click the name to open the profile. Click the photo to center the tree on that person. Dragging the tree does not select the names. Adding someone uses a given name and a family name, with suggestions as you type, and a short list of people already linked in this family. The graph fills the Family Tree page; zoom controls sit on the graph, and the relationship calculator is a single row under it.
-- **Views**:
+- Node display: the person’s profile picture (a face crop), name, a small mark for gender when it is known, and years. Someone with no picture yet is shown as a portrait, one for a woman and one for a man, and a plain one when the gender is unknown. The wheel zooms toward the cursor, and + and − sit at the top right of the tree. Settings can switch the wheel to zooming from the center of the view. There is no box around the person. A blue border marks the person the tree is built around. Years are `YYYY` when only a birth year is known, and `YYYY - YYYY` when both birth and death are known. Click the name to open the profile. Click the photo to center the tree on that person. Dragging the tree does not select the names. Adding someone uses a given name and a family name, with suggestions as you type, and a short list of people already linked in this family. The graph fills the Family Tree page, and the zoom controls sit on the graph.
+- **Views**, chosen from one menu on the Family tree page. Full family is the default. Settings remembers which view that page opens on.
   - Ancestors (pedigree) view.
   - Descendants view.
-  - Full family / hourglass view centered on any person. It also shows that person's siblings, nieces and nephews, and their parents' siblings (aunts and uncles) with those siblings' children (first cousins), plus partners. It does not add those cousins' children, or siblings of grandparents. Ancestors and descendants stay on that one line. Each family is given enough width that its children hang from their own rail, clear of the next family.
+  - Hourglass, centered on any person: ancestors, descendants, siblings, and partners. It does not add aunts, uncles, or cousins.
+  - Full family: relatives in every direction. The generations control is how many steps out (parents, children, siblings, and partners each count as one). Everyone loads the whole connected family, including cousins' children and further. Every view opens fitted so the whole tree is visible. Hourglass, ancestors, and descendants stay on that one line; Everyone follows that line as far as it goes.
+  - Ancestors and descendants stay on that one line. Each family is given enough width that its children hang from their own rail, clear of the next family.
+  - Centered on chooses the person the tree is built around. The label explains that on hover. Clicking it opens a search of given name, family name, or nickname, with each match shown as a picture and a name. Choosing one rebuilds the tree around them.
 - **"Who is in this picture?" view**: from a picture, open a tree that highlights only the people tagged in it plus the links that connect them (and connect them to "me"), with each person's relationship to me shown (e.g. "Your aunt", "Your 2nd cousin once removed").
-- **Relationship calculator**: pick two people and see how they are related, with the path shown in the tree.
+- **Relationship calculator**: a button at the top of the Family tree page opens a panel on the right of the graph, the same kind of panel as picture details. Each person is chosen the same way as Centered on: a search by given name, family name, or nickname, with a picture and a name. The panel then says how they are related.
 - People who appear in photos but aren't related (friends, neighbors) can exist without being placed in the tree.
 - **GEDCOM export** (GEDCOM 5.5.1) to use the tree in other genealogy software (Geneanet, MyHeritage, Ancestry, Gramps…). The file is written only where the user chooses to save it. GEDCOM import is lower priority.
 
@@ -341,7 +344,7 @@ Opened by clicking a person's name anywhere in the app (viewer, search, tree, pe
 
 **Deleting**
 
-- A picture can be deleted on its own. Deleting an album deletes every picture in that album. Deleting an event deletes every picture of that event, and the event.
+- A picture can be deleted on its own. Deleting an album can remove only the album, leaving its pictures in the library, or delete those pictures too. Deleting an event can remove only the event, putting its pictures back in the folder for their own date, or delete those pictures too. Deleting the pictures of an event also removes albums that contained only that event.
 - Nothing is deleted until a confirmation popup names what will be removed and how many pictures. Cancelling the popup leaves everything in place.
 - Deleting a picture removes that picture and all of its versions and sidecars from the library. It disappears from every album and from its event. Files outside the library, including the folder the picture was imported from, are never deleted.
 - A picture that also belongs to another album is still deleted: the picture itself is removed, so it leaves the other album too. The confirmation says so when that is the case.
@@ -354,7 +357,7 @@ Several people can use Memora on the same computer, each with their own **user p
 - **Per-profile settings**: "me" person, language, theme (light/dark), which tab an album or event opens on (Gallery by default), and UI state (last opened section, map position, gallery sort and filters).
 - **Choosing a profile**: at launch, a profile picker lists the profiles (name + avatar). If there is only one profile, it opens directly. The last used profile is preselected.
 - **Switching profile** at any time from the header, without restarting the app.
-- **Managing profiles**: create, rename, change avatar (can be a face crop of the person set as "me"), delete. Deleting a profile only removes its personal settings, never library data.
+- **Managing profiles**: create, rename, change avatar (can be a face crop of the person set as "me"), delete. A profile can be deleted only from Settings while that profile is the one in use. Deleting a profile only removes its personal settings, never library data.
 - No PIN or password: profiles are for personalization, not privacy.
 - Changes made in the library are shared, so a picture tagged by one profile is tagged for everyone.
 - The library can only be open in one Memora window at a time (for example if two Windows accounts on the same computer use the same library folder). A second attempt shows who has it open.
@@ -370,13 +373,20 @@ Each household has its own install and library (possibly used by several user pr
 
 ### Settings & data
 
+Settings are grouped into General, Library, People, Family tree, and Keywords. Hovering a setting that is not obvious explains what it does.
+
 **Personal settings** (per user profile):
 
-- "Me" person (set / change / remove).
+- "Me" person (set / change / remove). Relationships such as "your father" are calculated from this person.
 - Language: English, French, Spanish, Italian.
 - Theme: light / dark.
 - Profile name and avatar.
+- Which tab an album or event opens on (Gallery by default).
+- Tree wheel: toward the cursor, or from the center of the view.
+- The view the Family tree page opens on (full family by default).
+- How many generations a person's genealogy tree shows (two by default, which includes grandchildren; everyone follows the family as far as it is connected).
 - Preview sizes: album and event cards, people cards, and gallery and timeline thumbnails.
+- A profile can be deleted only while it is the one in use.
 
 **Library settings** (shared by all profiles):
 
@@ -384,7 +394,7 @@ Each household has its own install and library (possibly used by several user pr
 - Metadata write-back: inside the file (default), sidecar files only, or database only (see "Metadata stored in picture files").
 - User profiles management.
 - Backup / export of the database (people, tags, versions, metadata).
-- Face recognition settings: how sure a suggestion must be, the seed used to group unknown faces, how much of the picture is shown around a face, and running recognition again.
+- Face recognition settings: how sure a suggestion must be (0.1–0.95, default 0.36), the seed used to group unknown faces (1 or higher, default 1), how much of the picture is shown around a face (1–3, default 1.6), the smallest face score to keep (0.3–0.95, default 0.8), and running recognition again. Each of these shows its accepted range and can be reset to the default. Hovering a setting that is not obvious explains what it does.
 - Map provider settings.
 - "Rescan library" to rebuild the database from the metadata stored in the files.
 

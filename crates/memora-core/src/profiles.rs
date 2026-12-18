@@ -138,13 +138,19 @@ pub struct UserProfile {
     pub picture_size: i64,
     /// Tab shown when an album or an event is opened: gallery, timeline, map, or people.
     pub collection_tab: String,
+    /// `cursor` zooms the tree toward the pointer. `center` zooms the middle of the view.
+    pub tree_zoom: String,
+    /// The view the Family tree page opens on: full, hourglass, ancestors, or descendants.
+    pub tree_mode: String,
+    /// How many generations a person's genealogy tree shows. Zero means everyone connected.
+    pub tree_depth: i64,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
 }
 
 const SELECT_COLUMNS: &str =
     "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height,
-     card_size, people_card_size, picture_size, collection_tab";
+     card_size, people_card_size, picture_size, collection_tab, tree_zoom, tree_mode, tree_depth";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -188,6 +194,9 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         people_card_size: PEOPLE_CARD_SIZE_DEFAULT,
         picture_size: PICTURE_SIZE_DEFAULT,
         collection_tab: "gallery".to_owned(),
+        tree_zoom: "cursor".to_owned(),
+        tree_mode: "full".to_owned(),
+        tree_depth: 2,
         created_at: now_unix(),
         last_used_at: None,
     };
@@ -311,6 +320,51 @@ pub fn set_collection_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<User
     get(conn, id)
 }
 
+const TREE_ZOOMS: &[&str] = &["cursor", "center"];
+
+pub fn set_tree_zoom(conn: &Connection, id: Uuid, zoom: &str) -> Result<UserProfile> {
+    if !TREE_ZOOMS.contains(&zoom) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET tree_zoom = ?1 WHERE id = ?2",
+        params![zoom, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, zoom, "tree zoom saved");
+    get(conn, id)
+}
+
+const TREE_MODES: &[&str] = &["full", "hourglass", "ancestors", "descendants"];
+
+pub fn set_tree_mode(conn: &Connection, id: Uuid, mode: &str) -> Result<UserProfile> {
+    if !TREE_MODES.contains(&mode) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET tree_mode = ?1 WHERE id = ?2",
+        params![mode, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, mode, "tree mode saved");
+    get(conn, id)
+}
+
+const TREE_DEPTHS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 8];
+
+pub fn set_tree_depth(conn: &Connection, id: Uuid, depth: i64) -> Result<UserProfile> {
+    if !TREE_DEPTHS.contains(&depth) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET tree_depth = ?1 WHERE id = ?2",
+        params![depth, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, depth, "tree depth saved");
+    get(conn, id)
+}
+
 const VIEW_PLACES: &[&str] = &["gallery", "search", "album", "event", "person"];
 const VIEW_MODES: &[&str] = &["grid", "map", "timeline"];
 
@@ -376,6 +430,9 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let people_card_size: i64 = row.get(9)?;
     let picture_size: i64 = row.get(10)?;
     let collection_tab: String = row.get(11)?;
+    let tree_zoom: String = row.get(12)?;
+    let tree_mode: String = row.get(13)?;
+    let tree_depth: i64 = row.get(14)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -392,6 +449,21 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
             collection_tab
         } else {
             "gallery".to_owned()
+        },
+        tree_zoom: if TREE_ZOOMS.contains(&tree_zoom.as_str()) {
+            tree_zoom
+        } else {
+            "cursor".to_owned()
+        },
+        tree_mode: if TREE_MODES.contains(&tree_mode.as_str()) {
+            tree_mode
+        } else {
+            "full".to_owned()
+        },
+        tree_depth: if TREE_DEPTHS.contains(&tree_depth) {
+            tree_depth
+        } else {
+            2
         },
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
@@ -428,11 +500,23 @@ mod tests {
         assert_eq!(profile.people_card_size, PEOPLE_CARD_SIZE_DEFAULT);
         assert_eq!(profile.picture_size, PICTURE_SIZE_DEFAULT);
         assert_eq!(profile.collection_tab, "gallery");
+        assert_eq!(profile.tree_zoom, "cursor");
+        assert_eq!(profile.tree_mode, "full");
+        assert_eq!(profile.tree_depth, 2);
         assert_eq!(profile.language, None);
         assert_eq!(get(&conn, profile.id).unwrap(), profile);
         let updated = set_collection_tab(&conn, profile.id, "people").unwrap();
         assert_eq!(updated.collection_tab, "people");
         assert!(set_collection_tab(&conn, profile.id, "grid").is_err());
+        let zoomed = set_tree_zoom(&conn, profile.id, "center").unwrap();
+        assert_eq!(zoomed.tree_zoom, "center");
+        assert!(set_tree_zoom(&conn, profile.id, "pointer").is_err());
+        let viewed = set_tree_mode(&conn, profile.id, "hourglass").unwrap();
+        assert_eq!(viewed.tree_mode, "hourglass");
+        assert!(set_tree_mode(&conn, profile.id, "cropped").is_err());
+        let deeper = set_tree_depth(&conn, profile.id, 0).unwrap();
+        assert_eq!(deeper.tree_depth, 0);
+        assert!(set_tree_depth(&conn, profile.id, 7).is_err());
     }
 
     #[test]

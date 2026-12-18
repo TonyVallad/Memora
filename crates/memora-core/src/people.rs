@@ -53,6 +53,7 @@ pub struct PersonSummary {
     pub nicknames: Vec<String>,
     pub picture_count: u32,
     pub avatar: Option<FaceBox>,
+    pub gender: Option<String>,
 }
 
 /// Someone who appears in the same pictures as another person.
@@ -134,7 +135,7 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
         "SELECT p.id, p.display_name, p.given_name, p.family_name, p.nicknames,
                 (SELECT COUNT(DISTINCT picture_id) FROM face
                   WHERE person_id = p.id AND status = 'confirmed'),
-                p.profile_face_id
+                p.profile_face_id, p.gender
          FROM person p
          ORDER BY p.display_name COLLATE NOCASE",
     )?;
@@ -148,12 +149,21 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
             parse_nicknames(&nicknames),
             row.get::<_, i64>(5)? as u32,
             optional_uuid_cell(row, 6)?,
+            row.get::<_, Option<String>>(7)?,
         ))
     })?;
     let mut people = Vec::new();
     for row in rows {
-        let (id, display_name, given_name, family_name, nicknames, picture_count, profile_face_id) =
-            row?;
+        let (
+            id,
+            display_name,
+            given_name,
+            family_name,
+            nicknames,
+            picture_count,
+            profile_face_id,
+            gender,
+        ) = row?;
         people.push(PersonSummary {
             id,
             display_name,
@@ -162,6 +172,7 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
             nicknames,
             picture_count,
             avatar: avatar_box(conn, id, profile_face_id)?,
+            gender,
         });
     }
     Ok(people)
@@ -1226,7 +1237,8 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
         .query_row(
             "SELECT display_name, given_name, family_name, nicknames, profile_face_id,
                     (SELECT COUNT(DISTINCT picture_id) FROM face
-                      WHERE person_id = person.id AND status = 'confirmed')
+                      WHERE person_id = person.id AND status = 'confirmed'),
+                    gender
              FROM person WHERE id = ?1",
             params![id.to_string()],
             |row| {
@@ -1238,12 +1250,20 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
                     parse_nicknames(&nicknames),
                     optional_uuid_cell(row, 4)?,
                     row.get::<_, i64>(5)? as u32,
+                    row.get::<_, Option<String>>(6)?,
                 ))
             },
         )
         .optional()?;
-    let Some((display_name, given_name, family_name, nicknames, profile_face_id, picture_count)) =
-        row
+    let Some((
+        display_name,
+        given_name,
+        family_name,
+        nicknames,
+        profile_face_id,
+        picture_count,
+        gender,
+    )) = row
     else {
         return Ok(None);
     };
@@ -1255,6 +1275,7 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
         nicknames,
         picture_count,
         avatar: avatar_box(conn, id, profile_face_id)?,
+        gender,
     }))
 }
 

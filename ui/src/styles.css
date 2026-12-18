@@ -744,6 +744,16 @@ button.nav-item.nav-import.active {
   height: 100%;
 }
 
+.portrait {
+  background: var(--bg-elevated);
+}
+
+.profile-hero-frame .portrait {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+}
+
 .thumb.placeholder {
   display: grid;
   place-items: center;
@@ -1638,10 +1648,10 @@ button.tab.active:hover:not(:disabled) {
   bottom: 0.3rem;
   z-index: 1;
   padding: 0.1rem 0.5rem;
-  border: 0;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: #fff;
-  color: #1c1f24;
+  background: var(--bg-elevated);
+  color: var(--text);
   font-size: 0.75rem;
   line-height: 1.4;
   box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
@@ -1958,16 +1968,11 @@ button.suggest-chip {
   gap: 0.35rem;
   width: 12rem;
   padding: 0.45rem;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: #fff;
-  color: #1c1f24;
+  background: var(--bg-elevated);
+  color: var(--text);
   box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
-}
-
-.face-tag input {
-  background: #fff;
-  color: #1c1f24;
-  border-color: #c5c9d1;
 }
 
 .face-tag form {
@@ -2002,10 +2007,20 @@ button.suggest-chip {
 }
 
 .profile-tree-board {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+
+.profile-tree-tools {
+  position: absolute;
+  z-index: 3;
+  top: 0.6rem;
+  left: 0.6rem;
+  display: flex;
+  gap: 0.4rem;
 }
 
 .profile-tree-board .tree-board {
@@ -2459,8 +2474,10 @@ button.suggest-chip {
   margin: 0;
   padding: 0.25rem;
   list-style: none;
-  background: var(--panel, #fff);
-  border: 1px solid var(--line, #ccc);
+  background: var(--bg-elevated);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   max-height: 16rem;
   overflow: auto;
 }
@@ -2583,8 +2600,10 @@ button.suggest-chip {
 .modal {
   width: min(32rem, calc(100% - 2rem));
   padding: 1rem;
-  background: var(--panel, #fff);
-  color: inherit;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  color: var(--text);
 }
 
 .check {
@@ -2609,6 +2628,33 @@ button.suggest-chip {
   flex-direction: column;
   gap: 0.5rem;
   min-height: 0;
+}
+
+.tree-stage {
+  display: flex;
+  flex: 1;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+.tree-stage > .tree-board,
+.tree-stage > .muted {
+  flex: 1;
+}
+
+.tree-stage > .side-panel {
+  margin-bottom: 0;
+  max-height: 100%;
+}
+
+.tree-related {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.tree-related p {
+  margin: 0;
 }
 
 .tree-toolbar {
@@ -2730,6 +2776,7 @@ button.suggest-chip {
 
 .tree-link.partner {
   stroke: var(--accent);
+  stroke-width: 2.25;
 }
 
 .tree-node {
@@ -2738,7 +2785,7 @@ button.suggest-chip {
   flex-direction: column;
   align-items: center;
   width: 168px;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, 0);
   gap: 0.15rem;
 }
 
@@ -2763,6 +2810,48 @@ button.suggest-chip {
 
 .tree-photo:hover:not(:disabled) {
   background: transparent;
+}
+
+.tree-photo.is-focus {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: var(--radius);
+}
+
+.tree-picker {
+  display: flex;
+  flex-direction: column;
+  width: min(42rem, calc(100% - 2rem));
+  max-height: min(36rem, 80vh);
+  padding: 1rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+}
+
+.tree-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.tree-picker-grid button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem;
+  background: transparent;
+  border: 0;
+  text-align: center;
+}
+
+.tree-picker-grid .face-crop,
+.tree-picker-grid .portrait {
+  width: 5.5rem;
+  height: 5.5rem;
 }
 
 .tree-name-row {
@@ -2847,12 +2936,22 @@ button.suggest-chip {
 }
 
 .tree-plus {
+  display: grid;
+  place-items: center;
   width: 1.7rem;
   height: 1.7rem;
   padding: 0;
   border-radius: 50%;
-  font-size: 1.15rem;
-  line-height: 1;
+  line-height: 0;
+}
+
+.tree-plus svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .tree-branch {
@@ -2908,12 +3007,20 @@ button.suggest-chip {
 
 .tree-zoom {
   position: absolute;
-  bottom: 0.6rem;
-  left: 0.6rem;
+  top: 0.6rem;
+  right: 0.6rem;
   z-index: 2;
   flex-direction: row;
   margin: 0;
   max-width: none;
+}
+
+.tree-zoom button {
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  font-size: 1.25rem;
+  line-height: 1;
 }
 
 .tree-calculator {

@@ -669,7 +669,14 @@ pub fn delete_album(
     thumbnails_dir: &Path,
     conn: &mut Connection,
     id: Uuid,
+    remove_pictures: bool,
 ) -> Result<u32> {
+    if !remove_pictures {
+        let _ = album(conn, id)?;
+        conn.execute("DELETE FROM album WHERE id = ?1", params![id.to_string()])?;
+        tracing::info!(%id, "album deleted, pictures kept");
+        return Ok(0);
+    }
     let pictures = album_picture_ids(conn, id)?;
     let removed = delete_pictures(root, thumbnails_dir, conn, &pictures)?;
     conn.execute("DELETE FROM album WHERE id = ?1", params![id.to_string()])?;

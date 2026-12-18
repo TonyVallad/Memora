@@ -47,6 +47,17 @@ settings-personal-hint = These settings only apply to your profile.
 settings-language = Language
 settings-language-system = System language
 settings-theme = Theme
+settings-tree-zoom = Tree zoom
+settings-tree-zoom-cursor = Toward the cursor
+settings-tree-zoom-center = From the center
+settings-tree-view = Family tree view
+settings-tree-depth = Generations on a profile
+settings-tree-depth-hint = How far the genealogy tree on a person's page reaches. Everyone follows the family as far as it is connected.
+settings-tab-general = General
+settings-tab-library = Library
+settings-tab-people = People
+settings-tab-tree = Family tree
+settings-tab-keywords = Keywords
 settings-theme-dark = Dark
 settings-theme-light = Light
 settings-open-tab = When an album or event opens
@@ -412,11 +423,23 @@ people-attention-alone = { $count ->
 people-attention-open = Review
 settings-faces = Faces
 settings-faces-threshold = How sure a suggestion must be
+settings-faces-threshold-tip = A higher number asks for a closer match before a face is suggested as someone already named.
+settings-faces-threshold-range = 0.1–0.95. Default 0.36.
 settings-faces-seed = Grouping seed
+settings-faces-seed-tip = Changing this number groups unnamed faces differently. The same number always gives the same groups.
+settings-faces-seed-range = 1 or higher. Default 1.
 settings-faces-margin = Space around a face
 settings-faces-margin-hint = 1 stays close to the face. A higher number shows more of the picture around it.
+settings-faces-margin-range = 1–3. Default 1.6.
 settings-faces-detect = Smallest face score to keep
-settings-faces-detect-hint = Lower finds more faces. The default is 0.8.
+settings-faces-detect-hint = Lower finds more faces.
+settings-faces-detect-range = 0.3–0.95. Default 0.8.
+settings-reset = Reset
+settings-open-tab-tip = The first tab shown when an album or an event opens.
+settings-tree-zoom-tip = The mouse wheel can zoom toward the pointer, or keep the middle of the tree still.
+settings-tree-view-tip = The view the Family tree page opens on.
+settings-me-tip = Relationships such as "your father" are calculated from this person.
+settings-metadata-writing-tip = Where dates, places, descriptions and keywords are written.
 settings-faces-hint = Faces are recognized on this computer. Nothing about them is sent anywhere.
 settings-faces-find = Find faces
 face-scan-running = Looking for faces ({ $processed } / { $total })
@@ -536,6 +559,23 @@ event-groups = Groups
 event-assign-hint = An event with no pictures is kept while it is assigned to someone or included in an album.
 event-delete = Delete
 delete-title = Delete pictures?
+delete-album-title = Delete this album?
+delete-event-title = Delete this event?
+delete-album-only = Delete the album only
+delete-album-pictures = Delete the album and its pictures
+delete-event-only = Delete the event only
+delete-event-pictures = Delete the event and its pictures
+delete-album-choice =
+    { $count ->
+        [one] This album holds { $count } picture.
+       *[other] This album holds { $count } pictures.
+    }
+delete-event-choice =
+    { $count ->
+        [one] This event holds { $count } picture.
+       *[other] This event holds { $count } pictures.
+    }
+delete-event-keep-note = Pictures that stay are put back in the folder for their own date.
 delete-confirm = Delete
 delete-pictures = { $count ->
     [one] { $count } picture will be removed from the library, with every version.
@@ -718,9 +758,11 @@ kin-noun-step-sibling = { $gender ->
    *[other] stepsibling
 }
 tree-hourglass = Hourglass
+tree-full = Full family
 tree-ancestors = Ancestors
 tree-descendants = Descendants
 tree-generations = Generations
+tree-generations-all = Everyone
 tree-zoom-in = Zoom in
 tree-zoom-out = Zoom out
 tree-add-menu = Add a relative
@@ -748,7 +790,10 @@ tree-union-year = Year of union
 tree-union-save = Save
 tree-add-save = Add
 tree-empty = No one is in the tree yet. Add a parent, partner, child or sibling, or name a face in a picture.
-tree-pick = Show
+tree-pick = Centered on
+tree-pick-hint = Choose the person this tree is built around. Search by given name, family name, or nickname.
+tree-pick-search = Given name, family name, or nickname
+tree-view-hint = Which relatives to include.
 tree-open = Open the full tree
 tree-collapse = Hide
 tree-expand = Show
