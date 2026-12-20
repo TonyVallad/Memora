@@ -207,8 +207,10 @@ pub fn run_import(
         }
     });
 
-    if !imported_pictures.is_empty() {
-        intake::record(conn, &imported_pictures)?;
+    if !imported_pictures.is_empty()
+        && let Some(batch_id) = intake::record(conn, &imported_pictures)?
+    {
+        crate::imported::remember_file_people(library.root, conn, batch_id)?;
     }
 
     progress.phase = if cancel.load(Ordering::Relaxed) {

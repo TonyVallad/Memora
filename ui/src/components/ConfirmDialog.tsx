@@ -64,7 +64,12 @@ export function ConfirmDialog({
         <h3>{title}</h3>
         <div className="modal-body">{body}</div>
         <div className="row">
-          <button type="button" className="primary" disabled={busy} onClick={onConfirm}>
+          <button
+            type="button"
+            className={alternateLabel && onAlternate ? "danger outline" : "danger"}
+            disabled={busy}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </button>
           {alternateLabel && onAlternate && (

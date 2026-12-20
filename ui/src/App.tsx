@@ -94,6 +94,8 @@ function Screen({ status, fatal, activeProfile, onStatus, refresh }: ScreenProps
       <ProfilePicker
         profiles={status.profiles}
         lastProfileId={status.lastProfileId}
+        meByProfile={status.meByProfile ?? {}}
+        thumbnailsDir={status.thumbnailsDir}
         onChanged={refresh}
       />
     );
@@ -102,6 +104,8 @@ function Screen({ status, fatal, activeProfile, onStatus, refresh }: ScreenProps
     <MainLayout
       profile={activeProfile}
       profiles={status.profiles}
+      meByProfile={status.meByProfile ?? {}}
+      thumbnailsDir={status.thumbnailsDir}
       libraryPath={library.path}
       onChanged={refresh}
     />

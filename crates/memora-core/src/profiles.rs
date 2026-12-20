@@ -142,15 +142,31 @@ pub struct UserProfile {
     pub tree_zoom: String,
     /// The view the Family tree page opens on: full, hourglass, ancestors, or descendants.
     pub tree_mode: String,
+    /// The view a person's genealogy tree tab opens on.
+    pub profile_tree_mode: String,
     /// How many generations a person's genealogy tree shows. Zero means everyone connected.
     pub tree_depth: i64,
+    /// Tab shown when a person's profile opens.
+    pub profile_tab: String,
+    /// Whether siblings on the tree are shown oldest first or youngest first.
+    pub sibling_order: String,
+    /// How many generations the Family tree page opens with. Zero means everyone connected.
+    pub family_tree_depth: i64,
+    /// Show spouses of people on the Family tree (Show panel default).
+    pub tree_show_partners: bool,
+    /// Show the centered person's partner's natal family (Show panel default).
+    pub tree_show_partner_family: bool,
+    /// Show date and resolution on the picture in the viewer.
+    pub viewer_show_hud: bool,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
 }
 
 const SELECT_COLUMNS: &str =
     "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height,
-     card_size, people_card_size, picture_size, collection_tab, tree_zoom, tree_mode, tree_depth";
+     card_size, people_card_size, picture_size, collection_tab, tree_zoom, tree_mode,
+     profile_tree_mode, tree_depth, profile_tab, sibling_order, family_tree_depth,
+     tree_show_partners, tree_show_partner_family, viewer_show_hud";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -196,7 +212,14 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         collection_tab: "gallery".to_owned(),
         tree_zoom: "cursor".to_owned(),
         tree_mode: "full".to_owned(),
+        profile_tree_mode: "hourglass".to_owned(),
         tree_depth: 2,
+        profile_tab: "gallery".to_owned(),
+        sibling_order: "oldest".to_owned(),
+        family_tree_depth: 3,
+        tree_show_partners: true,
+        tree_show_partner_family: false,
+        viewer_show_hud: true,
         created_at: now_unix(),
         last_used_at: None,
     };
@@ -306,6 +329,14 @@ pub fn set_preview_size(conn: &Connection, id: Uuid, kind: &str, size: i64) -> R
 }
 
 const COLLECTION_TABS: &[&str] = &["gallery", "timeline", "map", "people"];
+const PROFILE_TABS: &[&str] = &[
+    "gallery",
+    "map",
+    "timeline",
+    "information",
+    "tree",
+    "people",
+];
 
 pub fn set_collection_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<UserProfile> {
     if !COLLECTION_TABS.contains(&tab) {
@@ -317,6 +348,19 @@ pub fn set_collection_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<User
     )?;
     ensure_found(changed, id)?;
     tracing::info!(%id, tab, "collection tab saved");
+    get(conn, id)
+}
+
+pub fn set_profile_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<UserProfile> {
+    if !PROFILE_TABS.contains(&tab) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET profile_tab = ?1 WHERE id = ?2",
+        params![tab, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, tab, "profile tab saved");
     get(conn, id)
 }
 
@@ -350,6 +394,19 @@ pub fn set_tree_mode(conn: &Connection, id: Uuid, mode: &str) -> Result<UserProf
     get(conn, id)
 }
 
+pub fn set_profile_tree_mode(conn: &Connection, id: Uuid, mode: &str) -> Result<UserProfile> {
+    if !TREE_MODES.contains(&mode) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET profile_tree_mode = ?1 WHERE id = ?2",
+        params![mode, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, mode, "profile tree mode saved");
+    get(conn, id)
+}
+
 const TREE_DEPTHS: &[i64] = &[0, 1, 2, 3, 4, 5, 6, 8];
 
 pub fn set_tree_depth(conn: &Connection, id: Uuid, depth: i64) -> Result<UserProfile> {
@@ -362,6 +419,68 @@ pub fn set_tree_depth(conn: &Connection, id: Uuid, depth: i64) -> Result<UserPro
     )?;
     ensure_found(changed, id)?;
     tracing::info!(%id, depth, "tree depth saved");
+    get(conn, id)
+}
+
+const SIBLING_ORDERS: &[&str] = &["oldest", "youngest"];
+
+pub fn set_sibling_order(conn: &Connection, id: Uuid, order: &str) -> Result<UserProfile> {
+    if !SIBLING_ORDERS.contains(&order) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET sibling_order = ?1 WHERE id = ?2",
+        params![order, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, order, "sibling order saved");
+    get(conn, id)
+}
+
+pub fn set_family_tree_depth(conn: &Connection, id: Uuid, depth: i64) -> Result<UserProfile> {
+    if !TREE_DEPTHS.contains(&depth) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET family_tree_depth = ?1 WHERE id = ?2",
+        params![depth, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, depth, "family tree depth saved");
+    get(conn, id)
+}
+
+pub fn set_tree_show_partners(conn: &Connection, id: Uuid, show: bool) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET tree_show_partners = ?1 WHERE id = ?2",
+        params![i64::from(show), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, show, "tree show partners saved");
+    get(conn, id)
+}
+
+pub fn set_tree_show_partner_family(
+    conn: &Connection,
+    id: Uuid,
+    show: bool,
+) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET tree_show_partner_family = ?1 WHERE id = ?2",
+        params![i64::from(show), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, show, "tree show partner family saved");
+    get(conn, id)
+}
+
+pub fn set_viewer_show_hud(conn: &Connection, id: Uuid, show: bool) -> Result<UserProfile> {
+    let changed = conn.execute(
+        "UPDATE user_profile SET viewer_show_hud = ?1 WHERE id = ?2",
+        params![i64::from(show), id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, show, "viewer show hud saved");
     get(conn, id)
 }
 
@@ -432,7 +551,14 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let collection_tab: String = row.get(11)?;
     let tree_zoom: String = row.get(12)?;
     let tree_mode: String = row.get(13)?;
-    let tree_depth: i64 = row.get(14)?;
+    let profile_tree_mode: String = row.get(14)?;
+    let tree_depth: i64 = row.get(15)?;
+    let profile_tab: String = row.get(16)?;
+    let sibling_order: String = row.get(17)?;
+    let family_tree_depth: i64 = row.get(18)?;
+    let tree_show_partners: i64 = row.get(19)?;
+    let tree_show_partner_family: i64 = row.get(20)?;
+    let viewer_show_hud: i64 = row.get(21)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -460,11 +586,34 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
         } else {
             "full".to_owned()
         },
+        profile_tree_mode: if TREE_MODES.contains(&profile_tree_mode.as_str()) {
+            profile_tree_mode
+        } else {
+            "hourglass".to_owned()
+        },
         tree_depth: if TREE_DEPTHS.contains(&tree_depth) {
             tree_depth
         } else {
             2
         },
+        profile_tab: if PROFILE_TABS.contains(&profile_tab.as_str()) {
+            profile_tab
+        } else {
+            "gallery".to_owned()
+        },
+        sibling_order: if SIBLING_ORDERS.contains(&sibling_order.as_str()) {
+            sibling_order
+        } else {
+            "oldest".to_owned()
+        },
+        family_tree_depth: if TREE_DEPTHS.contains(&family_tree_depth) {
+            family_tree_depth
+        } else {
+            3
+        },
+        tree_show_partners: tree_show_partners != 0,
+        tree_show_partner_family: tree_show_partner_family != 0,
+        viewer_show_hud: viewer_show_hud != 0,
         created_at: row.get(4)?,
         last_used_at: row.get(5)?,
     })
@@ -502,7 +651,14 @@ mod tests {
         assert_eq!(profile.collection_tab, "gallery");
         assert_eq!(profile.tree_zoom, "cursor");
         assert_eq!(profile.tree_mode, "full");
+        assert_eq!(profile.profile_tree_mode, "hourglass");
         assert_eq!(profile.tree_depth, 2);
+        assert_eq!(profile.profile_tab, "gallery");
+        assert_eq!(profile.sibling_order, "oldest");
+        assert_eq!(profile.family_tree_depth, 3);
+        assert!(profile.tree_show_partners);
+        assert!(!profile.tree_show_partner_family);
+        assert!(profile.viewer_show_hud);
         assert_eq!(profile.language, None);
         assert_eq!(get(&conn, profile.id).unwrap(), profile);
         let updated = set_collection_tab(&conn, profile.id, "people").unwrap();
@@ -514,9 +670,27 @@ mod tests {
         let viewed = set_tree_mode(&conn, profile.id, "hourglass").unwrap();
         assert_eq!(viewed.tree_mode, "hourglass");
         assert!(set_tree_mode(&conn, profile.id, "cropped").is_err());
+        let profile_view = set_profile_tree_mode(&conn, profile.id, "ancestors").unwrap();
+        assert_eq!(profile_view.profile_tree_mode, "ancestors");
+        assert!(set_profile_tree_mode(&conn, profile.id, "cropped").is_err());
         let deeper = set_tree_depth(&conn, profile.id, 0).unwrap();
         assert_eq!(deeper.tree_depth, 0);
         assert!(set_tree_depth(&conn, profile.id, 7).is_err());
+        let opened = set_profile_tab(&conn, profile.id, "tree").unwrap();
+        assert_eq!(opened.profile_tab, "tree");
+        assert!(set_profile_tab(&conn, profile.id, "grid").is_err());
+        let ordered = set_sibling_order(&conn, profile.id, "youngest").unwrap();
+        assert_eq!(ordered.sibling_order, "youngest");
+        assert!(set_sibling_order(&conn, profile.id, "middle").is_err());
+        let page_depth = set_family_tree_depth(&conn, profile.id, 5).unwrap();
+        assert_eq!(page_depth.family_tree_depth, 5);
+        assert!(set_family_tree_depth(&conn, profile.id, 7).is_err());
+        let hide_partners = set_tree_show_partners(&conn, profile.id, false).unwrap();
+        assert!(!hide_partners.tree_show_partners);
+        let partner_family = set_tree_show_partner_family(&conn, profile.id, true).unwrap();
+        assert!(partner_family.tree_show_partner_family);
+        let hud = set_viewer_show_hud(&conn, profile.id, false).unwrap();
+        assert!(!hud.viewer_show_hud);
     }
 
     #[test]

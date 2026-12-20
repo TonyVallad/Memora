@@ -319,6 +319,43 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE user_profile ADD COLUMN tree_mode TEXT NOT NULL DEFAULT 'full';",
     // 19: how many generations a person's genealogy tree shows. Zero means everyone connected.
     "ALTER TABLE user_profile ADD COLUMN tree_depth INTEGER NOT NULL DEFAULT 2;",
+    // 20: names already written in imported files, until the user adds or merges each person.
+    "CREATE TABLE imported_name (
+        id         TEXT PRIMARY KEY NOT NULL,
+        batch_id   TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+        raw_name   TEXT NOT NULL,
+        person_id  TEXT REFERENCES person(id) ON DELETE SET NULL,
+        resolved   INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE UNIQUE INDEX imported_name_key ON imported_name(batch_id, raw_name);
+    CREATE TABLE imported_name_picture (
+        name_id    TEXT NOT NULL REFERENCES imported_name(id) ON DELETE CASCADE,
+        picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+        PRIMARY KEY (name_id, picture_id)
+    );
+    CREATE TABLE imported_region (
+        id       TEXT PRIMARY KEY NOT NULL,
+        name_id  TEXT NOT NULL REFERENCES imported_name(id) ON DELETE CASCADE,
+        version_id TEXT NOT NULL REFERENCES version(id) ON DELETE CASCADE,
+        x        REAL NOT NULL,
+        y        REAL NOT NULL,
+        width    REAL NOT NULL,
+        height   REAL NOT NULL,
+        face_id  TEXT REFERENCES face(id) ON DELETE SET NULL
+    );",
+    // 21: which tab a person's profile opens on.
+    "ALTER TABLE user_profile ADD COLUMN profile_tab TEXT NOT NULL DEFAULT 'gallery';",
+    // 22: sibling order on the family tree. `oldest` or `youngest` first.
+    "ALTER TABLE user_profile ADD COLUMN sibling_order TEXT NOT NULL DEFAULT 'oldest';",
+    // 23: Family tree page depth and Show panel defaults.
+    "ALTER TABLE user_profile ADD COLUMN family_tree_depth INTEGER NOT NULL DEFAULT 3;
+     ALTER TABLE user_profile ADD COLUMN tree_show_partners INTEGER NOT NULL DEFAULT 1;
+     ALTER TABLE user_profile ADD COLUMN tree_show_partner_family INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE user_profile ADD COLUMN tree_show_relatives_partners INTEGER NOT NULL DEFAULT 0;",
+    // 24: default view for a person's genealogy tree tab.
+    "ALTER TABLE user_profile ADD COLUMN profile_tree_mode TEXT NOT NULL DEFAULT 'hourglass';",
+    // 25: show date and resolution on the picture in the viewer (H toggles).
+    "ALTER TABLE user_profile ADD COLUMN viewer_show_hud INTEGER NOT NULL DEFAULT 1;",
 ];
 
 pub fn schema_version() -> u32 {

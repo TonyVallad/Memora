@@ -5,8 +5,10 @@ export type Language = (typeof LANGUAGES)[number];
 export type Theme = "light" | "dark";
 export type MapStyle = "map" | "satellite" | "dark" | "grey";
 export type CollectionTab = "gallery" | "timeline" | "map" | "people";
+export type ProfileTab = "gallery" | "map" | "timeline" | "information" | "tree" | "people";
 export type TreeZoom = "cursor" | "center";
 export type TreeView = "full" | "hourglass" | "ancestors" | "descendants";
+export type SiblingOrder = "oldest" | "youngest";
 
 /** Must match `MAX_NAME_LEN` in `memora-core/src/profiles.rs`. */
 export const MAX_PROFILE_NAME_LEN = 50;
@@ -28,12 +30,26 @@ export interface UserProfile {
   pictureSize: number;
   /** Tab shown when an album or an event opens. */
   collectionTab: CollectionTab;
+  /** Tab shown when a person's profile opens. */
+  profileTab: ProfileTab;
   /** `cursor` zooms the tree toward the pointer. `center` zooms the middle. */
   treeZoom: TreeZoom;
   /** The view the Family tree page opens on. */
   treeMode: TreeView;
+  /** The view a person's genealogy tree tab opens on. */
+  profileTreeMode: TreeView;
   /** How many generations a person's genealogy tree shows. Zero means everyone. */
   treeDepth: number;
+  /** Whether siblings on the tree are shown oldest first or youngest first. */
+  siblingOrder: SiblingOrder;
+  /** How many generations the Family tree page opens with. Zero means everyone. */
+  familyTreeDepth: number;
+  /** Show panel default: family members' partners. */
+  treeShowPartners: boolean;
+  /** Show panel default: partner's family. */
+  treeShowPartnerFamily: boolean;
+  /** Show date and resolution on the picture in the viewer. */
+  viewerShowHud: boolean;
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -56,6 +72,10 @@ export interface AppStatus {
   profiles: UserProfile[];
   lastProfileId: string | null;
   activeProfileId: string | null;
+  /** Person marked as "me" for each profile that has one, keyed by profile id. */
+  meByProfile: Record<string, PersonSummary>;
+  /** Library thumbnails folder when the library is open. */
+  thumbnailsDir: string | null;
 }
 
 export type CommandError =
@@ -271,6 +291,34 @@ export interface ImportSuggestion {
   mainEventId: string | null;
 }
 
+export interface NameOrder {
+  given: string;
+  family: string;
+}
+
+export interface NameMatch {
+  id: string;
+  displayName: string;
+  givenName: string | null;
+  familyName: string | null;
+}
+
+export interface ImportedName {
+  id: string;
+  rawName: string;
+  pictures: number;
+  orders: NameOrder[];
+  matches: NameMatch[];
+}
+
+export interface NameChoice {
+  id: string;
+  personId: string | null;
+  givenName: string | null;
+  familyName: string | null;
+  displayName: string;
+}
+
 export interface ImportEventOption {
   id: string;
   label: string | null;
@@ -279,7 +327,7 @@ export interface ImportEventOption {
 
 export interface ImportReview {
   batchId: string;
-  phase: "versions" | "organize" | "suggest" | "tag" | "recap";
+  phase: "versions" | "organize" | "people" | "suggest" | "tag" | "recap";
   suggestions: ImportSuggestion[];
   loose: string[];
   pictures: PictureThumb[];
@@ -634,6 +682,7 @@ export interface TreePerson {
   birth: PartialDate | null;
   death: PartialDate | null;
   avatar: FaceBox | null;
+  pictureCount: number;
   kinship: Kinship | null;
 }
 
@@ -759,8 +808,10 @@ export const api = {
   assignImport: (request: AssignRequest) => invoke<void>("assign_import", { request }),
   skipImportSuggestion: (suggestionId: string) =>
     invoke<void>("skip_import_suggestion", { suggestionId }),
-  setImportPhase: (batchId: string, phase: "versions" | "organize" | "suggest" | "tag" | "recap") =>
-    invoke<void>("set_import_phase", { batchId, phase }),
+  setImportPhase: (
+    batchId: string,
+    phase: "versions" | "organize" | "people" | "suggest" | "tag" | "recap",
+  ) => invoke<void>("set_import_phase", { batchId, phase }),
   dismissImportReview: (batchId: string) => invoke<void>("dismiss_import_review", { batchId }),
   importFaces: (batchId: string) =>
     invoke<{ thumbnailsDir: string; faces: FaceView[]; confirmed: number }>("import_faces", {
@@ -789,9 +840,23 @@ export const api = {
     invoke<UserProfile>("set_profile_map_strip_height", { id, height }),
   setCollectionTab: (id: string, tab: CollectionTab) =>
     invoke<UserProfile>("set_collection_tab", { id, tab }),
+  setProfileTab: (id: string, tab: ProfileTab) =>
+    invoke<UserProfile>("set_profile_tab", { id, tab }),
   setTreeZoom: (id: string, zoom: TreeZoom) => invoke<UserProfile>("set_tree_zoom", { id, zoom }),
   setTreeMode: (id: string, mode: TreeView) => invoke<UserProfile>("set_tree_mode", { id, mode }),
+  setProfileTreeMode: (id: string, mode: TreeView) =>
+    invoke<UserProfile>("set_profile_tree_mode", { id, mode }),
   setTreeDepth: (id: string, depth: number) => invoke<UserProfile>("set_tree_depth", { id, depth }),
+  setSiblingOrder: (id: string, order: SiblingOrder) =>
+    invoke<UserProfile>("set_sibling_order", { id, order }),
+  setFamilyTreeDepth: (id: string, depth: number) =>
+    invoke<UserProfile>("set_family_tree_depth", { id, depth }),
+  setTreeShowPartners: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_tree_show_partners", { id, show }),
+  setTreeShowPartnerFamily: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_tree_show_partner_family", { id, show }),
+  setViewerShowHud: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_viewer_show_hud", { id, show }),
   setPreviewSize: (id: string, kind: "cards" | "people" | "pictures", size: number) =>
     invoke<UserProfile>("set_preview_size", { id, kind, size }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
@@ -828,6 +893,9 @@ export const api = {
     invoke<VersionInfo>("link_near_duplicate", {
       request: { pictureId, otherId, kind, name, makePrimary },
     }),
+  importedNames: (batchId: string) => invoke<ImportedName[]>("imported_names", { batchId }),
+  resolveImportedName: (choice: NameChoice) => invoke<void>("resolve_imported_name", { choice }),
+  skipImportedName: (id: string) => invoke<void>("skip_imported_name", { id }),
   startFaceMatch: () => invoke<void>("start_face_match"),
   setPrimaryVersion: (versionId: string) => invoke<void>("set_primary_version", { versionId }),
   removeVersion: (versionId: string) => invoke<void>("remove_version", { versionId }),
@@ -842,6 +910,7 @@ export const api = {
   setProfileFace: (personId: string, faceId: string | null) =>
     invoke<void>("set_profile_face", { personId, faceId }),
   getMe: (profileId: string) => invoke<string | null>("get_me", { profileId }),
+  getMeSummary: (profileId: string) => invoke<PersonSummary | null>("get_me_summary", { profileId }),
   setMe: (profileId: string, personId: string | null) =>
     invoke<void>("set_me", { profileId, personId }),
   pictureFaces: (pictureId: string) => invoke<FaceView[]>("picture_faces", { pictureId }),
@@ -937,8 +1006,22 @@ export const api = {
     invoke<RelationshipView[]>("relationships_of", { personId }),
   kinshipBetween: (fromId: string, toId: string) =>
     invoke<KinshipReport>("kinship_between", { fromId, toId }),
-  familyTree: (focusId: string, mode: TreeMode, depth: number) =>
-    invoke<FamilyTree>("family_tree", { focusId, mode, depth }),
+  familyTree: (
+    focusId: string,
+    mode: TreeMode,
+    depth: number,
+    options: {
+      partnerOfCenter?: boolean;
+      showPartners?: boolean;
+    } = {},
+  ) =>
+    invoke<FamilyTree>("family_tree", {
+      focusId,
+      mode,
+      depth,
+      partnerOfCenter: options.partnerOfCenter ?? false,
+      showPartners: options.showPartners ?? true,
+    }),
   pictureFamily: (pictureId: string) => invoke<FamilyTree>("picture_family", { pictureId }),
   lifeMarkers: (personId: string) => invoke<LifeMarker[]>("life_markers", { personId }),
   listResidences: (personId: string) => invoke<Residence[]>("list_residences", { personId }),

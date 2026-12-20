@@ -1,21 +1,32 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type CollectionTab, type MapStyle, type UserProfile, type ViewMode } from "../api";
+import {
+  api,
+  type CollectionTab,
+  type MapStyle,
+  type PersonSummary,
+  type ProfileTab,
+  type UserProfile,
+  type ViewMode,
+} from "../api";
 import { useT } from "../i18n";
 import { ImportProvider, useImport } from "../import/ImportProvider";
 import { PreviewSizeProvider } from "../previewSize";
 import { useAction } from "../useAction";
 import { ActivityBar } from "./ActivityBar";
 import { dismissPreviews } from "./FaceCrop";
-import { Avatar } from "./Avatar";
 import { AlbumsSection } from "./AlbumsSection";
 import { GallerySection } from "./GallerySection";
 import { MapView } from "./MapSection";
 import { HomeSection } from "./HomeSection";
 import { EventsSection } from "./EventsSection";
 import { ImportSection } from "./ImportSection";
+import { NavIcon } from "./NavIcon";
 import { PeopleSection } from "./PeopleSection";
+import { PersonName } from "./PersonName";
+import { PersonPicker } from "./PersonPicker";
+import { ProfileAvatar } from "./ProfileAvatar";
 import {
   addChip,
   chipFromSuggestion,
@@ -50,6 +61,8 @@ function navClass(id: (typeof SECTIONS)[number], section: Section): string {
 interface Props {
   profile: UserProfile;
   profiles: UserProfile[];
+  meByProfile: Record<string, PersonSummary>;
+  thumbnailsDir: string | null;
   libraryPath: string;
   onChanged: () => Promise<void>;
 }
@@ -100,17 +113,34 @@ function useDropImport(
   return dragging;
 }
 
-function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
+function Shell({
+  profile,
+  profiles,
+  meByProfile,
+  thumbnailsDir,
+  libraryPath,
+  onChanged,
+}: Props) {
+  const meFromStatus = meByProfile[profile.id] ?? null;
   const t = useT();
   const [section, setSection] = useState<Section>("home");
   const [personId, setPersonId] = useState<string | null>(null);
   const [personFromPicture, setPersonFromPicture] = useState<string | null>(null);
   const [reopenPictureId, setReopenPictureId] = useState<string | null>(null);
-  const [returnPersonId, setReturnPersonId] = useState<string | null>(null);
   const [peopleNav, setPeopleNav] = useState(0);
   const [eventsNav, setEventsNav] = useState(0);
   const [albumsNav, setAlbumsNav] = useState(0);
   const [treeFocus, setTreeFocus] = useState<string | null>(null);
+  const [liveMe, setLiveMe] = useState<PersonSummary | null | undefined>(undefined);
+  const [pickingMe, setPickingMe] = useState(false);
+  const [mePeople, setMePeople] = useState<PersonSummary[]>([]);
+  const [meThumbs, setMeThumbs] = useState(thumbnailsDir ?? "");
+  const [seenProfile, setSeenProfile] = useState(profile.id);
+  if (seenProfile !== profile.id) {
+    setSeenProfile(profile.id);
+    setLiveMe(undefined);
+    setPickingMe(false);
+  }
   const leaveGuard = useRef<((go: () => void) => void) | null>(null);
   const registerLeaveGuard = useCallback((guard: ((go: () => void) => void) | null) => {
     leaveGuard.current = guard;
@@ -125,6 +155,18 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const [chips, setChips] = useState<SearchChip[]>([]);
   const [searchMode, setSearchMode] = useState<ViewMode>("grid");
   const openTab = collectionTabOf(profile.collectionTab);
+  const { progress, libraryVersion } = useImport();
+  const meKey = meFromStatus?.id ?? "";
+  useEffect(() => {
+    let cancelled = false;
+    void api.getMeSummary(profile.id).then((person) => {
+      if (!cancelled) setLiveMe(person);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile.id, libraryVersion, meKey]);
+  const mePerson = liveMe !== undefined ? liveMe : meFromStatus;
   useEffect(() => {
     dismissPreviews();
   }, [section, eventsNav, albumsNav, peopleNav]);
@@ -176,7 +218,6 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
       }
     });
   };
-  const { progress } = useImport();
   const showImport = useCallback(() => navigate(() => setSection("import")), [navigate]);
   const versionDropRef = useRef<((path: string) => void) | null>(null);
   const registerVersionDrop = useCallback((handler: ((path: string) => void) | null) => {
@@ -187,10 +228,32 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
   const showPeopleList = () => {
     setPersonId(null);
     setPersonFromPicture(null);
-    setReturnPersonId(null);
     setPeopleNav((current) => current + 1);
     setSection("people");
   };
+  const openMeProfile = () => {
+    if (!mePerson) return;
+    navigate(() => {
+      setPersonFromPicture(null);
+      setPersonId(mePerson.id);
+      setSection("people");
+    });
+  };
+  const openSetMe = () => {
+    void api.listPeople().then((listed) => {
+      setMePeople(listed.items);
+      setMeThumbs(listed.thumbnailsDir);
+      setPickingMe(true);
+    });
+  };
+
+  const saveMe = (id: string) =>
+    void run(async () => {
+      await api.setMe(profile.id, id);
+      setPickingMe(false);
+      setLiveMe(undefined);
+      await onChanged();
+    });
 
   const switchProfile = () =>
     run(async () => {
@@ -246,7 +309,6 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             registerVersionDrop={registerVersionDrop}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
-              setReturnPersonId(null);
               setPersonId(id);
               setSection("people");
             }}
@@ -282,14 +344,7 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             onStripHeight={resizeStrip}
             registerVersionDrop={registerVersionDrop}
             reopenPictureId={reopenPictureId}
-            onReopenHandled={() => {
-              setReopenPictureId(null);
-              if (!returnPersonId) return;
-              const id = returnPersonId;
-              setReturnPersonId(null);
-              setPersonId(id);
-              setSection("people");
-            }}
+            onReopenHandled={() => setReopenPictureId(null)}
             onOpenPerson={(id, pictureId) => {
               setPersonFromPicture(pictureId);
               setPersonId(id);
@@ -309,7 +364,6 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             registerVersionDrop={registerVersionDrop}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
-              setReturnPersonId(null);
               setPersonId(id);
               setSection("people");
             }}
@@ -338,12 +392,9 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             }}
             cursorZoom={profile.treeZoom !== "center"}
             treeDepth={profile.treeDepth ?? 2}
-            onOpenPicture={(pictureId) => {
-              if (!personId) return;
-              setReturnPersonId(personId);
-              setReopenPictureId(pictureId);
-              setSection("gallery");
-            }}
+            profileTreeMode={profile.profileTreeMode ?? "hourglass"}
+            siblingOrder={profile.siblingOrder ?? "oldest"}
+            profileTab={profileTabOf(profile.profileTab)}
             registerLeaveGuard={registerLeaveGuard}
             onClose={() => {
               if (personFromPicture) {
@@ -365,9 +416,12 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             focusId={treeFocus}
             cursorZoom={profile.treeZoom !== "center"}
             defaultMode={profile.treeMode ?? "full"}
+            defaultDepth={profile.familyTreeDepth ?? 3}
+            defaultShowPartners={profile.treeShowPartners ?? true}
+            defaultPartnerOfCenter={profile.treeShowPartnerFamily ?? false}
+            siblingOrder={profile.siblingOrder ?? "oldest"}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
-              setReturnPersonId(null);
               setPersonId(id);
               setSection("people");
             }}
@@ -380,7 +434,6 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
             registerVersionDrop={registerVersionDrop}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
-              setReturnPersonId(null);
               setPersonId(id);
               setSection("people");
             }}
@@ -391,6 +444,8 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
           <SettingsSection
             profile={profile}
             profiles={profiles}
+            meByProfile={meByProfile}
+            thumbnailsDir={thumbnailsDir}
             libraryPath={libraryPath}
             onChanged={onChanged}
           />
@@ -425,21 +480,59 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
                   }
                   if (id === "events") setEventsNav((current) => current + 1);
                   if (id === "albums") setAlbumsNav((current) => current + 1);
-                  setReturnPersonId(null);
                   setSection(id);
                 })
               }
             >
-              {t(`nav-${id}`)}
+              <NavIcon id={id} />
+              <span>{t(`nav-${id}`)}</span>
             </button>
           ))}
           {progress && (
             <button className="nav-item import-indicator" onClick={showImport}>
-              {t("import-running-indicator", {
-                processed: progress.processed,
-                total: progress.total,
-              })}
+              <NavIcon id="import" />
+              <span>
+                {t("import-running-indicator", {
+                  processed: progress.processed,
+                  total: progress.total,
+                })}
+              </span>
             </button>
+          )}
+          {mePerson ? (
+            <button type="button" className="sidebar-me" onClick={openMeProfile}>
+              <ProfileAvatar
+                name={profile.name}
+                avatar={mePerson.avatar}
+                thumbnailsDir={thumbnailsDir ?? ""}
+                size={40}
+              />
+              <span className="sidebar-me-text">
+                <span className="sidebar-me-name">
+                  <PersonName person={mePerson} />
+                </span>
+                <span className="muted">
+                  {t("picture-count", { count: mePerson.pictureCount })}
+                </span>
+              </span>
+            </button>
+          ) : (
+            <button type="button" className="sidebar-me sidebar-me-cue" onClick={openSetMe}>
+              <ProfileAvatar name={profile.name} size={40} />
+              <span className="sidebar-me-text">
+                <span className="sidebar-me-name">{t("sidebar-me-set")}</span>
+                <span className="muted">{t("sidebar-me-set-hint")}</span>
+              </span>
+            </button>
+          )}
+          {pickingMe && (
+            <PersonPicker
+              people={mePeople}
+              thumbnailsDir={meThumbs || thumbnailsDir || ""}
+              label={t("sidebar-me-set")}
+              onClose={() => setPickingMe(false)}
+              onPick={saveMe}
+            />
           )}
         </nav>
 
@@ -456,7 +549,12 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
               disabled={busy}
               title={t("profile-switch")}
             >
-              <Avatar name={profile.name} size={22} />
+              <ProfileAvatar
+                name={profile.name}
+                avatar={mePerson?.avatar ?? null}
+                thumbnailsDir={thumbnailsDir ?? ""}
+                size={22}
+              />
               <span>{profile.name}</span>
             </button>
           </header>
@@ -486,5 +584,18 @@ function Shell({ profile, profiles, libraryPath, onChanged }: Props) {
 
 function collectionTabOf(tab: string | undefined): CollectionTab {
   if (tab === "timeline" || tab === "map" || tab === "people") return tab;
+  return "gallery";
+}
+
+function profileTabOf(tab: string | undefined): ProfileTab {
+  if (
+    tab === "map" ||
+    tab === "timeline" ||
+    tab === "information" ||
+    tab === "tree" ||
+    tab === "people"
+  ) {
+    return tab;
+  }
   return "gallery";
 }

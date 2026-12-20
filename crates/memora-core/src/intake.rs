@@ -317,7 +317,10 @@ pub fn skip(conn: &Connection, suggestion_id: Uuid) -> Result<()> {
 }
 
 pub fn set_phase(conn: &Connection, batch_id: Uuid, phase: &str) -> Result<()> {
-    if !matches!(phase, "versions" | "organize" | "suggest" | "tag" | "recap") {
+    if !matches!(
+        phase,
+        "versions" | "organize" | "people" | "suggest" | "tag" | "recap"
+    ) {
         return Err(CoreError::ImportChoice);
     }
     let updated = conn.execute(

@@ -4,6 +4,7 @@ import {
   api,
   type AlbumSummary,
   type DeletePreview,
+  type FaceBox,
   type FaceView,
   type MapStyle,
   type PictureThumb,
@@ -221,6 +222,7 @@ export function CollectionView({
           </button>
           <button
             type="button"
+            className="danger"
             disabled={busy || selected.length === 0}
             onClick={() =>
               void run(async () =>
@@ -497,6 +499,10 @@ function CollectionPeople({
   const [untagged, setUntagged] = useState<FaceView[] | null>(null);
   const [reload, setReload] = useState(0);
   const [focus, setFocus] = useState<string | null>(null);
+  const [marks, setMarks] = useState<{
+    personId: string;
+    boxes: Record<string, FaceBox>;
+  } | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -510,6 +516,25 @@ function CollectionPeople({
       live = false;
     };
   }, [eventId, albumId, libraryVersion, reload]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const personId = focus;
+    let live = true;
+    api.personPictures(personId).then(
+      (view) => {
+        if (!live) return;
+        setMarks({
+          personId,
+          boxes: Object.fromEntries(view.items.map((face) => [face.pictureId, face])),
+        });
+      },
+      (error: unknown) => console.error("[faces]", error),
+    );
+    return () => {
+      live = false;
+    };
+  }, [focus]);
 
   if (untagged === null && tagged.length === 0) {
     return <p className="muted">{t("loading")}</p>;
@@ -530,31 +555,34 @@ function CollectionPeople({
           />
         </div>
         <div className="recent-grid sized" style={thumbStyle(pictures)}>
-          {shots.map((hit) => (
-            <button
-              key={hit.id}
-              type="button"
-              className="tile"
-              onClick={() => onOpenPicture(hit.id)}
-            >
-              {hit.hasThumbnail ? (
-                <PictureHover
-                  pictureId={hit.id}
-                  thumbnailsDir={thumbnailsDir}
-                  x={0}
-                  y={0}
-                  width={0}
-                  height={0}
-                  mark={false}
-                  names={pictureNames(hit, names, showNames)}
-                >
+          {shots.map((hit) => {
+            const face = marks?.personId === focused.id ? marks.boxes[hit.id] : undefined;
+            return (
+              <button
+                key={hit.id}
+                type="button"
+                className="tile"
+                onClick={() => onOpenPicture(hit.id)}
+              >
+                {hit.hasThumbnail ? (
+                  <PictureHover
+                    pictureId={hit.id}
+                    thumbnailsDir={thumbnailsDir}
+                    x={face?.x ?? 0}
+                    y={face?.y ?? 0}
+                    width={face?.width ?? 0}
+                    height={face?.height ?? 0}
+                    mark={face != null}
+                    names={pictureNames(hit, names, showNames)}
+                  >
+                    <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
+                  </PictureHover>
+                ) : (
                   <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
-                </PictureHover>
-              ) : (
-                <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
-              )}
-            </button>
-          ))}
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
     );
@@ -616,7 +644,12 @@ function peopleIn(
 ): { id: string; name: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const hit of hits) {
-    for (const id of hit.people) counts.set(id, (counts.get(id) ?? 0) + 1);
+    const seen = new Set<string>();
+    for (const id of hit.people) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
   }
   return [...counts]
     .map(([id, count]) => ({ id, name: names[id] ?? id, count }))

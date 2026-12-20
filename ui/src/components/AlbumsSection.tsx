@@ -352,6 +352,7 @@ function AlbumSettings({
       <AlbumPlace album={album} onChanged={onChanged} />
       <button
         type="button"
+        className="danger"
         disabled={busy}
         onClick={() =>
           void run(async () => setPreview(await api.previewDelete({ kind: "album", id: album.id })))

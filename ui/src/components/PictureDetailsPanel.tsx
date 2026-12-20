@@ -113,7 +113,7 @@ function PictureInfo({ details, onEdit }: { details: PictureDetails; onEdit: () 
             <ul className="file-list">
               {details.versions.map((v) => (
                 <li key={v.id}>
-                  {t(`version-kind-${v.kind}`)}
+                  {v.notes?.trim() || t(`version-kind-${v.kind}`)}
                   {v.isPrimary ? ` · ${t("version-primary")}` : ""}
                   <br />
                   <code>{v.path}</code>
@@ -231,6 +231,7 @@ function PictureLibrary({ pictureId, onClose }: { pictureId: string; onClose: ()
       <ErrorText error={error} />
       <button
         type="button"
+        className="danger"
         disabled={busy}
         onClick={() =>
           void run(async () =>

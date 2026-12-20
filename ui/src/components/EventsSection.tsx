@@ -219,6 +219,7 @@ function EventPage({
                 )}
                 <button
                   type="button"
+                  className="danger"
                   disabled={busy}
                   onClick={() =>
                     void run(async () =>

@@ -74,14 +74,20 @@ function NearRow({
 }) {
   const t = useT();
   const [kind, setKind] = useState<VersionKind>("other");
-  const [name, setName] = useState("");
+  const [names, setNames] = useState<Record<string, string>>({});
   const [originalId, setOriginalId] = useState(() => defaultOriginal(item));
   const { run, error, busy } = useAction();
 
   const link = () =>
     run(async () => {
       const source = originalId === item.pictureId ? item.otherId : item.pictureId;
-      await api.linkNearDuplicate(source, originalId, kind, name.trim() || null, false);
+      await api.linkNearDuplicate(
+        source,
+        originalId,
+        kind,
+        (names[source] ?? "").trim() || null,
+        false,
+      );
       onChanged();
     });
 
@@ -102,6 +108,8 @@ function NearRow({
           height={item.otherHeight}
           group={item.pictureId}
           original={originalId === item.otherId}
+          suffix={names[item.otherId] ?? ""}
+          onSuffix={(value) => setNames((current) => ({ ...current, [item.otherId]: value }))}
           onChoose={() => setOriginalId(item.otherId)}
         />
         <VersionShot
@@ -112,6 +120,8 @@ function NearRow({
           height={item.pictureHeight}
           group={item.pictureId}
           original={originalId === item.pictureId}
+          suffix={names[item.pictureId] ?? ""}
+          onSuffix={(value) => setNames((current) => ({ ...current, [item.pictureId]: value }))}
           onChoose={() => setOriginalId(item.pictureId)}
         />
       </div>
@@ -129,13 +139,6 @@ function NearRow({
             </option>
           ))}
         </select>
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          disabled={busy}
-          placeholder={t("near-name-placeholder")}
-          aria-label={t("near-name")}
-        />
         <button className="primary" disabled={busy} onClick={() => void link()}>
           {t("near-link")}
         </button>
@@ -156,6 +159,8 @@ function VersionShot({
   height,
   group,
   original,
+  suffix,
+  onSuffix,
   onChoose,
 }: {
   dir: string;
@@ -165,6 +170,8 @@ function VersionShot({
   height: number | null;
   group: string;
   original: boolean;
+  suffix: string;
+  onSuffix: (value: string) => void;
   onChoose: () => void;
 }) {
   const t = useT();
@@ -180,6 +187,14 @@ function VersionShot({
         <input type="radio" name={group} checked={original} onChange={onChoose} />
         <span>{t("near-original")}</span>
       </label>
+      {!original && (
+        <input
+          value={suffix}
+          onChange={(event) => onSuffix(event.target.value)}
+          placeholder={t("near-name-placeholder")}
+          aria-label={t("near-name")}
+        />
+      )}
     </div>
   );
 }

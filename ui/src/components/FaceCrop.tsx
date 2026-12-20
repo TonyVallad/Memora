@@ -47,8 +47,12 @@ export function FaceCrop({
   const [aspect, setAspect] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   useDismissPreview(setAnchor);
-  if (failed || width <= 0 || height <= 0) return <div className="thumb placeholder" />;
+  if (failed || width <= 0 || height <= 0 || !thumbnailsDir) {
+    return <div className="thumb placeholder" />;
+  }
   const frame = aspect ? faceWindow({ x, y, width, height }, aspect, margin) : null;
+  const src = thumbnailUrl(thumbnailsDir, pictureId);
+  if (!src) return <div className="thumb placeholder" />;
   return (
     <div
       className="face-crop"
@@ -79,7 +83,7 @@ export function FaceCrop({
         />
       )}
       <img
-        src={thumbnailUrl(thumbnailsDir, pictureId)}
+        src={src}
         alt={alt}
         draggable={false}
         onError={() => setFailed(true)}

@@ -6,6 +6,30 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-20
+
+- Family tree cards show how many pictures that person is tagged in at the bottom right of their photo.
+- The left sidebar shows a small icon before each navigation label.
+- When "me" is set and has a face, that face is the Memora profile avatar (header switcher, profile picker, and Settings list); otherwise the letter avatar stays. The sidebar footer shows that person (name with nickname and picture count) or a cue that opens Search people and saves the pick as "me". Settings → This is me uses the same picker (pick / change) and a red bin to clear. Setting groups inside a tab are separated by dividers. The sidebar column is a little wider with tighter side padding.
+- The picture viewer shows resolution at the bottom left of the photo (under the version name when comparing) and the date at the bottom right, inside the image. H toggles that overlay; the profile remembers the choice.
+- Show on the Family tree page can hide family members' partners, or include a partner's family (their bloodline: parents, siblings, aunts, uncles, nieces, nephews, and further). Partners stay on by default; partner's family stays off. Relatives' partners' families was removed. Settings remembers the generations for that page and those Show defaults. When the centered person has a partner whose family is on the graph, each spouse's bloodline stays on that spouse's side; otherwise each parent's clan stays on that parent's side. Brothers and sisters stay under the couple so descent lines do not cross. Couples sit a fixed distance apart with a join that reaches their profile photos (including when a marriage or PACS mark is shown). Cards on a row are pushed apart so they do not overlap. Generations are assigned through partners and siblings as well as parents and children, so centering on an in-law still stacks the tree. Centering on a cousin still shows spouses of people on that bloodline when partners are on, but does not open those spouses' own families. A person's tree offers the same Show options.
+- Adding a relative opens a Search-people-style window to create a person (first and middle names, last name, maiden name, nickname, gender, living/deceased, birth and death). A blue Pick from library button (with a people icon) opens the shared Search people dialog. Gender radios show the same ♂/♀ marks as the tree. Parent/adoptive/step and sibling/half-sibling are radios. Save relation confirms the link. Birth and death use a calendar with typed entry (DD/MM/YYYY) and no future years. Search people has a shorter search field and a New person button with the same icon as on People. Name fields keep spaces while typing and trim only when saving.
+- A person's Genealogy tree tab fills the page (3 px under the tabs and under the graph). Family links open in a side panel that shrinks the graph (Partners, Parents, Children, Siblings; red × to close). Top right: Family links, zoom, Settings (gear), Open full tree. The Family tree page uses the same settings gear. Settings → Family tree groups default view and generations for profiles and for the Family tree page.
+- Someone already tagged on a picture is not suggested for other faces on that same picture.
+- Opening the viewer from a person's gallery, timeline, or shared-pictures list keeps previous/next inside that list instead of switching to the main gallery.
+- Suggestion rows have a red Remove face bin beside Tag manually, with a confirmation before the detection is deleted.
+- Face crops wait until the thumbnails folder is known, so empty paths are not requested.
+- Siblings on the family tree are ordered by birth date, oldest first by default. Settings can switch to youngest first. Couples and sibling groups stay together, and long descent lines are split, so branches from two families do not cross through each other.
+- Saving a person still updates their tagged pictures when a face box sits partly outside the image.
+- Delete actions, such as Delete album, use a red button. Deleting an album or an event without its pictures is only outlined in red.
+- Linking versions sets a file suffix on each picture that is not the original. The original keeps its file name. Names already stored in imported pictures can be added or merged, and a differing given name, family name, or display name is chosen one field at a time. The first letter of a given name and a family name can be capitalized, and that box starts checked. A detected face inside an imported box is the one that is kept.
+- Suggestion rows line up the check, the cross, and Tag manually, with a gap before Tag manually. The suggested person's photo is the same size as the face beside it. A face with no suggestion is called Unknown.
+- A person tagged on several versions of one picture counts once.
+- Hovering a photo in the row under the map highlights its pin.
+- Settings chooses which tab a person's profile opens on.
+- Tag manually, and clicking a face in the viewer, open the person search used to recenter the family tree. Choosing someone tags that face. That search has a back arrow and a red close button, and either one closes it.
+- Hovering a picture of someone on an album or event People tab marks that person's face.
+
 ## 2026-12-18
 
 - The generations control can load the whole connected family, including cousins' children and further. A person with no picture is shown as a portrait, one for a woman, one for a man, and one when the gender is unknown. The tree wheel zooms toward the cursor, and Settings can switch that back to zooming from the center.

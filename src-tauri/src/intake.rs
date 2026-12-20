@@ -1,5 +1,6 @@
 //! Import review: confirm albums and events, then tag people. No business logic here.
 
+use memora_core::imported::{self, ImportedNameView, NameChoice};
 use memora_core::intake::{self, AssignRequest, ImportReview};
 use memora_core::people::FaceView;
 use serde::Serialize;
@@ -77,6 +78,37 @@ pub fn dismiss_import_review(state: State<'_, AppState>, batch_id: Uuid) -> Comm
     let inner = state.lock();
     let library = inner.library()?;
     Ok(intake::dismiss(library.conn(), batch_id)?)
+}
+
+#[tauri::command]
+pub fn imported_names(
+    state: State<'_, AppState>,
+    batch_id: Uuid,
+) -> CommandResult<Vec<ImportedNameView>> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(imported::pending_names(library.conn(), batch_id)?)
+}
+
+#[tauri::command]
+pub async fn resolve_imported_name(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    choice: NameChoice,
+) -> CommandResult<()> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |library| {
+        imported::resolve_name(&library.root, &mut library.conn, &choice)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn skip_imported_name(state: State<'_, AppState>, id: Uuid) -> CommandResult<()> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(imported::skip_name(library.conn(), id)?)
 }
 
 #[tauri::command]

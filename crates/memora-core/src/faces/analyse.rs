@@ -37,60 +37,32 @@ pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) ->
     let mut used = vec![false; found.len()];
     let mut adopted = false;
     for region in &file_faces {
-        let detection = best_detection(&found, &mut used, region, width, height);
-        let (x, y, w, h, score, embedding) = match detection {
-            Some(face) => (
-                f64::from(face.x) / width,
-                f64::from(face.y) / height,
-                f64::from(face.width) / width,
-                f64::from(face.height) / height,
-                Some(face.score),
-                Some(face.embedding),
-            ),
-            None => {
-                let pixels = (
-                    region.x * width,
-                    region.y * height,
-                    region.width * width,
-                    region.height * height,
-                );
-                let embedded = faces::engine()?
-                    .embed_box(
-                        &image,
-                        pixels.0 as f32,
-                        pixels.1 as f32,
-                        pixels.2 as f32,
-                        pixels.3 as f32,
-                    )
-                    .ok();
-                (
-                    region.x,
-                    region.y,
-                    region.width,
-                    region.height,
-                    None,
-                    embedded,
-                )
-            }
+        let Some(index) = nearest_detection(&found, &used, region, width, height) else {
+            continue;
         };
-        let person = people::person_for_region(conn, region)?;
-        people::store_confirmed_file_face(
-            conn,
-            StoredFace {
-                id: Uuid::new_v4(),
-                picture_id: version.picture_id,
-                version_id: version.id,
-                x,
-                y,
-                width: w,
-                height: h,
-                score,
-                embedding: embedding.as_ref().map(|value| value.as_slice()),
-                source: "file",
-            },
-            person,
-        )?;
-        adopted = true;
+        used[index] = true;
+        let face = &found[index];
+        let face_id = Uuid::new_v4();
+        let stored = StoredFace {
+            id: face_id,
+            picture_id: version.picture_id,
+            version_id: version.id,
+            x: f64::from(face.x) / width,
+            y: f64::from(face.y) / height,
+            width: f64::from(face.width) / width,
+            height: f64::from(face.height) / height,
+            score: Some(face.score),
+            embedding: Some(face.embedding.as_slice()),
+            source: "detected",
+        };
+        if region.person_id.is_some() {
+            let person = people::person_for_region(conn, region)?;
+            people::store_confirmed_file_face(conn, stored, person)?;
+            adopted = true;
+        } else {
+            people::store_detected(conn, stored)?;
+        }
+        crate::imported::note_matched_face(conn, version.id, region, face_id)?;
     }
     for (face, taken) in found.iter().zip(&used) {
         if *taken {
@@ -259,19 +231,19 @@ fn parse_id(text: String) -> rusqlite::Result<Uuid> {
     })
 }
 
-fn best_detection<'a>(
-    found: &'a [FoundFace],
-    used: &mut [bool],
+fn nearest_detection(
+    found: &[FoundFace],
+    used: &[bool],
     region: &FaceRegion,
     width: f64,
     height: f64,
-) -> Option<&'a FoundFace> {
+) -> Option<usize> {
     let mut best: Option<(usize, f64)> = None;
     for (index, face) in found.iter().enumerate() {
         if used[index] {
             continue;
         }
-        let overlap = iou(
+        let distance = box_distance(
             (region.x, region.y, region.width, region.height),
             (
                 f64::from(face.x) / width,
@@ -280,14 +252,41 @@ fn best_detection<'a>(
                 f64::from(face.height) / height,
             ),
         );
-        if overlap > REGION_MATCH_IOU && best.is_none_or(|(_, current)| overlap > current) {
-            best = Some((index, overlap));
+        let Some(distance) = distance else {
+            continue;
+        };
+        if best.is_none_or(|(_, current)| distance < current) {
+            best = Some((index, distance));
         }
     }
-    best.map(|(index, _)| {
-        used[index] = true;
-        &found[index]
-    })
+    best.map(|(index, _)| index)
+}
+
+/// `Some` when the detected face sits inside the file box, the file box sits inside the
+/// detection, or the centres are within three quarters of the larger diagonal.
+pub(crate) fn box_distance(
+    region: (f64, f64, f64, f64),
+    face: (f64, f64, f64, f64),
+) -> Option<f64> {
+    let (rx, ry, rw, rh) = region;
+    let (fx, fy, fw, fh) = face;
+    if rw <= 0.0 || rh <= 0.0 || fw <= 0.0 || fh <= 0.0 {
+        return None;
+    }
+    let region_center = (rx + rw / 2.0, ry + rh / 2.0);
+    let face_center = (fx + fw / 2.0, fy + fh / 2.0);
+    let inside = contains(rx, ry, rw, rh, face_center) || contains(fx, fy, fw, fh, region_center);
+    let distance = (face_center.0 - region_center.0).hypot(face_center.1 - region_center.1);
+    let reach = rw.hypot(rh).max(fw.hypot(fh)) * 0.75;
+    if inside || distance <= reach {
+        Some(distance)
+    } else {
+        None
+    }
+}
+
+fn contains(x: f64, y: f64, w: f64, h: f64, point: (f64, f64)) -> bool {
+    point.0 >= x && point.1 >= y && point.0 <= x + w && point.1 <= y + h
 }
 
 fn propagate_confirmed(conn: &Connection, picture_id: Uuid) -> Result<()> {
@@ -336,4 +335,23 @@ fn parse_format(text: &str) -> Option<Format> {
         "webp" => Format::Webp,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::box_distance;
+
+    #[test]
+    fn a_tight_face_inside_a_large_box_matches() {
+        let head = (0.2, 0.1, 0.4, 0.5);
+        let face = (0.32, 0.22, 0.12, 0.14);
+        assert!(box_distance(head, face).is_some());
+    }
+
+    #[test]
+    fn a_face_far_from_the_box_does_not_match() {
+        let head = (0.0, 0.0, 0.15, 0.15);
+        let face = (0.7, 0.7, 0.1, 0.1);
+        assert!(box_distance(head, face).is_none());
+    }
 }

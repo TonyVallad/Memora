@@ -2,7 +2,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -35,9 +34,9 @@ import {
   type VersionInfo,
   type VersionKind,
 } from "../api";
+import { formatPartialDate, formatTime } from "../dates";
 import { kinshipLabel } from "../kinship";
-import { useT } from "../i18n";
-import { findNamedPerson, joinedName } from "../personLabel";
+import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { pictureUrl, thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
@@ -46,7 +45,8 @@ import { ErrorText } from "./ErrorText";
 import { FaceActionRow } from "./FaceActionRow";
 import { FaceCrop } from "./FaceCrop";
 import { AddRelativeForm, FamilyBoard } from "./FamilyBoard";
-import { NameField, usePeople } from "./NameField";
+import { usePeople } from "./NameField";
+import { PersonPicker } from "./PersonPicker";
 import { PersonName } from "./PersonName";
 import { PictureDetailsPanel } from "./PictureDetailsPanel";
 
@@ -75,6 +75,13 @@ interface Props {
   onOpenPerson: (id: string) => void;
 }
 
+function versionCaption(
+  version: { kind: string; notes: string | null },
+  t: (id: string) => string,
+): string {
+  return version.notes?.trim() || t(`version-kind-${version.kind}`);
+}
+
 export function Viewer({
   pictures,
   startIndex,
@@ -85,7 +92,8 @@ export function Viewer({
   onOpenPerson,
 }: Props) {
   const t = useT();
-  const { libraryVersion, refresh } = useImport();
+  const language = useLanguage();
+  const { libraryVersion, refresh, faces: faceJobs } = useImport();
   const [index, setIndex] = useState(startIndex);
   const [details, setDetails] = useState<PictureDetails | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -106,15 +114,24 @@ export function Viewer({
   const [draft, setDraft] = useState<AlignmentDraft | null>(null);
   const aligning = useRef<string | null>(null);
   const [showNames, setShowNames] = useState(true);
+  const [showHud, setShowHud] = useState(true);
+  const profileIdRef = useRef<string | null>(null);
+  const showHudRef = useRef(true);
   const [compareLeft, setCompareLeft] = useState<string | null>(null);
   const [compareRight, setCompareRight] = useState<string | null>(null);
   const [addSource, setAddSource] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<CommandError | null>(null);
   const [faces, setFaces] = useState<FaceView[]>([]);
   const [selectedFace, setSelectedFace] = useState<string | null>(null);
+  const [tagFace, setTagFace] = useState<string | null>(null);
   const [highlightedPerson, setHighlightedPerson] = useState<string | null>(null);
   const [drawFace, setDrawFace] = useState(false);
   const { run: runFace, busy: faceBusy, error: faceError } = useAction();
+  const chooseFace = (id: string | null) => {
+    setSelectedFace(id);
+    if (id) setTagFace(id);
+  };
+  const { people, thumbnailsDir: peopleDir } = usePeople();
   const { run: runAlign, busy: alignBusy, error: alignError } = useAction();
   const picture = pictures[Math.min(index, Math.max(pictures.length - 1, 0))];
   const pictureId = picture?.id ?? "";
@@ -129,6 +146,7 @@ export function Viewer({
     setAddSource(null);
     setFaces([]);
     setSelectedFace(null);
+    setTagFace(null);
     setHighlightedPerson(null);
     setDrawFace(false);
     setCompareLeft(null);
@@ -140,6 +158,22 @@ export function Viewer({
     registerVersionDrop((path) => setAddSource(path));
     return () => registerVersionDrop(null);
   }, [registerVersionDrop]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStatus().then((status) => {
+      if (cancelled) return;
+      const id = status.activeProfileId;
+      const profile = status.profiles.find((item) => item.id === id);
+      profileIdRef.current = id;
+      const hud = profile?.viewerShowHud ?? true;
+      showHudRef.current = hud;
+      setShowHud(hud);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!picture) return;
@@ -217,6 +251,13 @@ export function Viewer({
       if (event.key === "f" || event.key === "F") setShowLeft((value) => !value);
       if (event.key === "n" || event.key === "N") setShowNames((value) => !value);
       if (event.key === "m" || event.key === "M") setMagnifier((value) => !value);
+      if (event.key === "h" || event.key === "H") {
+        const next = !showHudRef.current;
+        showHudRef.current = next;
+        setShowHud(next);
+        const id = profileIdRef.current;
+        if (id) void api.setViewerShowHud(id, next);
+      }
       if (event.key === "0") {
         setShared(FIT);
         setOwn({});
@@ -285,6 +326,10 @@ export function Viewer({
     leftVersion;
   const canCompare = versions.length > 1;
   const showCompare = comparing && canCompare && leftVersion != null && rightVersion != null;
+  const dateText = showHud
+    ? formatPartialDate(details.date, language, t) +
+      (details.date && details.time ? ` · ${formatTime(details.time)}` : "")
+    : null;
   const reference = referenceVersion(versions);
   const moving =
     rightVersion && reference && rightVersion.id !== reference.id
@@ -517,12 +562,12 @@ export function Viewer({
               onFraction={setFraction}
               faces={facesOnVersion(faces, versions, active)}
               selectedFace={selectedFace}
-              onSelectFace={setSelectedFace}
+              onSelectFace={chooseFace}
               highlightedPerson={highlightedPerson}
               showNames={showNames}
-              caption={canCompare ? t(`version-kind-${active.kind}`) : null}
-              resolution={detailsOpen ? resolutionText(active) : null}
-              tag={<FaceTagForm faceId={selectedFace} onChanged={refresh} />}
+              caption={canCompare ? versionCaption(active, t) : null}
+              resolution={showHud ? resolutionText(active) : null}
+              date={dateText}
               draw={drawFace}
               onBox={(box) =>
                 void runFace(async () => {
@@ -551,11 +596,12 @@ export function Viewer({
                     onFraction={setFraction}
                     faces={facesOnVersion(faces, versions, version)}
                     selectedFace={selectedFace}
-                    onSelectFace={setSelectedFace}
+                    onSelectFace={chooseFace}
                     highlightedPerson={highlightedPerson}
                     showNames={showNames}
-                    caption={t(`version-kind-${version.kind}`)}
-                    resolution={detailsOpen ? resolutionText(version) : null}
+                    caption={versionCaption(version, t)}
+                    resolution={showHud ? resolutionText(version) : null}
+                    date={dateText}
                   />
                   <VersionStrip
                     versions={versions}
@@ -575,10 +621,11 @@ export function Viewer({
                 mode={mode}
                 left={src(leftVersion)}
                 right={src(rightVersion)}
-                leftCaption={t(`version-kind-${leftVersion.kind}`)}
-                rightCaption={t(`version-kind-${rightVersion.kind}`)}
-                leftResolution={detailsOpen ? resolutionText(leftVersion) : null}
-                rightResolution={detailsOpen ? resolutionText(rightVersion) : null}
+                leftCaption={versionCaption(leftVersion, t)}
+                rightCaption={versionCaption(rightVersion, t)}
+                leftResolution={showHud ? resolutionText(leftVersion) : null}
+                rightResolution={showHud ? resolutionText(rightVersion) : null}
+                date={dateText}
                 zoom={zoomFor(leftVersion.id)}
                 onZoom={(zoom) => setZoomFor(leftVersion.id, zoom)}
                 slider={slider}
@@ -597,7 +644,7 @@ export function Viewer({
                 rightFrame={reference ? frameFor(rightVersion, reference, draft) : null}
                 showNames={showNames}
                 selectedFace={selectedFace}
-                onSelectFace={setSelectedFace}
+                onSelectFace={chooseFace}
                 highlightedPerson={highlightedPerson}
                 adjustId={draft?.versionId ?? null}
                 onAdjustMove={(dx, dy) =>
@@ -683,6 +730,21 @@ export function Viewer({
             setAddSource(null);
             refresh();
           }}
+        />
+      )}
+      {tagFace && (
+        <PersonPicker
+          people={people}
+          thumbnailsDir={peopleDir || thumbnailsDir}
+          onClose={() => setTagFace(null)}
+          onPick={(id) =>
+            void runFace(async () => {
+              await api.confirmFace(tagFace, id);
+              setTagFace(null);
+              refresh();
+              void faceJobs.matchAfterTag();
+            })
+          }
         />
       )}
       <FaceBar
@@ -871,9 +933,9 @@ function ZoomPane({
   showNames = true,
   caption = null,
   resolution = null,
+  date = null,
   draw = false,
   onBox,
-  tag = null,
   onFitted,
   frame = null,
   adjust = null,
@@ -892,10 +954,9 @@ function ZoomPane({
   showNames?: boolean;
   caption?: string | null;
   resolution?: string | null;
+  date?: string | null;
   draw?: boolean;
   onBox?: (box: { x: number; y: number; width: number; height: number }) => void;
-  /** Name fields shown under the selected face that still needs a name. */
-  tag?: ReactNode;
   /** Reports the fitted picture size so a loupe outside this pane can match it. */
   onFitted?: (fitted: { w: number; h: number }) => void;
   /** Draws this version inside the original's frame so versions overlap. */
@@ -1070,22 +1131,6 @@ function ZoomPane({
     setPointer({ x: localX, y: localY });
   };
 
-  const tagging = faces.find((face) => face.id === selectedFace && face.status !== "confirmed");
-  const cardRef = useRef<HTMLDivElement>(null);
-  const [cardSize, setCardSize] = useState({ w: 192, h: 240 });
-  useLayoutEffect(() => {
-    const element = cardRef.current;
-    if (!element) return;
-    const measure = () => {
-      const next = { w: element.offsetWidth, h: element.offsetHeight };
-      setCardSize((current) => (current.w === next.w && current.h === next.h ? current : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [tagging?.id]);
-  const place = tagging ? placeTag(paneSize, natural, tagging, zoom, cardSize) : null;
   const fitted = pictureRect(paneSize.w, paneSize.h);
   const framed = frame != null && frame.imageW > 0 && frame.imageH > 0;
   const fittedW = fitted.w;
@@ -1145,18 +1190,29 @@ function ZoomPane({
           onSelectFace={onSelectFace}
         />
       </div>
-      {tag && place && (
+      {(caption || resolution) && (
         <div
-          ref={cardRef}
-          className="face-tag"
-          style={{ left: place.left, top: place.top }}
-          onPointerDown={(event) => event.stopPropagation()}
+          className="picture-hud-left"
+          style={{
+            left: fitted.x + 8,
+            bottom: Math.max(paneSize.h - fitted.y - fitted.h + 8, 8),
+          }}
         >
-          {tag}
+          {caption && <span className="version-caption">{caption}</span>}
+          {resolution && <span className="version-resolution">{resolution}</span>}
         </div>
       )}
-      {caption && <span className="version-caption">{caption}</span>}
-      {resolution && <span className="version-resolution">{resolution}</span>}
+      {date && (
+        <span
+          className="picture-hud-date"
+          style={{
+            right: Math.max(paneSize.w - fitted.x - fitted.w + 8, 8),
+            bottom: Math.max(paneSize.h - fitted.y - fitted.h + 8, 8),
+          }}
+        >
+          {date}
+        </span>
+      )}
       {magnifier && fraction && <Loupe src={src} fraction={fraction} fitted={fitted} zoom={zoom} />}
     </div>
   );
@@ -1331,36 +1387,20 @@ function PictureFamily({
 }
 
 function RelateBox({ personId, onClose }: { personId: string; onClose: () => void }) {
-  const t = useT();
   const { people, thumbnailsDir } = usePeople();
   const [role, setRole] = useState<"parent" | "partner" | "child" | "sibling">("parent");
   return (
-    <div className="modal-backdrop">
-      <div className="modal">
-        <div className="viewer-toolbar">
-          {(["parent", "partner", "child", "sibling"] as const).map((item) => (
-            <button
-              key={item}
-              type="button"
-              className={role === item ? "primary" : ""}
-              onClick={() => setRole(item)}
-            >
-              {t(`tree-add-${item}`)}
-            </button>
-          ))}
-        </div>
-        <AddRelativeForm
-          key={role}
-          focusId={personId}
-          role={role}
-          people={people}
-          links={[]}
-          thumbnailsDir={thumbnailsDir}
-          onClose={onClose}
-          onSaved={onClose}
-        />
-      </div>
-    </div>
+    <AddRelativeForm
+      key={role}
+      focusId={personId}
+      role={role}
+      people={people}
+      links={[]}
+      thumbnailsDir={thumbnailsDir}
+      onClose={onClose}
+      onSaved={onClose}
+      onRoleChange={setRole}
+    />
   );
 }
 
@@ -1540,15 +1580,6 @@ export function UntaggedFaces({
           margin={margin}
           onOpen={onOpen}
           onChanged={onChanged}
-          renderTag={(done) => (
-            <FaceTagForm
-              faceId={face.id}
-              onChanged={() => {
-                done();
-                onChanged();
-              }}
-            />
-          )}
         />
       ))}
     </div>
@@ -1670,106 +1701,6 @@ function FaceBar({
   );
 }
 
-export function FaceTagForm({
-  faceId,
-  onChanged,
-}: {
-  faceId: string | null;
-  onChanged: () => void;
-}) {
-  const t = useT();
-  const { faces: faceJobs } = useImport();
-  const { run, error, busy } = useAction();
-  const { people, thumbnailsDir } = usePeople();
-  const [nickname, setNickname] = useState("");
-  const [given, setGiven] = useState("");
-  const [family, setFamily] = useState("");
-  const [editing, setEditing] = useState(faceId ?? "");
-  if (editing !== (faceId ?? "")) {
-    setEditing(faceId ?? "");
-    setNickname("");
-    setGiven("");
-    setFamily("");
-  }
-  if (!faceId) return null;
-  const tagPerson = (personId: string) =>
-    run(async () => {
-      await api.confirmFace(faceId, personId);
-      onChanged();
-      void faceJobs.matchAfterTag();
-    });
-  const save = () =>
-    run(async () => {
-      const joined = joinedName(given, family);
-      if (!joined) return;
-      const listed = await api.listPeople();
-      const person =
-        findNamedPerson(listed.items, given, family) ??
-        (await api.savePerson(null, {
-          displayName: joined,
-          givenName: given.trim() || null,
-          familyName: family.trim() || null,
-          maidenName: null,
-          nicknames: nickname.trim() ? [nickname.trim()] : [],
-          gender: null,
-          birth: null,
-          birthPlace: null,
-          death: null,
-          deathPlace: null,
-          notes: null,
-        }));
-      await api.confirmFace(faceId, person.id);
-      void faceJobs.matchAfterTag();
-      setNickname("");
-      setGiven("");
-      setFamily("");
-      onChanged();
-    });
-  return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-    >
-      <NameField
-        part="nickname"
-        side
-        value={nickname}
-        people={people}
-        thumbnailsDir={thumbnailsDir}
-        placeholder={t("people-nickname")}
-        onChange={setNickname}
-        onPick={(person) => void tagPerson(person.id)}
-      />
-      <NameField
-        part="given"
-        side
-        value={given}
-        people={people}
-        thumbnailsDir={thumbnailsDir}
-        placeholder={t("people-given")}
-        onChange={setGiven}
-        onPick={(person) => void tagPerson(person.id)}
-      />
-      <NameField
-        part="family"
-        side
-        value={family}
-        people={people}
-        thumbnailsDir={thumbnailsDir}
-        placeholder={t("people-family")}
-        onChange={setFamily}
-        onPick={(person) => void tagPerson(person.id)}
-      />
-      {error && <ErrorText error={error} />}
-      <button className="primary" disabled={busy || !joinedName(given, family)}>
-        {t("people-save")}
-      </button>
-    </form>
-  );
-}
-
 function Loupe({
   src,
   fraction,
@@ -1804,48 +1735,6 @@ function fittedRect(paneW: number, paneH: number, imgW: number, imgH: number) {
   const w = imgW * scale;
   const h = imgH * scale;
   return { x: (paneW - w) / 2, y: (paneH - h) / 2, w, h };
-}
-
-/** Keeps the name card on screen: under the face, then beside it, then above it. */
-function placeTag(
-  pane: { w: number; h: number },
-  natural: { w: number; h: number },
-  face: { x: number; y: number; width: number; height: number },
-  zoom: Zoom,
-  card: { w: number; h: number },
-): { left: number; top: number } {
-  if (pane.w < 2 || pane.h < 2) return { left: 8, top: 8 };
-  const fitted = fittedRect(pane.w, pane.h, natural.w, natural.h);
-  const rawLeft = fitted.x + face.x * fitted.w;
-  const rawTop = fitted.y + face.y * fitted.h;
-  const rawWidth = Math.max(face.width * fitted.w, 12);
-  const rawHeight = Math.max(face.height * fitted.h, 12);
-  const originX = pane.w / 2;
-  const originY = pane.h / 2;
-  const mapX = (x: number) => originX + (x - originX) * zoom.scale + zoom.x;
-  const mapY = (y: number) => originY + (y - originY) * zoom.scale + zoom.y;
-  const boxLeft = mapX(rawLeft);
-  const boxTop = mapY(rawTop);
-  const boxRight = mapX(rawLeft + rawWidth);
-  const boxBottom = mapY(rawTop + rawHeight);
-  const centerX = (boxLeft + boxRight) / 2;
-  const centerY = (boxTop + boxBottom) / 2;
-  const gap = 6;
-  const below = { left: centerX - card.w / 2, top: boxBottom + gap };
-  const above = { left: centerX - card.w / 2, top: boxTop - card.h - gap };
-  const right = { left: boxRight + gap, top: centerY - card.h / 2 };
-  const left = { left: boxLeft - card.w - gap, top: centerY - card.h / 2 };
-  const fits = (spot: { left: number; top: number }) =>
-    spot.left >= gap &&
-    spot.top >= gap &&
-    spot.left + card.w <= pane.w - gap &&
-    spot.top + card.h <= pane.h - gap;
-  const side = pane.w - boxRight >= boxLeft ? right : left;
-  const chosen = [below, right, left, above].find(fits) ?? side;
-  return {
-    left: clamp(chosen.left, gap, Math.max(gap, pane.w - card.w - gap)),
-    top: clamp(chosen.top, gap, Math.max(gap, pane.h - card.h - gap)),
-  };
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -1906,6 +1795,7 @@ function OverlayCompare({
   rightCaption,
   leftResolution,
   rightResolution,
+  date = null,
   zoom,
   onZoom,
   slider,
@@ -1937,6 +1827,7 @@ function OverlayCompare({
   rightCaption: string;
   leftResolution: string | null;
   rightResolution: string | null;
+  date?: string | null;
   zoom: Zoom;
   onZoom: (zoom: Zoom) => void;
   slider: number;
@@ -1988,6 +1879,7 @@ function OverlayCompare({
         onFraction={onFraction}
         caption={showLeft ? leftCaption : rightCaption}
         resolution={showLeft ? leftResolution : rightResolution}
+        date={date}
         {...aligned(shownId, showLeft ? leftFaces : rightFaces, showLeft ? leftFrame : rightFrame)}
       />
     );
@@ -2003,6 +1895,7 @@ function OverlayCompare({
         onFraction={onFraction}
         caption={rightCaption}
         resolution={rightResolution}
+        date={date}
         {...aligned(rightId, rightFaces, rightFrame)}
       />
       <div

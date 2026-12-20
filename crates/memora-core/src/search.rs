@@ -275,7 +275,7 @@ fn statement(query: &PictureQuery) -> (String, Vec<Value>) {
                 p.date_precision, p.date_year, p.date_month, p.date_day,
                 e.date_precision, e.date_year, e.date_month, e.date_day,
                 e.end_precision, e.end_year, e.end_month, e.end_day,
-                (SELECT group_concat(f.person_id) FROM face f
+                (SELECT group_concat(DISTINCT f.person_id) FROM face f
                   WHERE f.picture_id = p.id AND f.status = 'confirmed')
          FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1",
     );

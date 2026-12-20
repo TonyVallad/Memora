@@ -29,7 +29,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Logging with `tracing` (levels as defined in ARCHITECTURE)
 - [x] Translations with Fluent: `locales/` with en, fr, es, it; language follows the system, changeable in settings
 - [x] Settings persistence; light/dark theme (dark by default, choice remembered)
-- [x] App layout: left sidebar navigation and empty sections
+- [x] App layout: left sidebar navigation with icons, and empty sections
 - [x] First launch: choose the library folder; create `<Library>/.memora/`
 - [x] SQLite database with migrations
 - [x] Library lock (only one Memora instance per library)
@@ -48,7 +48,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [ ] Read legacy IPTC-IIM metadata (only if real files need it; most tools also write XMP)
 - [x] Approximate dates (day / month / year / decade / unknown)
 - [x] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
-- [x] After the copy, one page at a time: version links when any were found, then an album, an event, or both from each imported folder (date included), an album per subfolder that can be linked to the main event, suggested names, tagging by hand, and a short recap
+- [x] After the copy, one page at a time: version links when any were found, then an album, an event, or both from each imported folder (date included), an album per subfolder that can be linked to the main event, people already named in the files, suggested names, tagging by hand, and a short recap
 - [x] Events and the library folder layout (year / event folders, `Undated`, decades)
 - [x] Background import with progress shown in the UI (a general job queue comes with face analysis)
 - [x] Thumbnail generation and cache
@@ -79,7 +79,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Picture groups and versions: add version, version types, primary version
 - [x] Version files named with suffixes next to their original
 - [x] Picture group id written into each version's file
-- [x] Offer to link near-duplicates as versions on import, showing each picture's size so you can choose the original and give the other a name
+- [x] Offer to link near-duplicates as versions on import, showing each picture's size so you can choose the original and set a file suffix on each other version
 - [x] Comparison modes: side by side, slider, fade, toggle
 - [x] Synchronized and independent zoom/pan, magnifier
 
@@ -90,13 +90,13 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Choose face detection and recognition models (check licenses)
 - [x] Face detection on import and on demand, as a background job
 - [x] Face embeddings, matching against known people, confidence threshold setting
-- [x] Suggestions (confirm / reject), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar
+- [x] Suggestions (confirm / reject / remove face), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar. A red bin beside Tag manually deletes a wrong detection after confirmation. A person confirmed on a picture is not suggested for other faces on that picture
 - [x] Clustering of unknown faces (configurable seed), naming a whole cluster
 - [x] Manual face boxes
-- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Clicking the picture closes the name card. Tagging someone matches other unnamed faces in the background
+- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the same person search used to recenter the tree. Tagging someone matches other unnamed faces in the background
 - [x] Batch review screen
 - [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
-- [x] Read existing face regions from imported files
+- [x] Read existing face regions from imported files. A single name string can be read either way around, and import asks whether to add that person or merge them, field by field. A detected face inside an imported box is the one that is kept
 - [x] People list and person profile: information, pictures of the whole photo, and face crops only when choosing a profile photo
 - [x] Home screen "needs attention": unidentified faces, pending suggestions
 
@@ -145,8 +145,8 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Quick add parent / partner / child / sibling from profiles and tree nodes; create person from a face
 - [x] "Me": set / change / remove at any time, stored per user profile
 - [x] "Relationship to me" labels in all four languages
-- [x] Tree views: ancestors, descendants, hourglass, and full family, chosen from one menu. Full family is the default, and Settings remembers which view opens. Clicking a photo selects that person and centers them. Centered on searches by given name, family name, or nickname and shows a picture with the name. Every view opens fitted to the window, with a blue border on the person the tree is built around. Lines use a couple bar under the couple and a child rail above the next photos. Hourglass stays the direct line. Living people show `YYYY - Present` and an age counted from the full date when it is known. A marriage or a PACS shows an icon and the year on the couple bar. How two people are related opens in a panel beside the tree
-- [x] A person's genealogy tree, on its own tab. It opens fitted, with the view and the number of generations on the graph. Settings remembers how far it reaches. Family links sit beside it, and places lived stay on Information
+- [x] Tree views: ancestors, descendants, hourglass, and full family, chosen from one menu. Full family is the default, and Settings remembers which view opens. Clicking a photo selects that person and centers them; the photo shows how many pictures they are tagged in. Centered on searches by given name, family name, or nickname and shows a picture with the name. Every view opens fitted to the window, with a blue border on the person the tree is built around. Lines use a couple bar under the couple and a child rail above the next photos. Hourglass stays the direct line. Living people show `YYYY - Present` and an age counted from the full date when it is known. A marriage or a PACS shows an icon and the year on the couple bar. How two people are related opens in a panel beside the tree. Show opens a panel with Family members' partners (on by default) and Partner's family. Settings remembers the Family tree page generations and those Show defaults. Couples sit a fixed distance apart with a join that reaches their photos. Adding a relative opens a Search-people-style window to create a person (names, gender, status, birth/death); a blue Pick from library button opens Search people to link someone already in the library. Birth and death use a calendar picker that allows year-only or month-only dates. Search people is shared (Centered on, face tagging, relationship calculator, add relative, and setting "me") and can create a person from a New person button beside the search field. When a partner's family is on the graph, each spouse's bloodline stays on that spouse's side; otherwise each parent's clan stays on that parent's side. Siblings are ordered by birth date, oldest first by default, with a setting for youngest first
+- [x] A person's genealogy tree, on its own tab. It fills the page, opens fitted, with the view and the number of generations on the graph, plus the same partner-family options. Settings remembers how far it reaches and the default view. Family links sit in a side panel, and places lived stay on Information
 - [x] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
 - [x] "Who is in this picture?" view
 - [x] Relationship calculator between any two people

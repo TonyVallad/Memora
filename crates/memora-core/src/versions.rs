@@ -168,7 +168,7 @@ pub fn add_version(
 /// How a near-duplicate is attached to the picture that stays the original.
 pub struct VersionPlacement<'a> {
     pub kind: VersionKind,
-    /// Optional label such as "HD". Stored on the version and used as its file-name suffix.
+    /// File-name suffix for the version, such as "HD". The original keeps its file name.
     pub name: Option<&'a str>,
     pub make_primary: bool,
 }
@@ -775,5 +775,11 @@ mod tests {
         assert!(catalog::near_duplicates(&f.conn).unwrap().is_empty());
         let details = catalog::picture_details(&f.conn, suggestions[0].other_id).unwrap();
         assert_eq!(details.versions.len(), 2);
+        let original = details
+            .versions
+            .iter()
+            .find(|version| version.kind == "original")
+            .unwrap();
+        assert_eq!(original.notes, None);
     }
 }

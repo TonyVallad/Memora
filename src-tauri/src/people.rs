@@ -121,6 +121,15 @@ pub fn get_me(state: State<'_, AppState>, profile_id: Uuid) -> CommandResult<Opt
 }
 
 #[tauri::command]
+pub fn get_me_summary(
+    state: State<'_, AppState>,
+    profile_id: Uuid,
+) -> CommandResult<Option<PersonSummary>> {
+    let inner = state.lock();
+    Ok(people::me_summary(inner.library()?.conn(), profile_id)?)
+}
+
+#[tauri::command]
 pub fn set_me(
     state: State<'_, AppState>,
     profile_id: Uuid,

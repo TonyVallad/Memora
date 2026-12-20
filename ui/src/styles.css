@@ -8,6 +8,7 @@
   --accent: #6b9bff;
   --accent-text: #0d1220;
   --danger: #ff6b6b;
+  --danger-text: #1a0a0a;
   --radius: 8px;
 
   color-scheme: dark;
@@ -34,6 +35,7 @@
   --accent: #2f6bed;
   --accent-text: #ffffff;
   --danger: #d13b3b;
+  --danger-text: #ffffff;
 
   color-scheme: light;
 }
@@ -107,7 +109,23 @@ button.primary:hover:not(:disabled) {
 
 button.danger {
   border-color: var(--danger);
+  background: var(--danger);
+  color: var(--danger-text);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--danger);
+  filter: brightness(1.08);
+}
+
+button.danger.outline {
+  background: var(--bg-elevated);
   color: var(--danger);
+}
+
+button.danger.outline:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, var(--bg-elevated));
+  filter: none;
 }
 
 input,
@@ -197,6 +215,17 @@ code {
   font-weight: 600;
 }
 
+.avatar.profile-avatar-face {
+  overflow: hidden;
+  padding: 0;
+  background: var(--bg);
+}
+
+.avatar.profile-avatar-face .face-crop {
+  width: 100%;
+  height: 100%;
+}
+
 .profile-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
@@ -235,7 +264,7 @@ code {
 
 .layout {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 248px 1fr;
   grid-template-rows: 1fr auto;
   height: 100vh;
 }
@@ -244,18 +273,59 @@ code {
   display: flex;
   flex-direction: column;
   gap: 0.15rem;
-  padding: 1rem 0.75rem;
+  padding: 0.75rem 0.4rem 0.35rem;
   border-right: 1px solid var(--border);
   background: var(--bg-elevated);
 }
 
+.sidebar-me {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  margin-top: auto;
+  padding: 0.5rem 0.35rem 0.15rem;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  text-align: start;
+  color: inherit;
+}
+
+.sidebar-me:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.sidebar-me-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.sidebar-me-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-me-cue .sidebar-me-name {
+  font-weight: 500;
+}
+
 .brand {
-  padding: 0.25rem 0.75rem 1rem;
+  padding: 0.15rem 0.45rem 0.85rem;
   font-size: 1.25rem;
   font-weight: 700;
 }
 
 .nav-item {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
   border-color: transparent;
   background: transparent;
   text-align: left;
@@ -264,6 +334,17 @@ code {
 .nav-item.active {
   background: var(--bg-hover);
   font-weight: 600;
+}
+
+.nav-icon {
+  flex: none;
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 button.nav-item.nav-import {
@@ -323,6 +404,10 @@ button.nav-item.nav-import.active {
   display: flex;
   flex-direction: column;
   padding-bottom: 0;
+}
+
+.content:has(.profile-tree-page) {
+  padding-bottom: 3px;
 }
 
 /* The gallery scrolls itself (virtualized). */
@@ -1448,24 +1533,31 @@ button.tab.active:hover:not(:disabled) {
   background: rgb(0 0 0 / 82%);
 }
 
-.version-caption,
-.version-resolution {
+.picture-hud-left,
+.picture-hud-date {
   position: absolute;
   z-index: 4;
-  bottom: 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  align-items: flex-start;
+  max-width: calc(50% - 0.75rem);
+  pointer-events: none;
+}
+
+.picture-hud-date {
+  align-items: flex-end;
+  text-align: end;
+}
+
+.version-caption,
+.version-resolution,
+.picture-hud-date {
   padding: 0.05rem 0.45rem;
   background: rgb(0 0 0 / 55%);
   color: #fff;
   font-size: 0.8rem;
   pointer-events: none;
-}
-
-.version-caption {
-  left: 0.55rem;
-}
-
-.version-resolution {
-  right: 0.55rem;
 }
 
 .add-version code {
@@ -1714,6 +1806,15 @@ button.tab.active:hover:not(:disabled) {
   line-height: 1.3;
 }
 
+.person-name .gender {
+  margin-left: 0.2rem;
+}
+
+/* Keep the legal name and gender mark on one line; the nickname may wrap. */
+.person-name-primary {
+  white-space: nowrap;
+}
+
 .name-suggest .person-name {
   flex: 1;
 }
@@ -1731,15 +1832,18 @@ button.tab.active:hover:not(:disabled) {
 .review-list {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 0.85rem;
+  width: max-content;
+  max-width: 100%;
 }
 
 .review-entry {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 0.45rem;
+  width: 100%;
 }
 
 .review-row,
@@ -1748,6 +1852,64 @@ button.tab.active:hover:not(:disabled) {
   gap: 0.5rem;
   align-items: center;
   justify-content: flex-start;
+}
+
+.review-row {
+  width: 100%;
+}
+
+.review-identity {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.review-actions {
+  display: grid;
+  grid-template-columns: 2rem 2rem max-content 2rem;
+  column-gap: 0.5rem;
+  align-items: center;
+  margin-left: auto;
+  /* The row already contributes 0.5rem, so this leaves one check button of space. */
+  padding-left: 1.5rem;
+}
+
+.review-slot {
+  width: 2rem;
+  height: 2rem;
+}
+
+.review-tag {
+  margin-left: 1.5rem;
+  margin-right: 0.35rem;
+}
+
+.icon-check,
+.icon-cross,
+.icon-bin {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+}
+
+.icon-cross {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.icon-bin {
+  color: #fff;
+  border-color: var(--danger);
+  background: var(--danger);
+}
+
+button.icon-bin:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 85%, #000);
+  border-color: var(--danger);
 }
 
 .review-name {
@@ -1760,20 +1922,6 @@ button.tab.active:hover:not(:disabled) {
 .review-name:hover:not(:disabled) {
   background: none;
   text-decoration: underline;
-}
-
-.icon-check,
-.icon-cross {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-}
-
-.icon-cross {
-  color: var(--danger);
-  border-color: var(--danger);
 }
 
 .mark-icon {
@@ -1794,11 +1942,6 @@ button.tab.active:hover:not(:disabled) {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-}
-
-.review-row .suggest-person .face-crop {
-  width: 28px;
-  height: 28px;
 }
 
 .face-layer {
@@ -1960,31 +2103,6 @@ button.suggest-chip {
   grid-column: 1 / -1;
 }
 
-.face-tag {
-  position: absolute;
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  width: 12rem;
-  padding: 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  color: var(--text);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 35%);
-}
-
-.face-tag form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.face-tag .name-field {
-  min-width: 0;
-}
-
 .person-profile {
   display: grid;
   gap: 1rem;
@@ -1996,14 +2114,36 @@ button.suggest-chip {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: 3px;
   min-height: 0;
+}
+
+.person-profile.profile-tree-page > .page-tools {
+  margin-bottom: 0;
 }
 
 .profile-tree {
   display: flex;
   flex: 1;
-  gap: 1rem;
+  flex-direction: column;
   min-height: 0;
+}
+
+.profile-tree-stage {
+  display: flex;
+  flex: 1;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+.profile-tree-stage > .profile-tree-board {
+  flex: 1;
+  min-width: 0;
+}
+
+.profile-tree-stage > .side-panel {
+  margin-bottom: 0;
+  max-height: 100%;
 }
 
 .profile-tree-board {
@@ -2020,7 +2160,39 @@ button.suggest-chip {
   top: 0.6rem;
   left: 0.6rem;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.4rem;
+}
+
+.profile-tree-tools .field.inline {
+  margin: 0;
+}
+
+.profile-tree-tools > select {
+  height: 2.15rem;
+}
+
+.profile-tree-tools .field.inline select {
+  height: 2.15rem;
+}
+
+.tree-zoom .icon-button {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+}
+
+.profile-tree-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .profile-tree-board .tree-board {
@@ -2032,21 +2204,74 @@ button.suggest-chip {
   min-height: 0;
 }
 
-.profile-tree-side {
+.profile-link-group {
   display: flex;
-  flex: none;
   flex-direction: column;
-  gap: 0.45rem;
-  width: 18rem;
-  overflow: auto;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.profile-link-group:last-child {
+  margin-bottom: 0;
+}
+
+.profile-link-group h4 {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.profile-link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.profile-link-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.profile-link-person {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 0;
+  background: transparent;
+  text-align: start;
+}
+
+.profile-link-person .face-crop,
+.profile-link-person .portrait {
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+}
+
+.profile-link-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.profile-link-name {
+  font-weight: 600;
 }
 
 .profile-residences {
   margin-top: 1.5rem;
 }
 
-.profile-residences h3,
-.profile-tree-side h3 {
+.profile-residences h3 {
   margin: 0 0 0.75rem;
 }
 
@@ -2073,6 +2298,166 @@ button.suggest-chip {
 
 .life-date button {
   flex: none;
+}
+
+.life-date-edit {
+  align-items: flex-start;
+}
+
+.life-date-edit .partial-date {
+  flex: 0 0 11rem;
+}
+
+.life-date-edit input {
+  flex: 1;
+  min-width: 0;
+}
+
+.partial-date {
+  position: relative;
+  min-width: 9rem;
+}
+
+.partial-date-field {
+  display: flex;
+  align-items: stretch;
+  gap: 0.35rem;
+}
+
+.partial-date-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.partial-date-calendar {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  flex: none;
+  padding: 0;
+}
+
+.partial-date-calendar-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.partial-date-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-width: 16rem;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 18%, transparent);
+}
+
+.partial-date-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.partial-date-nav span {
+  font-weight: 600;
+}
+
+.partial-date-grid {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.partial-date-grid.years {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.partial-date-grid.months {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.partial-date-grid.days {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.partial-date-grid button {
+  min-width: 0;
+  padding: 0.35rem 0.25rem;
+}
+
+.partial-date-grid button.selected,
+.partial-date-nav button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.partial-date-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.tree-add-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.tree-add-for {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tree-add-section {
+  margin: 0.25rem 0 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.tree-add-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.tree-add-life {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.5rem 0.75rem;
+  align-items: center;
+}
+
+.tree-add-life .partial-date {
+  grid-column: 1;
+}
+
+.tree-add-life input {
+  grid-column: 2;
+  min-width: 0;
+}
+
+.tree-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.tree-add-or {
+  color: var(--text-muted);
 }
 
 .person-profile .field,
@@ -2673,6 +3058,17 @@ button.suggest-chip {
   width: 4.25rem;
 }
 
+.tree-show-options {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+}
+
+.profile-tree-tools .check {
+  margin: 0;
+}
+
 .tree-board {
   display: flex;
   flex-direction: column;
@@ -2781,12 +3177,15 @@ button.suggest-chip {
 
 .tree-node {
   position: absolute;
+  z-index: 2;
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 168px;
   transform: translate(-50%, 0);
   gap: 0.15rem;
+  /* Transparent gutters so the partner join can reach the photos. */
+  background: transparent;
 }
 
 .tree-card {
@@ -2801,7 +3200,16 @@ button.suggest-chip {
   border: 0;
 }
 
+.tree-card .face-crop,
+.tree-card .thumb,
+.tree-name,
+.tree-years,
+.tree-kin {
+  background: var(--bg);
+}
+
 .tree-photo {
+  position: relative;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2818,16 +3226,64 @@ button.suggest-chip {
   border-radius: var(--radius);
 }
 
+.tree-photo-count {
+  position: absolute;
+  right: 0.15rem;
+  bottom: 0.15rem;
+  z-index: 1;
+  min-width: 1.15rem;
+  padding: 0.05rem 0.28rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  color: var(--text);
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  pointer-events: none;
+}
+
 .tree-picker {
   display: flex;
   flex-direction: column;
   width: min(42rem, calc(100% - 2rem));
   max-height: min(36rem, 80vh);
   padding: 1rem;
-  overflow: auto;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elevated);
+}
+
+.picker-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.picker-close {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  color: var(--danger);
+  border-color: var(--danger);
+  background: transparent;
+}
+
+button.picker-close:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
+.picker-close-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
 }
 
 .tree-picker-grid {
@@ -2835,6 +3291,66 @@ button.suggest-chip {
   grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
   gap: 0.75rem;
   margin-top: 0.75rem;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.picker-bar,
+.picker-search-row,
+.tree-picker > input {
+  flex-shrink: 0;
+}
+
+.picker-search-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.picker-search-row input {
+  flex: 1;
+  min-width: 0;
+  max-width: 22rem;
+}
+
+.picker-search-row .add-person {
+  flex: none;
+  margin-bottom: 0;
+}
+
+.picker-title {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+.tree-add-modal {
+  gap: 0.75rem;
+  overflow: auto;
+}
+
+.tree-add-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.tree-add-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tree-add-pick-icon {
+  width: 1.15rem;
+  height: 1.15rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .tree-picker-grid button {
@@ -2855,10 +3371,9 @@ button.suggest-chip {
 }
 
 .tree-name-row {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
+  display: block;
+  max-width: 100%;
+  text-align: center;
 }
 
 .gender {
@@ -3011,16 +3526,84 @@ button.suggest-chip {
   right: 0.6rem;
   z-index: 2;
   flex-direction: row;
+  align-items: center;
   margin: 0;
   max-width: none;
 }
 
-.tree-zoom button {
+.tree-zoom-btn {
   width: 2rem;
   height: 2rem;
   padding: 0;
   font-size: 1.25rem;
   line-height: 1;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-group:first-child {
+  padding-top: 0;
+}
+
+.settings-group:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.settings-group h4 {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.settings-me {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin: 0;
+  max-width: 420px;
+}
+
+.settings-me h4 {
+  margin: 0;
+}
+
+.settings-me-tile {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+}
+
+.settings-me-person {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  color: inherit;
+}
+
+.settings-me-person:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-radius: var(--radius);
+}
+
+.settings-me-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tree-calculator {

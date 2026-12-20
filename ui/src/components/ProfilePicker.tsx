@@ -1,19 +1,27 @@
 import { useState } from "react";
 
-import { api, type UserProfile } from "../api";
+import { api, type PersonSummary, type UserProfile } from "../api";
 import { useT } from "../i18n";
 import { useAction } from "../useAction";
-import { Avatar } from "./Avatar";
 import { ErrorText } from "./ErrorText";
 import { NameForm } from "./NameForm";
+import { ProfileAvatar } from "./ProfileAvatar";
 
 interface Props {
   profiles: UserProfile[];
   lastProfileId: string | null;
+  meByProfile: Record<string, PersonSummary>;
+  thumbnailsDir: string | null;
   onChanged: () => Promise<void>;
 }
 
-export function ProfilePicker({ profiles, lastProfileId, onChanged }: Props) {
+export function ProfilePicker({
+  profiles,
+  lastProfileId,
+  meByProfile,
+  thumbnailsDir,
+  onChanged,
+}: Props) {
   const t = useT();
   const [adding, setAdding] = useState(false);
   const { run, error, busy } = useAction();
@@ -51,18 +59,26 @@ export function ProfilePicker({ profiles, lastProfileId, onChanged }: Props) {
       <div className="card wide">
         <h1>{t("profile-picker-title")}</h1>
         <div className="profile-grid">
-          {profiles.map((profile) => (
-            <button
-              key={profile.id}
-              className="profile-tile"
-              onClick={() => select(profile.id)}
-              disabled={busy}
-              autoFocus={profile.id === lastProfileId}
-            >
-              <Avatar name={profile.name} size={64} />
-              <span>{profile.name}</span>
-            </button>
-          ))}
+          {profiles.map((profile) => {
+            const me = meByProfile[profile.id];
+            return (
+              <button
+                key={profile.id}
+                className="profile-tile"
+                onClick={() => select(profile.id)}
+                disabled={busy}
+                autoFocus={profile.id === lastProfileId}
+              >
+                <ProfileAvatar
+                  name={profile.name}
+                  avatar={me?.avatar ?? null}
+                  thumbnailsDir={thumbnailsDir ?? ""}
+                  size={64}
+                />
+                <span>{profile.name}</span>
+              </button>
+            );
+          })}
         </div>
         <ErrorText error={error} />
         {adding ? (

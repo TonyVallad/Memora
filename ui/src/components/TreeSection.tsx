@@ -1,16 +1,21 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
-import { api, type FamilyTree, type PersonSummary, type TreeMode, type TreeView } from "../api";
+import {
+  api,
+  type FamilyTree,
+  type PersonSummary,
+  type SiblingOrder,
+  type TreeMode,
+  type TreeView,
+} from "../api";
 import { kinshipLabel } from "../kinship";
 import { useT } from "../i18n";
-import { personLabel, personMatchesAnyName } from "../personLabel";
+import { personLabel } from "../personLabel";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { FaceCrop } from "./FaceCrop";
 import { FamilyBoard } from "./FamilyBoard";
-import { PersonName } from "./PersonName";
-import { Portrait } from "./Portrait";
+import { PersonPicker } from "./PersonPicker";
 
 const VIEWS = ["full", "hourglass", "ancestors", "descendants"] as const;
 
@@ -19,10 +24,24 @@ interface Props {
   focusId: string | null;
   cursorZoom: boolean;
   defaultMode: TreeView;
+  defaultDepth: number;
+  defaultShowPartners: boolean;
+  defaultPartnerOfCenter: boolean;
+  siblingOrder: SiblingOrder;
   onOpenPerson: (id: string) => void;
 }
 
-export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpenPerson }: Props) {
+export function TreeSection({
+  profileId,
+  focusId,
+  cursorZoom,
+  defaultMode,
+  defaultDepth,
+  defaultShowPartners,
+  defaultPartnerOfCenter,
+  siblingOrder,
+  onOpenPerson,
+}: Props) {
   const t = useT();
   const { run, error } = useAction();
   const [people, setPeople] = useState<PersonSummary[]>([]);
@@ -31,13 +50,14 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
   const [picked, setPicked] = useState<string | null>(focusId);
   const [seenFocus, setSeenFocus] = useState(focusId);
   const [mode, setMode] = useState<TreeMode>(defaultMode);
-  const [depth, setDepth] = useState(3);
-  const [everyone, setEveryone] = useState(false);
+  const [depth, setDepth] = useState(defaultDepth > 0 ? defaultDepth : 3);
+  const [everyone, setEveryone] = useState(defaultDepth === 0);
+  const [partnerOfCenter, setPartnerOfCenter] = useState(defaultPartnerOfCenter);
+  const [showPartners, setShowPartners] = useState(defaultShowPartners);
   const [tree, setTree] = useState<FamilyTree | null>(null);
   const [revision, setRevision] = useState(0);
   const [picker, setPicker] = useState<null | "focus" | "from" | "to">(null);
-  const [query, setQuery] = useState("");
-  const [related, setRelated] = useState(false);
+  const [panel, setPanel] = useState<null | "related" | "settings">(null);
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [compared, setCompared] = useState<string | null>(null);
@@ -66,19 +86,27 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
   useEffect(() => {
     if (!focus) return;
     let cancelled = false;
-    void api.familyTree(focus, mode, everyone ? 0 : depth).then((value) => {
-      if (!cancelled) setTree(value);
-    });
+    void api
+      .familyTree(focus, mode, everyone ? 0 : depth, {
+        partnerOfCenter,
+        showPartners,
+      })
+      .then((value) => {
+        if (!cancelled) setTree(value);
+      });
     return () => {
       cancelled = true;
     };
-  }, [focus, mode, depth, everyone, revision]);
+  }, [focus, mode, depth, everyone, partnerOfCenter, showPartners, revision]);
 
   const reload = () => setRevision((current) => current + 1);
   const centered = people.find((person) => person.id === focus);
   const personButton = (id: string) => {
     const person = people.find((item) => item.id === id);
     return person ? personLabel(person) : t("tree-pick-search");
+  };
+  const togglePanel = (next: "related" | "settings") => {
+    setPanel((current) => (current === next ? null : next));
   };
 
   return (
@@ -118,20 +146,14 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
         </label>
         <label className="field inline" title={t("tree-pick-hint")}>
           <span>{t("tree-pick")}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setQuery("");
-              setPicker("focus");
-            }}
-          >
+          <button type="button" onClick={() => setPicker("focus")}>
             {centered ? personLabel(centered) : t("tree-pick")}
           </button>
         </label>
         <button
           type="button"
-          className={related ? "primary" : ""}
-          onClick={() => setRelated((open) => !open)}
+          className={panel === "related" ? "primary" : ""}
+          onClick={() => togglePanel("related")}
         >
           {t("tree-calculator")}
         </button>
@@ -165,18 +187,54 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
             layout="fill"
             cursorZoom={cursorZoom}
             fit
+            siblingOrder={siblingOrder}
             onOpenPerson={onOpenPerson}
             onFocusPerson={setPicked}
             onChanged={reload}
+            zoomAfter={
+              <button
+                type="button"
+                className={panel === "settings" ? "primary icon-button" : "icon-button"}
+                aria-label={t("tree-settings")}
+                title={t("tree-settings")}
+                onClick={() => togglePanel("settings")}
+              >
+                <SettingsGearIcon />
+              </button>
+            }
           />
         )}
-        {related && (
+        {panel === "settings" && (
+          <aside className="side-panel">
+            <header className="side-panel-header">
+              <h3>{t("tree-settings")}</h3>
+              <ClosePanelButton onClick={() => setPanel(null)} />
+            </header>
+            <div className="tree-show-options">
+              <label className="check" title={t("tree-show-partners-hint")}>
+                <input
+                  type="checkbox"
+                  checked={showPartners}
+                  onChange={(event) => setShowPartners(event.target.checked)}
+                />
+                <span>{t("tree-show-partners")}</span>
+              </label>
+              <label className="check" title={t("tree-show-partner-hint")}>
+                <input
+                  type="checkbox"
+                  checked={partnerOfCenter}
+                  onChange={(event) => setPartnerOfCenter(event.target.checked)}
+                />
+                <span>{t("tree-show-partner")}</span>
+              </label>
+            </div>
+          </aside>
+        )}
+        {panel === "related" && (
           <aside className="side-panel">
             <header className="side-panel-header">
               <h3>{t("tree-calculator")}</h3>
-              <button type="button" onClick={() => setRelated(false)}>
-                {t("details-close")}
-              </button>
+              <ClosePanelButton onClick={() => setPanel(null)} />
             </header>
             <form
               className="tree-related"
@@ -193,25 +251,13 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
             >
               <label className="field">
                 <span>{t("tree-calculator-from")}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    setPicker("from");
-                  }}
-                >
+                <button type="button" onClick={() => setPicker("from")}>
                   {personButton(fromId)}
                 </button>
               </label>
               <label className="field">
                 <span>{t("tree-calculator-to")}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    setPicker("to");
-                  }}
-                >
+                <button type="button" onClick={() => setPicker("to")}>
                   {personButton(toId)}
                 </button>
               </label>
@@ -227,8 +273,7 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
         <PersonPicker
           people={people}
           thumbnailsDir={thumbs}
-          query={query}
-          onQuery={setQuery}
+          label={picker === "focus" ? t("tree-pick") : t("people-search")}
           onClose={() => setPicker(null)}
           onPick={(id) => {
             if (picker === "from") setFromId(id);
@@ -242,58 +287,34 @@ export function TreeSection({ profileId, focusId, cursorZoom, defaultMode, onOpe
   );
 }
 
-function PersonPicker({
-  people,
-  thumbnailsDir,
-  query,
-  onQuery,
-  onClose,
-  onPick,
-}: {
-  people: PersonSummary[];
-  thumbnailsDir: string;
-  query: string;
-  onQuery: (value: string) => void;
-  onClose: () => void;
-  onPick: (id: string) => void;
-}) {
+function ClosePanelButton({ onClick }: { onClick: () => void }) {
   const t = useT();
-  const matches = people.filter((person) => personMatchesAnyName(person, query));
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="tree-picker"
-        role="dialog"
-        aria-label={t("tree-pick")}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <input
-          autoFocus
-          value={query}
-          placeholder={t("tree-pick-search")}
-          onChange={(event) => onQuery(event.target.value)}
-        />
-        <div className="tree-picker-grid">
-          {matches.map((person) => (
-            <button key={person.id} type="button" onClick={() => onPick(person.id)}>
-              {person.avatar ? (
-                <FaceCrop
-                  pictureId={person.avatar.pictureId}
-                  thumbnailsDir={thumbnailsDir}
-                  x={person.avatar.x}
-                  y={person.avatar.y}
-                  width={person.avatar.width}
-                  height={person.avatar.height}
-                  alt=""
-                />
-              ) : (
-                <Portrait gender={person.gender} />
-              )}
-              <PersonName person={person} />
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+    <button
+      type="button"
+      className="picker-close"
+      aria-label={t("details-close")}
+      title={t("details-close")}
+      onClick={onClick}
+    >
+      <CloseIcon />
+    </button>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg className="picker-close-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function SettingsGearIcon() {
+  return (
+    <svg className="profile-tree-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
   );
 }

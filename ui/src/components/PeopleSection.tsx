@@ -8,11 +8,15 @@ import {
   type Person,
   type PersonDraft,
   type MapStyle,
+  type PictureThumb,
+  type ProfileTab,
   type Kinship,
   type LifeMarker,
   type PersonSummary,
   type PersonTogether,
+  type SiblingOrder,
   type TreeMode,
+  type TreeView,
   type RelationshipView,
   type Residence,
   type SearchHit,
@@ -30,14 +34,15 @@ import { ConfirmDialog, UnsavedDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { FamilyBoard } from "./FamilyBoard";
 import { GroupsSection } from "./GroupsSection";
+import { PartialDatePicker } from "./PartialDatePicker";
 import { TimelineView } from "./TimelineView";
-import { rememberView } from "./ViewModeBar";
 import { MapView } from "./MapSection";
 import { FaceCrop, PictureHover } from "./FaceCrop";
 import { Portrait } from "./Portrait";
 import { useFaceAttention } from "./FaceStatus";
 import { FaceActionRow } from "./FaceActionRow";
-import { FaceTagForm, UntaggedFaces } from "./Viewer";
+import { UntaggedFaces, Viewer } from "./Viewer";
+import { AddPersonIcon } from "./AddPersonIcon";
 import { NameField, usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
 import { Thumbnail } from "./Thumbnail";
@@ -67,13 +72,14 @@ interface Props {
   stripHeight: number;
   onStripHeight: (height: number, commit: boolean) => void;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
-  /** Opens a picture from a profile gallery. */
-  onOpenPicture: (pictureId: string) => void;
   onOpenTree: (personId: string) => void;
   /** Asks before a sidebar or header action leaves a profile that still has edits. */
   registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
   cursorZoom: boolean;
   treeDepth: number;
+  profileTreeMode: TreeView;
+  siblingOrder: SiblingOrder;
+  profileTab: ProfileTab;
 }
 
 export function PeopleSection({
@@ -88,11 +94,13 @@ export function PeopleSection({
   stripHeight,
   onStripHeight,
   registerVersionDrop,
-  onOpenPicture,
   onOpenTree,
   registerLeaveGuard,
   cursorZoom,
   treeDepth,
+  profileTreeMode,
+  siblingOrder,
+  profileTab,
 }: Props) {
   const t = useT();
   const [screen, setScreen] = useState<Screen>("list");
@@ -106,7 +114,6 @@ export function PeopleSection({
         margin={margin}
         onBack={onClose}
         onOpen={onOpenRelated}
-        onOpenPicture={onOpenPicture}
         libraryPath={libraryPath}
         mapStyle={mapStyle}
         onMapStyle={onMapStyle}
@@ -117,6 +124,9 @@ export function PeopleSection({
         registerLeaveGuard={registerLeaveGuard}
         cursorZoom={cursorZoom}
         treeDepth={treeDepth}
+        profileTreeMode={profileTreeMode}
+        siblingOrder={siblingOrder}
+        profileTab={profileTab}
       />
     );
   }
@@ -203,16 +213,6 @@ function AttentionMark({ count, label }: { count: number; label: string }) {
       <span className="attention-count">({count})</span>
       <span className="attention-dot" />
     </span>
-  );
-}
-
-function AddPersonIcon() {
-  return (
-    <svg className="add-person-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="9.5" cy="8" r="3.1" />
-      <path d="M3.2 19.2v-1a4.4 4.4 0 0 1 4.4-4.4h3.8a4.4 4.4 0 0 1 4 2.5" />
-      <path d="M17.2 13.2v6.2M14.1 16.3h6.2" />
-    </svg>
   );
 }
 
@@ -327,15 +327,6 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
           margin={margin}
           onOpen={onOpen}
           onChanged={() => refresh()}
-          renderTag={(done) => (
-            <FaceTagForm
-              faceId={face.id}
-              onChanged={() => {
-                done();
-                refresh();
-              }}
-            />
-          )}
         />
       ))}
     </div>
@@ -525,7 +516,6 @@ function PersonProfile({
   margin,
   onBack,
   onOpen,
-  onOpenPicture,
   libraryPath,
   mapStyle,
   onMapStyle,
@@ -536,13 +526,15 @@ function PersonProfile({
   registerLeaveGuard,
   cursorZoom,
   treeDepth,
+  profileTreeMode,
+  siblingOrder,
+  profileTab,
 }: {
   profileId: string;
   personId: string;
   margin: number;
   onBack: () => void;
   onOpen: (id: string) => void;
-  onOpenPicture: (pictureId: string) => void;
   libraryPath: string;
   mapStyle: MapStyle;
   onMapStyle: (style: MapStyle) => void;
@@ -553,6 +545,9 @@ function PersonProfile({
   registerLeaveGuard: (guard: ((go: () => void) => void) | null) => void;
   cursorZoom: boolean;
   treeDepth: number;
+  profileTreeMode: TreeView;
+  siblingOrder: SiblingOrder;
+  profileTab: ProfileTab;
 }) {
   const t = useT();
   const { refresh } = useImport();
@@ -565,11 +560,16 @@ function PersonProfile({
   const [dir, setDir] = useState("");
   const [tab, setTab] = useState<
     "gallery" | "map" | "timeline" | "information" | "tree" | "people"
-  >("gallery");
+  >(profileTab);
   const [timeline, setTimeline] = useState<{ dir: string; hits: SearchHit[] } | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [withPerson, setWithPerson] = useState<string | null>(null);
+  const [viewer, setViewer] = useState<{
+    pictures: PictureThumb[];
+    index: number;
+    dir: string;
+  } | null>(null);
   const [shownId, setShownId] = useState(personId);
   const [baseline, setBaseline] = useState<string | null>(
     personId === "new" ? editableSnapshot(blankPerson()) : null,
@@ -577,10 +577,11 @@ function PersonProfile({
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
   if (shownId !== personId) {
     setShownId(personId);
-    setTab("gallery");
+    setTab(profileTab);
     setTimeline(null);
     setChoosingPhoto(false);
     setWithPerson(null);
+    setViewer(null);
     setPendingLeave(null);
     setPerson(personId === "new" ? blankPerson() : null);
     setBaseline(personId === "new" ? editableSnapshot(blankPerson()) : null);
@@ -597,12 +598,11 @@ function PersonProfile({
       setKnown(listed.items);
       setDir(listed.thumbnailsDir);
       if (personId === "new") return;
-      const [loaded, pics, company, found, modes] = await Promise.all([
+      const [loaded, pics, company, found] = await Promise.all([
         api.getPerson(personId),
         api.personPictures(personId),
         api.peopleTogether(personId),
         api.searchPictures({ people: [personId], matchAllPeople: true }),
-        api.viewModes(profileId),
       ]);
       setPerson(loaded);
       setBaseline(editableSnapshot(loaded));
@@ -611,10 +611,6 @@ function PersonProfile({
       setTogether(company.items);
       setTimeline({ dir: found.thumbnailsDir, hits: found.hits });
       setNames(Object.fromEntries(listed.items.map((person) => [person.id, person.displayName])));
-      const saved = modes.person;
-      if (saved === "map") setTab("map");
-      if (saved === "timeline") setTab("timeline");
-      if (saved === "grid") setTab("gallery");
     });
   }, [run, personId, profileId]);
 
@@ -684,9 +680,6 @@ function PersonProfile({
   const chooseTab = (next: typeof tab) => {
     setChoosingPhoto(false);
     setTab(next);
-    if (person.id && (next === "gallery" || next === "map" || next === "timeline")) {
-      rememberView(profileId, "person", next === "gallery" ? "grid" : next);
-    }
   };
 
   return (
@@ -793,7 +786,7 @@ function PersonProfile({
               <input
                 value={person.givenName ?? ""}
                 onChange={(event) =>
-                  setPerson({ ...person, givenName: emptyToNull(event.target.value) })
+                  setPerson({ ...person, givenName: rawName(event.target.value) })
                 }
               />
             ) : (
@@ -804,9 +797,7 @@ function PersonProfile({
                 thumbnailsDir={dir}
                 margin={margin}
                 placeholder={t("people-given")}
-                onChange={(givenName) =>
-                  setPerson({ ...person, givenName: emptyToNull(givenName) })
-                }
+                onChange={(givenName) => setPerson({ ...person, givenName: rawName(givenName) })}
                 onPick={(picked) => askLeave(() => onOpen(picked.id))}
               />
             )}
@@ -817,7 +808,7 @@ function PersonProfile({
               <input
                 value={person.familyName ?? ""}
                 onChange={(event) =>
-                  setPerson({ ...person, familyName: emptyToNull(event.target.value) })
+                  setPerson({ ...person, familyName: rawName(event.target.value) })
                 }
               />
             ) : (
@@ -829,7 +820,7 @@ function PersonProfile({
                 margin={margin}
                 placeholder={t("people-family")}
                 onChange={(familyName) =>
-                  setPerson({ ...person, familyName: emptyToNull(familyName) })
+                  setPerson({ ...person, familyName: rawName(familyName) })
                 }
                 onPick={(picked) => askLeave(() => onOpen(picked.id))}
               />
@@ -840,7 +831,7 @@ function PersonProfile({
             <input
               value={person.maidenName ?? ""}
               onChange={(event) =>
-                setPerson({ ...person, maidenName: emptyToNull(event.target.value) })
+                setPerson({ ...person, maidenName: rawName(event.target.value) })
               }
             />
           </label>
@@ -851,10 +842,7 @@ function PersonProfile({
               onChange={(event) =>
                 setPerson({
                   ...person,
-                  nicknames: event.target.value
-                    .split(",")
-                    .map((name) => name.trim())
-                    .filter(Boolean),
+                  nicknames: event.target.value.split(","),
                 })
               }
             />
@@ -862,7 +850,7 @@ function PersonProfile({
           <label className="field">
             <span>{t("people-gender")}</span>
             <select
-              value={person.gender ?? ""}
+              value={person.gender === "other" ? "" : (person.gender ?? "")}
               onChange={(event) =>
                 setPerson({
                   ...person,
@@ -873,7 +861,6 @@ function PersonProfile({
               <option value="">{t("people-gender-none")}</option>
               <option value="female">{t("people-gender-female")}</option>
               <option value="male">{t("people-gender-male")}</option>
-              <option value="other">{t("people-gender-other")}</option>
             </select>
           </label>
           <LifeDate
@@ -918,6 +905,7 @@ function PersonProfile({
                     const next = me === person.id ? null : person.id;
                     await api.setMe(profileId, next);
                     setMe(next);
+                    refresh();
                   })
                 }
               >
@@ -925,7 +913,7 @@ function PersonProfile({
               </button>
             )}
             {person.id && (
-              <button disabled={busy} onClick={() => setConfirmDelete(true)}>
+              <button className="danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
                 {t("people-delete")}
               </button>
             )}
@@ -948,6 +936,8 @@ function PersonProfile({
           onOpenTree={(id) => askLeave(() => onOpenTree(id))}
           cursorZoom={cursorZoom}
           treeDepth={treeDepth}
+          treeMode={profileTreeMode}
+          siblingOrder={siblingOrder}
         />
       )}
       {confirmDelete && person?.id && (
@@ -974,7 +964,13 @@ function PersonProfile({
           thumbnailsDir={timeline.dir}
           names={names}
           birth={person.birth}
-          onOpen={(id) => askLeave(() => onOpenPicture(id))}
+          onOpen={(id) =>
+            askLeave(() => {
+              const index = timeline.hits.findIndex((hit) => hit.id === id);
+              if (index < 0) return;
+              setViewer({ pictures: timeline.hits, index, dir: timeline.dir });
+            })
+          }
         />
       )}
       {showMap && (
@@ -1040,7 +1036,17 @@ function PersonProfile({
                   key={face.pictureId}
                   type="button"
                   className="tile"
-                  onClick={() => askLeave(() => onOpenPicture(face.pictureId))}
+                  onClick={() =>
+                    askLeave(() => {
+                      const list = wholePictures(pictures).map((item) => ({
+                        id: item.pictureId,
+                        hasThumbnail: true,
+                      }));
+                      const index = list.findIndex((item) => item.id === face.pictureId);
+                      if (index < 0) return;
+                      setViewer({ pictures: list, index, dir });
+                    })
+                  }
                 >
                   <PictureHover
                     pictureId={face.pictureId}
@@ -1062,8 +1068,10 @@ function PersonProfile({
         <SharedPictures
           personId={person.id}
           otherId={withPerson}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onOpenPerson={(id) => askLeave(() => onOpen(id))}
           onBack={() => setWithPerson(null)}
-          onOpenPicture={(id) => askLeave(() => onOpenPicture(id))}
         />
       )}
       {showPeople &&
@@ -1116,6 +1124,17 @@ function PersonProfile({
           onStay={() => setPendingLeave(null)}
         />
       )}
+      {viewer && (
+        <Viewer
+          pictures={viewer.pictures}
+          startIndex={viewer.index}
+          thumbnailsDir={viewer.dir}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onOpenPerson={(id) => askLeave(() => onOpen(id))}
+          onClose={() => setViewer(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1123,17 +1142,22 @@ function PersonProfile({
 function SharedPictures({
   personId,
   otherId,
+  libraryPath,
+  registerVersionDrop,
+  onOpenPerson,
   onBack,
-  onOpenPicture,
 }: {
   personId: string;
   otherId: string;
+  libraryPath: string;
+  registerVersionDrop: (handler: ((path: string) => void) | null) => void;
+  onOpenPerson: (id: string) => void;
   onBack: () => void;
-  onOpenPicture: (id: string) => void;
 }) {
   const t = useT();
   const { pictures } = usePreviewSizes();
   const [view, setView] = useState<SearchView | null>(null);
+  const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     void api.searchPictures({ people: [personId, otherId], matchAllPeople: true }).then((found) => {
@@ -1152,17 +1176,28 @@ function SharedPictures({
         <p className="muted">{t("people-together-empty")}</p>
       ) : (
         <div className="recent-grid sized" style={thumbStyle(pictures)}>
-          {view.hits.map((hit) => (
+          {view.hits.map((hit, index) => (
             <button
               key={hit.id}
               type="button"
               className="tile"
-              onClick={() => onOpenPicture(hit.id)}
+              onClick={() => setViewerIndex(index)}
             >
               <Thumbnail picture={hit} thumbnailsDir={view.thumbnailsDir} />
             </button>
           ))}
         </div>
+      )}
+      {view && viewerIndex !== null && (
+        <Viewer
+          pictures={view.hits}
+          startIndex={viewerIndex}
+          thumbnailsDir={view.thumbnailsDir}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onOpenPerson={onOpenPerson}
+          onClose={() => setViewerIndex(null)}
+        />
       )}
     </div>
   );
@@ -1182,62 +1217,21 @@ function LifeDate({
   onPlace: (place: string | null) => void;
 }) {
   const t = useT();
-  const language = useLanguage();
-  const [editing, setEditing] = useState(false);
-  const year = date ? ("decade" in date ? date.decade : date.year) : "";
-  const month = date && "month" in date ? date.month : "";
-  const day = date && "day" in date ? date.day : "";
-  const change = (nextYear: string, nextMonth: string, nextDay: string) => {
-    const y = Number(nextYear);
-    if (!nextYear || !Number.isInteger(y)) return onDate(null);
-    if (!nextMonth) return onDate({ precision: "year", year: y });
-    const m = Number(nextMonth);
-    if (!nextDay) return onDate({ precision: "month", year: y, month: m });
-    onDate({ precision: "day", year: y, month: m, day: Number(nextDay) });
-  };
-  const summary = date
-    ? [formatPartialDate(date, language, t), place].filter(Boolean).join(" · ")
-    : (place ?? t("people-date-unknown"));
   return (
     <div className="field profile-wide">
       <span>{label}</span>
-      {editing ? (
-        <div className="field-row">
-          <input
-            inputMode="numeric"
-            placeholder={t("people-year")}
-            value={year}
-            onChange={(event) => change(event.target.value, String(month), String(day))}
-          />
-          <input
-            inputMode="numeric"
-            placeholder={t("people-month")}
-            value={month}
-            onChange={(event) => change(String(year), event.target.value, String(day))}
-          />
-          <input
-            inputMode="numeric"
-            placeholder={t("people-day")}
-            value={day}
-            onChange={(event) => change(String(year), String(month), event.target.value)}
-          />
-          <input
-            placeholder={t("people-place")}
-            value={place ?? ""}
-            onChange={(event) => onPlace(emptyToNull(event.target.value))}
-          />
-          <button type="button" onClick={() => setEditing(false)}>
-            {t("people-date-done")}
-          </button>
-        </div>
-      ) : (
-        <div className="life-date">
-          <span className={date || place ? undefined : "muted"}>{summary}</span>
-          <button type="button" onClick={() => setEditing(true)}>
-            {t("details-edit")}
-          </button>
-        </div>
-      )}
+      <div className="field-row life-date-edit">
+        <PartialDatePicker
+          value={date}
+          onChange={onDate}
+          maxYear={new Date().getFullYear()}
+        />
+        <input
+          placeholder={t("people-place")}
+          value={place ?? ""}
+          onChange={(event) => onPlace(emptyToNull(event.target.value))}
+        />
+      </div>
     </div>
   );
 }
@@ -1317,24 +1311,31 @@ function editableSnapshot(person: Person): string {
 }
 
 function draftOf(person: Person): PersonDraft {
-  const joined = joinedName(person.givenName, person.familyName);
+  const givenName = emptyToNull(person.givenName ?? "");
+  const familyName = emptyToNull(person.familyName ?? "");
+  const joined = joinedName(givenName, familyName);
   return {
-    displayName: joined || person.displayName,
-    givenName: person.givenName,
-    familyName: person.familyName,
-    maidenName: person.maidenName,
-    nicknames: person.nicknames,
-    gender: person.gender,
+    displayName: joined || person.displayName.trim(),
+    givenName,
+    familyName,
+    maidenName: emptyToNull(person.maidenName ?? ""),
+    nicknames: person.nicknames.map((name) => name.trim()).filter(Boolean),
+    gender: person.gender === "other" ? null : person.gender,
     birth: person.birth,
-    birthPlace: person.birthPlace,
+    birthPlace: emptyToNull(person.birthPlace ?? ""),
     death: person.death,
-    deathPlace: person.deathPlace,
-    notes: person.notes,
+    deathPlace: emptyToNull(person.deathPlace ?? ""),
+    notes: emptyToNull(person.notes ?? ""),
   };
 }
 
 function emptyDraft(displayName: string): PersonDraft {
   return { ...draftOf(blankPerson()), displayName };
+}
+
+/** Keep spaces while typing; empty string becomes null. */
+function rawName(value: string): string | null {
+  return value === "" ? null : value;
 }
 
 function emptyToNull(value: string): string | null {
@@ -1369,6 +1370,9 @@ function ProfileKinship({ me, personId }: { me: string | null; personId: string 
 
 const TREE_DEPTHS = [1, 2, 3, 4, 5, 6, 8];
 
+const LINK_GROUPS = ["partners", "parents", "children", "siblings"] as const;
+type LinkGroup = (typeof LINK_GROUPS)[number];
+
 function ProfileFamily({
   personId,
   profileId,
@@ -1379,6 +1383,8 @@ function ProfileFamily({
   onOpenTree,
   cursorZoom,
   treeDepth,
+  treeMode,
+  siblingOrder,
 }: {
   personId: string;
   profileId: string;
@@ -1389,14 +1395,19 @@ function ProfileFamily({
   onOpenTree: (id: string) => void;
   cursorZoom: boolean;
   treeDepth: number;
+  treeMode: TreeView;
+  siblingOrder: SiblingOrder;
 }) {
   const t = useT();
   const { run, error, busy } = useAction();
   const [focusId, setFocusId] = useState(personId);
   const [seenPerson, setSeenPerson] = useState(personId);
-  const [mode, setMode] = useState<TreeMode>("hourglass");
+  const [mode, setMode] = useState<TreeMode>(treeMode);
   const [depth, setDepth] = useState(treeDepth > 0 ? treeDepth : 2);
   const [everyone, setEveryone] = useState(treeDepth === 0);
+  const [partnerOfCenter, setPartnerOfCenter] = useState(false);
+  const [showPartners, setShowPartners] = useState(true);
+  const [panel, setPanel] = useState<"links" | "settings" | null>(null);
   const [tree, setTree] = useState<Awaited<ReturnType<typeof api.familyTree>> | null>(null);
   const [links, setLinks] = useState<RelationshipView[]>([]);
   const [revision, setRevision] = useState(0);
@@ -1405,13 +1416,19 @@ function ProfileFamily({
     setSeenPerson(personId);
     setFocusId(personId);
     setTree(null);
+    setPanel(null);
   }
   const reload = () => setRevision((current) => current + 1);
+  const togglePanel = (next: "links" | "settings") =>
+    setPanel((current) => (current === next ? null : next));
 
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      api.familyTree(focusId, mode, everyone ? 0 : depth),
+      api.familyTree(focusId, mode, everyone ? 0 : depth, {
+        partnerOfCenter,
+        showPartners,
+      }),
       api.relationshipsOf(personId),
     ]).then(([family, relatives]) => {
       if (cancelled) return;
@@ -1421,82 +1438,185 @@ function ProfileFamily({
     return () => {
       cancelled = true;
     };
-  }, [personId, focusId, mode, depth, everyone, revision]);
+  }, [personId, focusId, mode, depth, everyone, partnerOfCenter, showPartners, revision]);
 
-  const names = new Map(people.map((person) => [person.id, person.displayName]));
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const grouped = LINK_GROUPS.map((group) => ({
+    group,
+    items: links.filter((link) => linkGroupOf(link.role) === group),
+  })).filter((entry) => entry.items.length > 0);
 
   return (
     <div className="profile-tree">
-      <div className="profile-tree-board">
-        <div className="profile-tree-tools">
-          <select
-            value={mode}
-            title={t("tree-view-hint")}
-            onChange={(event) => setMode(event.target.value as TreeMode)}
-          >
-            {(["hourglass", "full", "ancestors", "descendants"] as const).map((item) => (
-              <option key={item} value={item}>
-                {t(`tree-${item}`)}
-              </option>
-            ))}
-          </select>
-          <label className="field inline">
-            <span>{t("tree-generations")}</span>
+      <div className="profile-tree-stage">
+        <div className="profile-tree-board">
+          <div className="profile-tree-tools">
             <select
-              value={everyone ? "all" : String(depth)}
-              onChange={(event) => {
-                if (event.target.value === "all") {
-                  setEveryone(true);
-                  return;
-                }
-                setEveryone(false);
-                setDepth(Number(event.target.value));
-              }}
+              value={mode}
+              title={t("tree-view-hint")}
+              onChange={(event) => setMode(event.target.value as TreeMode)}
             >
-              {TREE_DEPTHS.map((value) => (
-                <option key={value} value={value}>
-                  {value}
+              {(["hourglass", "full", "ancestors", "descendants"] as const).map((item) => (
+                <option key={item} value={item}>
+                  {t(`tree-${item}`)}
                 </option>
               ))}
-              <option value="all">{t("tree-generations-all")}</option>
             </select>
-          </label>
+            <label className="field inline">
+              <span>{t("tree-generations")}</span>
+              <select
+                value={everyone ? "all" : String(depth)}
+                onChange={(event) => {
+                  if (event.target.value === "all") {
+                    setEveryone(true);
+                    return;
+                  }
+                  setEveryone(false);
+                  setDepth(Number(event.target.value));
+                }}
+              >
+                {TREE_DEPTHS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+                <option value="all">{t("tree-generations-all")}</option>
+              </select>
+            </label>
+          </div>
+          {tree && (
+            <FamilyBoard
+              tree={tree}
+              thumbnailsDir={thumbnailsDir}
+              profileId={profileId}
+              meId={meId}
+              people={people}
+              layout="fill"
+              cursorZoom={cursorZoom}
+              fit
+              siblingOrder={siblingOrder}
+              onFocusPerson={setFocusId}
+              onOpenPerson={onOpen}
+              onChanged={reload}
+              zoomBefore={
+                <button
+                  type="button"
+                  className={panel === "links" ? "primary" : undefined}
+                  onClick={() => togglePanel("links")}
+                >
+                  {t("people-links")}
+                </button>
+              }
+              zoomAfter={
+                <>
+                  <button
+                    type="button"
+                    className={panel === "settings" ? "primary icon-button" : "icon-button"}
+                    aria-label={t("tree-settings")}
+                    title={t("tree-settings")}
+                    onClick={() => togglePanel("settings")}
+                  >
+                    <SettingsGearIcon />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label={t("tree-open")}
+                    title={t("tree-open")}
+                    onClick={() => onOpenTree(personId)}
+                  >
+                    <OpenTreeIcon />
+                  </button>
+                </>
+              }
+            />
+          )}
         </div>
-        {tree && (
-          <FamilyBoard
-            tree={tree}
-            thumbnailsDir={thumbnailsDir}
-            profileId={profileId}
-            meId={meId}
-            people={people}
-            layout="fill"
-            cursorZoom={cursorZoom}
-            fit
-            onFocusPerson={setFocusId}
-            onOpenPerson={onOpen}
-            onChanged={reload}
-          />
+        {panel === "settings" && (
+          <aside className="side-panel">
+            <header className="side-panel-header">
+              <h3>{t("tree-settings")}</h3>
+              <ClosePanelButton onClick={() => setPanel(null)} />
+            </header>
+            <div className="tree-show-options">
+              <label className="check" title={t("tree-show-partners-hint")}>
+                <input
+                  type="checkbox"
+                  checked={showPartners}
+                  onChange={(event) => setShowPartners(event.target.checked)}
+                />
+                <span>{t("tree-show-partners")}</span>
+              </label>
+              <label className="check" title={t("tree-show-partner-hint")}>
+                <input
+                  type="checkbox"
+                  checked={partnerOfCenter}
+                  onChange={(event) => setPartnerOfCenter(event.target.checked)}
+                />
+                <span>{t("tree-show-partner")}</span>
+              </label>
+            </div>
+          </aside>
+        )}
+        {panel === "links" && (
+          <aside className="side-panel">
+            <header className="side-panel-header">
+              <h3>{t("people-links")}</h3>
+              <ClosePanelButton onClick={() => setPanel(null)} />
+            </header>
+            {grouped.length === 0 && <p className="muted">{t("tree-empty")}</p>}
+            {grouped.map(({ group, items }) => (
+              <section key={group} className="profile-link-group">
+                <h4>{t(`people-links-${group}`)}</h4>
+                <ul className="profile-link-list">
+                  {items.map((link) => {
+                    const person = byId.get(link.personId);
+                    return (
+                      <li key={link.id} className="profile-link-row">
+                        <button
+                          type="button"
+                          className="profile-link-person"
+                          onClick={() => onOpen(link.personId)}
+                        >
+                          {person?.avatar ? (
+                            <FaceCrop
+                              pictureId={person.avatar.pictureId}
+                              thumbnailsDir={thumbnailsDir}
+                              x={person.avatar.x}
+                              y={person.avatar.y}
+                              width={person.avatar.width}
+                              height={person.avatar.height}
+                              alt=""
+                            />
+                          ) : (
+                            <Portrait gender={person?.gender ?? null} />
+                          )}
+                          <span className="profile-link-text">
+                            <span className="profile-link-name">
+                              {person ? <PersonName person={person} /> : link.role}
+                            </span>
+                            <span className="muted">{t(roleKey(link.role))}</span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="icon-bin"
+                          aria-label={t("people-delete")}
+                          title={t("people-delete")}
+                          onClick={() => setRemoving(link)}
+                        >
+                          <BinIcon />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            ))}
+            {error && <ErrorText error={error} />}
+          </aside>
         )}
       </div>
-      <aside className="profile-tree-side">
-        <button type="button" onClick={() => onOpenTree(personId)}>
-          {t("tree-open")}
-        </button>
-        <h3>{t("people-links")}</h3>
-        {links.length === 0 && <p className="muted">{t("tree-empty")}</p>}
-        {links.map((link) => (
-          <div key={link.id} className="field-row">
-            <button type="button" onClick={() => onOpen(link.personId)}>
-              {names.get(link.personId) ?? link.role}
-            </button>
-            <span className="muted">{t(roleKey(link.role))}</span>
-            <button type="button" onClick={() => setRemoving(link)}>
-              {t("people-delete")}
-            </button>
-          </div>
-        ))}
-        {error && <ErrorText error={error} />}
-      </aside>
       {removing && (
         <ConfirmDialog
           title={t("people-links")}
@@ -1510,10 +1630,81 @@ function ProfileFamily({
               reload();
             })
           }
-          body={<p>{t("tree-remove", { name: names.get(removing.personId) ?? "" })}</p>}
+          body={
+            <p>
+              {t("tree-remove", {
+                name: byId.get(removing.personId)?.displayName ?? "",
+              })}
+            </p>
+          }
         />
       )}
     </div>
+  );
+}
+
+function linkGroupOf(role: string): LinkGroup {
+  switch (role) {
+    case "partner":
+      return "partners";
+    case "parent":
+    case "adoptiveParent":
+    case "stepParent":
+      return "parents";
+    case "child":
+    case "adoptiveChild":
+    case "stepChild":
+      return "children";
+    default:
+      return "siblings";
+  }
+}
+
+function ClosePanelButton({ onClick }: { onClick: () => void }) {
+  const t = useT();
+  return (
+    <button
+      type="button"
+      className="picker-close"
+      aria-label={t("details-close")}
+      title={t("details-close")}
+      onClick={onClick}
+    >
+      <CloseIcon />
+    </button>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg className="picker-close-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
+function SettingsGearIcon() {
+  return (
+    <svg className="profile-tree-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
+function OpenTreeIcon() {
+  return (
+    <svg className="profile-tree-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 4v7M8 8l4-4 4 4M5 14h14v6H5z" />
+    </svg>
+  );
+}
+
+function BinIcon() {
+  return (
+    <svg className="mark-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16M9 7V5h6v2M8 7l1 12h6l1-12" />
+    </svg>
   );
 }
 
@@ -1548,6 +1739,7 @@ function ProfileResidences({ personId }: { personId: string }) {
           </span>
           <button
             type="button"
+            className="danger"
             onClick={() =>
               void run(async () => {
                 await api.removeResidence(home.id);

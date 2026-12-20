@@ -149,8 +149,16 @@ fn clean_faces(faces: Vec<FaceRegion>) -> Vec<FaceRegion> {
         .filter(|face| face.width > 0.0 && face.height > 0.0)
         .map(|mut face| {
             face.name = clean(face.name.as_deref());
+            // MWG boxes must sit inside the picture or they do not read back.
+            let right = (face.x + face.width).clamp(0.0, 1.0);
+            let bottom = (face.y + face.height).clamp(0.0, 1.0);
+            face.x = face.x.clamp(0.0, 1.0);
+            face.y = face.y.clamp(0.0, 1.0);
+            face.width = (right - face.x).max(0.0);
+            face.height = (bottom - face.y).max(0.0);
             face
         })
+        .filter(|face| face.width > 0.0 && face.height > 0.0)
         .collect()
 }
 
@@ -823,5 +831,32 @@ mod tests {
             "1972-07"
         );
         assert_eq!(xmp_coordinate(-0.5, 'N', 'S'), "0,30.000000S");
+    }
+
+    #[test]
+    fn out_of_bounds_face_is_clamped_and_writes() {
+        let person = Uuid::new_v4();
+        let metadata = WritableMetadata {
+            faces: Some(vec![crate::metadata::FaceRegion {
+                name: Some("Xavier".into()),
+                person_id: Some(person),
+                x: 0.3,
+                y: -0.05,
+                width: 0.5,
+                height: 1.1,
+            }]),
+            person_names: Some(vec!["Xavier".into()]),
+            ..Default::default()
+        };
+        let cleaned = metadata.normalized();
+        let face = &cleaned.faces.as_ref().unwrap()[0];
+        assert!((face.y - 0.0).abs() < 1e-9);
+        assert!((face.height - 1.0).abs() < 1e-9);
+        let bytes = encode(image::ImageFormat::Jpeg);
+        let (_dir, result, read) = write_and_read("bounds.jpg", &bytes, &cleaned);
+        assert_eq!(result.written_to, WrittenTo::File);
+        assert!(WritableMetadata::from_metadata(&read).matches(&cleaned));
+        assert_eq!(read.person_names, ["Xavier"]);
+        assert_eq!(read.faces.len(), 1);
     }
 }

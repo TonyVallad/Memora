@@ -61,6 +61,35 @@ pub enum TreeMode {
     Cropped,
 }
 
+/// Optional partners and in-law bloodlines around the centered person's line.
+///
+/// The base tree is the centered person's bloodline. Partners of people on that
+/// line are included when `show_partners` is set. `of_center` adds each of those
+/// partners' own bloodline (parents, siblings, aunts, uncles, nieces, nephews…).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartnerBloodlines {
+    /// Bloodline of partners of the centered person (same reach as Full for them).
+    #[serde(default)]
+    pub of_center: bool,
+    /// Partners (and co-parents) of people on the bloodline. On by default.
+    #[serde(default = "default_true")]
+    pub show_partners: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for PartnerBloodlines {
+    fn default() -> Self {
+        Self {
+            of_center: false,
+            show_partners: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RelativeRequest {
@@ -133,6 +162,7 @@ pub struct TreePerson {
     pub birth: Option<PartialDate>,
     pub death: Option<PartialDate>,
     pub avatar: Option<FaceBox>,
+    pub picture_count: u32,
     pub kinship: Option<Kinship>,
 }
 
@@ -210,6 +240,7 @@ struct Brief {
     death: Option<PartialDate>,
     death_place: Option<String>,
     profile_face: Option<Uuid>,
+    picture_count: u32,
 }
 
 impl RelationKind {
@@ -431,6 +462,7 @@ pub fn family_tree(
     mode: TreeMode,
     depth: u32,
     me: Option<Uuid>,
+    bloodlines: PartnerBloodlines,
 ) -> Result<FamilyTree> {
     ensure_person(conn, focus)?;
     let links = load_links(conn)?;
@@ -443,30 +475,34 @@ pub fn family_tree(
     };
     let mut ids = HashSet::new();
     match mode {
-        TreeMode::Ancestors => {
-            walk(focus, depth, &links, true, &mut ids);
-            add_partners(&links, &mut ids);
-        }
-        TreeMode::Descendants => {
-            walk(focus, depth, &links, false, &mut ids);
-            add_partners(&links, &mut ids);
-        }
+        TreeMode::Ancestors => walk(focus, depth, &links, true, &mut ids),
+        TreeMode::Descendants => walk(focus, depth, &links, false, &mut ids),
         TreeMode::Hourglass => {
             walk(focus, depth, &links, true, &mut ids);
             walk(focus, depth, &links, false, &mut ids);
             add_siblings(focus, &links, &mut ids);
-            add_partners(&links, &mut ids);
         }
         TreeMode::Full => expand_family(focus, depth, &links, &mut ids),
         TreeMode::Cropped => {
             walk(focus, 2, &links, true, &mut ids);
             walk(focus, 1, &links, false, &mut ids);
             add_siblings(focus, &links, &mut ids);
-            add_partners(&links, &mut ids);
         }
     }
     ids.insert(focus);
-    tracing::debug!(people = ids.len(), ?mode, "family tree built");
+    if bloodlines.show_partners {
+        add_partners(&links, &mut ids);
+    }
+    if bloodlines.of_center {
+        add_partner_bloodlines(&[focus], depth, &links, &mut ids);
+    }
+    tracing::debug!(
+        people = ids.len(),
+        ?mode,
+        partner_of_center = bloodlines.of_center,
+        show_partners = bloodlines.show_partners,
+        "family tree built"
+    );
     tree_from(conn, focus, ids, &links, &people, me)
 }
 
@@ -956,6 +992,7 @@ fn tree_from(
             birth: person.birth,
             death: person.death,
             avatar: avatar(conn, person)?,
+            picture_count: person.picture_count,
             kinship,
         });
     }
@@ -1047,16 +1084,55 @@ fn add_siblings(focus: Uuid, links: &[Link], out: &mut HashSet<Uuid>) {
     }
 }
 
-/// Parents, children, siblings, and partners, repeated `depth` times.
+/// Parents, children, and siblings, repeated `depth` times.
+///
+/// Only the focus and people reached by climbing parent links are "ancestral".
+/// Siblings of ancestors (aunts, uncles) are collaterals: their children
+/// (cousins) are included, but we do not climb to their other parents or treat
+/// them as a second ancestral line — otherwise centering on a cousin opens the
+/// aunt/uncle's whole household. Descendants never climb to parents; co-parents
+/// stay out until Show adds partners. Callers add partners after.
 fn expand_family(focus: Uuid, depth: u32, links: &[Link], out: &mut HashSet<Uuid>) {
     out.insert(focus);
     let mut frontier = vec![focus];
+    // Focus is 0; parents are negative; children are positive.
+    let mut generation = HashMap::from([(focus, 0_i32)]);
+    let mut ancestral = HashSet::new();
     for _ in 0..depth {
         let mut next = Vec::new();
         for id in frontier {
-            for relative in around(id, links) {
-                if out.insert(relative) {
-                    next.push(relative);
+            let level = generation.get(&id).copied().unwrap_or(0);
+            let is_focus = id == focus;
+            let is_ancestral = ancestral.contains(&id);
+            // Parents: only along the blood path up from the focus.
+            if is_focus || is_ancestral {
+                for parent in parents_of(id, links) {
+                    let fresh = out.insert(parent);
+                    ancestral.insert(parent);
+                    if fresh {
+                        generation.insert(parent, level - 1);
+                        next.push(parent);
+                    }
+                }
+            }
+            // Children: focus, descendants, and collaterals (cousins via aunts).
+            // Skip children of ancestral nodes — those siblings are added below.
+            if is_focus || !is_ancestral {
+                for child in children_of(id, links) {
+                    if out.insert(child) {
+                        generation.insert(child, level + 1);
+                        next.push(child);
+                    }
+                }
+            }
+            // Siblings: focus (brothers/sisters) and ancestors (aunts/uncles).
+            // Collaterals do not open a further sibling web here.
+            if is_focus || is_ancestral {
+                for sibling in siblings_of(id, links) {
+                    if out.insert(sibling) {
+                        generation.entry(sibling).or_insert(level);
+                        next.push(sibling);
+                    }
                 }
             }
         }
@@ -1067,19 +1143,19 @@ fn expand_family(focus: Uuid, depth: u32, links: &[Link], out: &mut HashSet<Uuid
     }
 }
 
-fn around(id: Uuid, links: &[Link]) -> Vec<Uuid> {
-    let mut found = Vec::new();
-    for person in parents_of(id, links)
-        .into_iter()
-        .chain(children_of(id, links))
-        .chain(siblings_of(id, links))
-        .chain(partners_of(id, links))
-    {
-        if person != id && !found.contains(&person) {
-            found.push(person);
+/// Partners and co-parents of everyone already on the bloodline. One pass only:
+/// spouses appear, but their natal families are not walked (that needs Show →
+/// Partner's family for the centered person).
+fn add_partners(links: &[Link], out: &mut HashSet<Uuid>) {
+    let bloodline: Vec<Uuid> = out.iter().copied().collect();
+    for id in bloodline {
+        out.extend(partners_of(id, links));
+        for child in children_of(id, links) {
+            if out.contains(&child) {
+                out.extend(parents_of(child, links));
+            }
         }
     }
-    found
 }
 
 fn siblings_of(focus: Uuid, links: &[Link]) -> Vec<Uuid> {
@@ -1112,10 +1188,20 @@ fn siblings_of(focus: Uuid, links: &[Link]) -> Vec<Uuid> {
     siblings
 }
 
-fn add_partners(links: &[Link], out: &mut HashSet<Uuid>) {
-    let current: Vec<Uuid> = out.iter().copied().collect();
-    for id in current {
-        out.extend(partners_of(id, links));
+/// Bloodline of each seed's partners (parents, siblings, aunts, uncles, nieces,
+/// nephews, cousins, and further within `depth`), then those people's partners.
+fn add_partner_bloodlines(seeds: &[Uuid], depth: u32, links: &[Link], out: &mut HashSet<Uuid>) {
+    let mut partners = Vec::new();
+    for person in seeds {
+        for partner in partners_of(*person, links) {
+            if !partners.contains(&partner) {
+                partners.push(partner);
+            }
+        }
+    }
+    for partner in partners {
+        expand_family(partner, depth, links, out);
+        add_partners(links, out);
     }
 }
 
@@ -1759,10 +1845,14 @@ fn load_links(conn: &Connection) -> Result<Vec<Link>> {
 
 fn load_people(conn: &Connection) -> Result<Vec<Brief>> {
     let mut statement = conn.prepare(
-        "SELECT id, display_name, given_name, family_name, nicknames, gender, birth_year, death_year,
-                birth_precision, birth_year, birth_month, birth_day, birth_place,
-                death_precision, death_year, death_month, death_day, death_place, profile_face_id
-         FROM person",
+        "SELECT p.id, p.display_name, p.given_name, p.family_name, p.nicknames, p.gender,
+                p.birth_year, p.death_year,
+                p.birth_precision, p.birth_year, p.birth_month, p.birth_day, p.birth_place,
+                p.death_precision, p.death_year, p.death_month, p.death_day, p.death_place,
+                p.profile_face_id,
+                (SELECT COUNT(DISTINCT picture_id) FROM face
+                  WHERE person_id = p.id AND status = 'confirmed')
+         FROM person p",
     )?;
     let rows = statement.query_map([], |row| {
         let nicknames: String = row.get(4)?;
@@ -1780,6 +1870,7 @@ fn load_people(conn: &Connection) -> Result<Vec<Brief>> {
             death: catalog::date_from_row(row, 13)?,
             death_place: row.get(17)?,
             profile_face: optional_uuid(row, 18)?,
+            picture_count: row.get::<_, i64>(19)? as u32,
         })
     })?;
     let people = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -2106,7 +2197,15 @@ mod tests {
     #[test]
     fn cropped_tree_keeps_the_close_family() {
         let (conn, ids) = family();
-        let tree = family_tree(&conn, ids["me"], TreeMode::Cropped, 6, Some(ids["me"])).unwrap();
+        let tree = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Cropped,
+            6,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         let names: HashSet<_> = tree
             .people
             .iter()
@@ -2119,8 +2218,15 @@ mod tests {
         assert!(names.contains("Spouse"));
         assert!(!names.contains("Aunt"));
         assert!(!names.contains("Cousin"));
-        let hourglass =
-            family_tree(&conn, ids["me"], TreeMode::Hourglass, 3, Some(ids["me"])).unwrap();
+        let hourglass = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Hourglass,
+            3,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         let hourglass_names: HashSet<_> = hourglass
             .people
             .iter()
@@ -2129,7 +2235,15 @@ mod tests {
         assert!(hourglass_names.contains("Sis"));
         assert!(!hourglass_names.contains("Aunt"));
         assert!(!hourglass_names.contains("Cousin"));
-        let full = family_tree(&conn, ids["me"], TreeMode::Full, 3, Some(ids["me"])).unwrap();
+        let full = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Full,
+            3,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         let full_names: HashSet<_> = full
             .people
             .iter()
@@ -2138,22 +2252,45 @@ mod tests {
         assert!(full_names.contains("Aunt"));
         assert!(full_names.contains("Cousin"));
         assert!(!full_names.contains("Second"));
-        let further = family_tree(&conn, ids["me"], TreeMode::Full, 4, Some(ids["me"])).unwrap();
+        let further = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Full,
+            4,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         assert!(
             further
                 .people
                 .iter()
                 .any(|person| person.display_name == "Second")
         );
-        let everyone = family_tree(&conn, ids["me"], TreeMode::Full, 0, Some(ids["me"])).unwrap();
+        let everyone = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Full,
+            0,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         assert!(
             everyone
                 .people
                 .iter()
                 .any(|person| person.display_name == "Second")
         );
-        let ancestors =
-            family_tree(&conn, ids["me"], TreeMode::Ancestors, 6, Some(ids["me"])).unwrap();
+        let ancestors = family_tree(
+            &conn,
+            ids["me"],
+            TreeMode::Ancestors,
+            6,
+            Some(ids["me"]),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         let ancestor_names: HashSet<_> = ancestors
             .people
             .iter()
@@ -2161,6 +2298,220 @@ mod tests {
             .collect();
         assert!(!ancestor_names.contains("Cousin"));
         assert!(!ancestor_names.contains("Aunt"));
+    }
+
+    #[test]
+    fn partner_bloodlines_add_in_laws_when_asked() {
+        let conn = open_in_memory().unwrap();
+        let me = person(&conn, "Me", "female");
+        let sis = person(&conn, "Sis", "female");
+        let spouse = person(&conn, "Spouse", "male");
+        let fil = person(&conn, "Fil", "male");
+        let fil_sis = person(&conn, "FilSis", "female");
+        let bro_in_law = person(&conn, "BroInLaw", "male");
+        let nephew = person(&conn, "Nephew", "male");
+        let husband = person(&conn, "Husband", "male");
+        let his_dad = person(&conn, "HisDad", "male");
+        let dad = person(&conn, "Dad", "male");
+        parent(&conn, dad, me);
+        parent(&conn, dad, sis);
+        connect(&conn, me, spouse, RelationKind::Partner, None, None).unwrap();
+        parent(&conn, fil, spouse);
+        parent(&conn, fil, bro_in_law);
+        parent(&conn, fil, fil_sis);
+        parent(&conn, bro_in_law, nephew);
+        connect(&conn, sis, husband, RelationKind::Partner, None, None).unwrap();
+        parent(&conn, his_dad, husband);
+
+        let plain = family_tree(
+            &conn,
+            me,
+            TreeMode::Hourglass,
+            3,
+            Some(me),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
+        let plain_names: HashSet<_> = plain
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(plain_names.contains("Spouse"));
+        assert!(!plain_names.contains("Fil"));
+        assert!(!plain_names.contains("BroInLaw"));
+        assert!(!plain_names.contains("Nephew"));
+        assert!(!plain_names.contains("HisDad"));
+
+        let center = family_tree(
+            &conn,
+            me,
+            TreeMode::Hourglass,
+            3,
+            Some(me),
+            PartnerBloodlines {
+                of_center: true,
+                ..PartnerBloodlines::default()
+            },
+        )
+        .unwrap();
+        let center_names: HashSet<_> = center
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(center_names.contains("Fil"));
+        assert!(center_names.contains("BroInLaw"));
+        assert!(center_names.contains("FilSis"));
+        assert!(center_names.contains("Nephew"));
+        assert!(!center_names.contains("HisDad"));
+    }
+
+    #[test]
+    fn full_tree_keeps_partner_natal_family_behind_show_flags() {
+        let conn = open_in_memory().unwrap();
+        let mom = person(&conn, "Mom", "female");
+        let dad = person(&conn, "Dad", "male");
+        let child = person(&conn, "Child", "female");
+        let maternal = person(&conn, "Maternal", "female");
+        let paternal = person(&conn, "Paternal", "male");
+        let dad_sis = person(&conn, "DadSis", "female");
+        let niece = person(&conn, "Niece", "female");
+        let aunt = person(&conn, "Aunt", "female");
+        let uncle = person(&conn, "Uncle", "male");
+        let uncle_dad = person(&conn, "UncleDad", "male");
+        parent(&conn, maternal, mom);
+        parent(&conn, maternal, aunt);
+        parent(&conn, paternal, dad);
+        parent(&conn, paternal, dad_sis);
+        parent(&conn, dad_sis, niece);
+        connect(&conn, mom, dad, RelationKind::Partner, None, None).unwrap();
+        parent(&conn, mom, child);
+        parent(&conn, dad, child);
+        connect(&conn, aunt, uncle, RelationKind::Partner, None, None).unwrap();
+        parent(&conn, uncle_dad, uncle);
+
+        let plain = family_tree(
+            &conn,
+            mom,
+            TreeMode::Full,
+            4,
+            Some(mom),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
+        let plain_names: HashSet<_> = plain
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(plain_names.contains("Dad"));
+        assert!(plain_names.contains("Child"));
+        assert!(plain_names.contains("Maternal"));
+        assert!(plain_names.contains("Aunt"));
+        assert!(plain_names.contains("Uncle"));
+        assert!(!plain_names.contains("Paternal"));
+        assert!(!plain_names.contains("DadSis"));
+        assert!(!plain_names.contains("Niece"));
+        assert!(!plain_names.contains("UncleDad"));
+
+        let partner = family_tree(
+            &conn,
+            mom,
+            TreeMode::Full,
+            4,
+            Some(mom),
+            PartnerBloodlines {
+                of_center: true,
+                ..PartnerBloodlines::default()
+            },
+        )
+        .unwrap();
+        let partner_names: HashSet<_> = partner
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(partner_names.contains("Paternal"));
+        assert!(partner_names.contains("DadSis"));
+        assert!(partner_names.contains("Niece"));
+        assert!(!partner_names.contains("UncleDad"));
+
+        // Uncle's spouse is on the bloodline's partners; her natal family is not.
+        let from_niece = family_tree(
+            &conn,
+            niece,
+            TreeMode::Full,
+            4,
+            Some(child),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
+        let niece_names: HashSet<_> = from_niece
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(niece_names.contains("DadSis"));
+        assert!(niece_names.contains("Dad"));
+        assert!(niece_names.contains("Child"));
+        assert!(niece_names.contains("Mom"));
+        assert!(!niece_names.contains("Maternal"));
+        assert!(!niece_names.contains("Aunt"));
+    }
+
+    #[test]
+    fn show_partners_can_hide_spouses() {
+        let conn = open_in_memory().unwrap();
+        let me = person(&conn, "Me", "female");
+        let dad = person(&conn, "Dad", "male");
+        let sis = person(&conn, "Sis", "female");
+        let husband = person(&conn, "Husband", "male");
+        let spouse = person(&conn, "Spouse", "male");
+        parent(&conn, dad, me);
+        parent(&conn, dad, sis);
+        connect(&conn, me, spouse, RelationKind::Partner, None, None).unwrap();
+        connect(&conn, sis, husband, RelationKind::Partner, None, None).unwrap();
+
+        let with_partners = family_tree(
+            &conn,
+            me,
+            TreeMode::Hourglass,
+            3,
+            Some(me),
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
+        let with_names: HashSet<_> = with_partners
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(with_names.contains("Spouse"));
+        assert!(with_names.contains("Husband"));
+        assert!(with_names.contains("Dad"));
+
+        let blood_only = family_tree(
+            &conn,
+            me,
+            TreeMode::Hourglass,
+            3,
+            Some(me),
+            PartnerBloodlines {
+                show_partners: false,
+                ..PartnerBloodlines::default()
+            },
+        )
+        .unwrap();
+        let blood_names: HashSet<_> = blood_only
+            .people
+            .iter()
+            .map(|person| person.display_name.as_str())
+            .collect();
+        assert!(!blood_names.contains("Spouse"));
+        assert!(!blood_names.contains("Husband"));
+        assert!(blood_names.contains("Dad"));
+        assert!(blood_names.contains("Sis"));
     }
 
     #[test]
@@ -2186,7 +2537,15 @@ mod tests {
             },
         )
         .unwrap();
-        let tree = family_tree(&conn, left, TreeMode::Hourglass, 1, None).unwrap();
+        let tree = family_tree(
+            &conn,
+            left,
+            TreeMode::Hourglass,
+            1,
+            None,
+            PartnerBloodlines::default(),
+        )
+        .unwrap();
         let link = tree
             .links
             .iter()

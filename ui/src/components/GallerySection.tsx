@@ -397,7 +397,7 @@ function EventHeader({ event, dateText, onEdit, onDelete }: EventHeaderProps) {
       <button className="small" onClick={onEdit}>
         {t("event-edit")}
       </button>
-      <button className="small" onClick={onDelete}>
+      <button className="small danger" onClick={onDelete}>
         {t("event-delete")}
       </button>
     </div>

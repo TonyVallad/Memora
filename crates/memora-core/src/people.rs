@@ -278,7 +278,15 @@ pub fn save_person(
     if existed {
         let pictures = pictures_of(conn, id)?;
         progress::each(&pictures, |picture| {
-            write_picture_people(root, conn, *picture)
+            if let Err(error) = write_picture_people(root, conn, *picture) {
+                // The person row is already saved; one bad file must not undo that.
+                tracing::error!(
+                    picture = %picture,
+                    error = %error,
+                    "could not write people tags into picture"
+                );
+            }
+            Ok(())
         })?;
     }
     tracing::info!(%id, %display_name, "person saved");
@@ -337,6 +345,14 @@ pub fn me_person(conn: &Connection, profile_id: Uuid) -> Result<Option<Uuid>> {
         .optional()?
         .flatten();
     optional_id(value)
+}
+
+/// The person marked as "me" for this profile, with their avatar and picture count.
+pub fn me_summary(conn: &Connection, profile_id: Uuid) -> Result<Option<PersonSummary>> {
+    let Some(person_id) = me_person(conn, profile_id)? else {
+        return Ok(None);
+    };
+    load_summary(conn, person_id)
 }
 
 pub fn set_me(conn: &Connection, profile_id: Uuid, person_id: Option<Uuid>) -> Result<()> {
@@ -475,6 +491,7 @@ pub fn confirm_face(
         "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
         params![face_id.to_string(), person_id.to_string()],
     )?;
+    clear_person_suggestions_on_picture(conn, picture, person_id, face_id)?;
     ensure_profile_face(conn, person_id, face_id)?;
     write_picture_people(root, conn, picture)?;
     tracing::info!(%face_id, %person_id, "face confirmed");
@@ -690,7 +707,7 @@ pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) ->
     let threshold = settings::face_match_threshold(conn)?;
     let known = confirmed_embeddings(conn)?;
     let rejected = rejection_embeddings(conn)?;
-    let unknown = unknown_embeddings(conn)?;
+    let unknown = unknown_faces_for_match(conn)?;
     let total = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
     let people = known
         .iter()
@@ -706,8 +723,9 @@ pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) ->
     );
     report(0, total);
     let mut suggested = 0u32;
-    for (index, (face_id, embedding)) in unknown.into_iter().enumerate() {
-        let ranked = group::rank(&embedding, &known, &rejected, CANDIDATES);
+    for (index, (face_id, picture_id, embedding)) in unknown.into_iter().enumerate() {
+        let available = known_excluding_picture(conn, &known, picture_id)?;
+        let ranked = group::rank(&embedding, &available, &rejected, CANDIDATES);
         if let Some(best) = ranked
             .first()
             .filter(|item| item.score >= threshold)
@@ -794,10 +812,11 @@ pub(crate) struct StoredFace<'a> {
 pub(crate) fn store_detected(conn: &Connection, face: StoredFace<'_>) -> Result<()> {
     let threshold = settings::face_match_threshold(conn)?;
     let known = confirmed_embeddings(conn)?;
+    let available = known_excluding_picture(conn, &known, face.picture_id)?;
     let rejected = rejection_embeddings(conn)?;
     let ranked = face
         .embedding
-        .map(|embedding| group::rank(embedding, &known, &rejected, CANDIDATES))
+        .map(|embedding| group::rank(embedding, &available, &rejected, CANDIDATES))
         .unwrap_or_default();
     let suggested = ranked
         .first()
@@ -1061,6 +1080,17 @@ fn face_view(conn: &Connection, id: Uuid) -> Result<FaceView> {
         )
         .optional()?
         .ok_or(CoreError::FaceNotFound(id))?;
+    if face.status == "suggested"
+        && let Some(person_id) = face.person_id
+    {
+        let taken = confirmed_person_ids_on_picture(conn, face.picture_id)?;
+        if taken.contains(&person_id) {
+            face.person_id = None;
+            face.person_name = None;
+            face.confidence = None;
+            face.status = "unknown".into();
+        }
+    }
     face.candidates = candidates(conn, id)?;
     Ok(face)
 }
@@ -1087,6 +1117,8 @@ fn face_view_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FaceView> {
 }
 
 fn candidates(conn: &Connection, face_id: Uuid) -> Result<Vec<FaceCandidate>> {
+    let picture_id = picture_of_face(conn, face_id)?;
+    let taken = confirmed_person_ids_on_picture(conn, picture_id)?;
     let mut statement = conn.prepare(
         "SELECT c.person_id, p.display_name, c.score
          FROM face_candidate c JOIN person p ON p.id = c.person_id
@@ -1100,8 +1132,77 @@ fn candidates(conn: &Connection, face_id: Uuid) -> Result<Vec<FaceCandidate>> {
             score: row.get(2)?,
         })
     })?;
-    rows.collect::<std::result::Result<Vec<_>, _>>()
-        .map_err(CoreError::from)
+    let mut list = Vec::new();
+    for row in rows {
+        let candidate = row?;
+        if !taken.contains(&candidate.person_id) {
+            list.push(candidate);
+        }
+    }
+    Ok(list)
+}
+
+/// People already confirmed on this picture must not be suggested for another face here.
+fn confirmed_person_ids_on_picture(
+    conn: &Connection,
+    picture_id: Uuid,
+) -> Result<std::collections::HashSet<Uuid>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT person_id FROM face
+         WHERE picture_id = ?1 AND status = 'confirmed' AND person_id IS NOT NULL",
+    )?;
+    let rows = statement.query_map(params![picture_id.to_string()], |row| {
+        let id: String = row.get(0)?;
+        Ok(id)
+    })?;
+    let mut ids = std::collections::HashSet::new();
+    for row in rows {
+        ids.insert(parse_id(row?)?);
+    }
+    Ok(ids)
+}
+
+fn known_excluding_picture(
+    conn: &Connection,
+    known: &[(Uuid, Vec<f32>)],
+    picture_id: Uuid,
+) -> Result<Vec<(Uuid, Vec<f32>)>> {
+    let taken = confirmed_person_ids_on_picture(conn, picture_id)?;
+    Ok(known
+        .iter()
+        .filter(|(person, _)| !taken.contains(person))
+        .cloned()
+        .collect())
+}
+
+/// After confirming someone on a picture, drop that person from other faces' suggestions there.
+fn clear_person_suggestions_on_picture(
+    conn: &Connection,
+    picture_id: Uuid,
+    person_id: Uuid,
+    keep_face: Uuid,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL
+         WHERE picture_id = ?1 AND id != ?2 AND status = 'suggested' AND person_id = ?3",
+        params![
+            picture_id.to_string(),
+            keep_face.to_string(),
+            person_id.to_string()
+        ],
+    )?;
+    conn.execute(
+        "DELETE FROM face_candidate
+         WHERE person_id = ?1 AND face_id IN (
+             SELECT id FROM face WHERE picture_id = ?2 AND id != ?3
+         )",
+        params![
+            person_id.to_string(),
+            picture_id.to_string(),
+            keep_face.to_string()
+        ],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn confirmed_embeddings_for_picture(
@@ -1154,6 +1255,28 @@ fn unknown_embeddings(conn: &Connection) -> Result<Vec<(Uuid, Vec<f32>)>> {
         let (id, bytes) = row?;
         if let Some(embedding) = unpack_embedding(&bytes) {
             faces.push((parse_id(id)?, embedding));
+        }
+    }
+    Ok(faces)
+}
+
+fn unknown_faces_for_match(conn: &Connection) -> Result<Vec<(Uuid, Uuid, Vec<f32>)>> {
+    let mut statement = conn.prepare(
+        "SELECT id, picture_id, embedding FROM face
+         WHERE status = 'unknown' AND embedding IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
+    })?;
+    let mut faces = Vec::new();
+    for row in rows {
+        let (id, picture, bytes) = row?;
+        if let Some(embedding) = unpack_embedding(&bytes) {
+            faces.push((parse_id(id)?, parse_id(picture)?, embedding));
         }
     }
     Ok(faces)
@@ -1669,6 +1792,40 @@ mod tests {
             )
             .unwrap();
         assert_eq!(other, "unknown");
+    }
+
+    #[test]
+    fn match_skips_people_already_confirmed_on_the_same_picture() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let picture = id(10);
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        let known = embedding(1.0, 0.0);
+        let same = embedding(1.0, 0.0);
+        insert_embedded_face(&conn, id(20), picture, Some(alice), "confirmed", &known);
+        insert_embedded_face(&conn, id(21), picture, None, "unknown", &same);
+
+        let suggested = match_known_faces(&conn, |_, _| {}).unwrap();
+        assert_eq!(suggested, 0);
+        let status: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(21).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(status, "unknown");
     }
 
     fn embedding(first: f32, second: f32) -> Vec<f32> {

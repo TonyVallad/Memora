@@ -20,6 +20,7 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - **Picture metadata belongs in the files** (date, GPS, description, keywords, people tags); the database is an index of it. Genealogy, profiles, embeddings and albums live in the database.
 - **Nothing Windows-only.** Platform-neutral paths, file names valid on Windows and Linux, no Windows-specific APIs without a Linux equivalent.
 - **No hard-coded UI text.** Every user-facing string goes through Fluent, with entries in all four locales (en, fr, es, it).
+- **Prefer icons on buttons.** Use a labeled text button only when the action is clearer with words (for example primary saves, destructive confirms, or choices that need a name). Close, settings, zoom, delete-from-list, and similar chrome controls should be icons with an accessible label.
 - **All business logic lives in `memora-core`.** The Tauri layer only exposes commands/events; the UI holds no business rules.
 - **Face recognition and all user data stay local.** No external services for images or face data.
 

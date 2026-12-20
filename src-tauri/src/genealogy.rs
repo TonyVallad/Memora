@@ -80,11 +80,23 @@ pub fn family_tree(
     focus_id: Uuid,
     mode: TreeMode,
     depth: u32,
+    partner_of_center: bool,
+    show_partners: bool,
 ) -> CommandResult<FamilyTree> {
     let inner = state.lock();
     let conn = inner.library()?.conn();
     let me = me_of(&inner, conn)?;
-    Ok(genealogy::family_tree(conn, focus_id, mode, depth, me)?)
+    Ok(genealogy::family_tree(
+        conn,
+        focus_id,
+        mode,
+        depth,
+        me,
+        genealogy::PartnerBloodlines {
+            of_center: partner_of_center,
+            show_partners,
+        },
+    )?)
 }
 
 #[tauri::command]

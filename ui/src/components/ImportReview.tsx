@@ -21,8 +21,10 @@ import { BackButton } from "../previewSize";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { FaceCrop } from "./FaceCrop";
+import { FaceActionRow } from "./FaceActionRow";
+import { usePeople } from "./NameField";
 import { Thumbnail } from "./Thumbnail";
+import { ImportedPeople } from "./ImportedPeople";
 import { NearDuplicates } from "./NearDuplicates";
 import { Viewer } from "./Viewer";
 
@@ -43,6 +45,7 @@ export function ImportReview({
   summary,
   onChanged,
   onFinished,
+  onOpenPerson,
   ...props
 }: Props) {
   const { run, error } = useAction();
@@ -63,16 +66,24 @@ export function ImportReview({
           review={review}
           thumbnailsDir={thumbnailsDir}
           onChanged={onChanged}
-          onContinue={() => go("suggest")}
+          onContinue={() => go("people")}
           run={run}
+        />
+      )}
+      {review.phase === "people" && (
+        <ImportedPeople
+          batchId={review.batchId}
+          onBack={() => go("organize")}
+          onContinue={() => go("suggest")}
         />
       )}
       {review.phase === "suggest" && (
         <SuggestStep
           review={review}
           thumbnailsDir={thumbnailsDir}
+          onOpen={onOpenPerson}
           onChanged={onChanged}
-          onBack={() => go("organize")}
+          onBack={() => go("people")}
           onContinue={() => go("tag")}
         />
       )}
@@ -81,6 +92,7 @@ export function ImportReview({
           {...props}
           review={review}
           thumbnailsDir={thumbnailsDir}
+          onOpenPerson={onOpenPerson}
           onBack={() => go("suggest")}
           onContinue={() => go("recap")}
         />
@@ -517,19 +529,21 @@ function TargetFields({
 function SuggestStep({
   review,
   thumbnailsDir,
+  onOpen,
   onChanged,
   onBack,
   onContinue,
 }: {
   review: Review;
   thumbnailsDir: string;
+  onOpen: (id: string) => void;
   onChanged: () => void;
   onBack: () => void;
   onContinue: () => void;
 }) {
   const t = useT();
   const { faces } = useImport();
-  const { run, error, busy } = useAction();
+  const { people, thumbnailsDir: peopleDir } = usePeople();
   const [list, setList] = useState<FaceView[]>([]);
   const scanning = faces.progress !== null;
   const startIfPending = faces.startIfPending;
@@ -559,54 +573,21 @@ function SuggestStep({
       {!scanning && list.length === 0 && <p className="muted">{t("import-tag-empty")}</p>}
       {list.length > 0 && (
         <div className="review-list">
-          {list.map((face) => {
-            const personId = face.personId;
-            return (
-              <div key={face.id} className="review-row">
-                <FaceCrop
-                  pictureId={face.pictureId}
-                  thumbnailsDir={thumbnailsDir}
-                  x={face.x}
-                  y={face.y}
-                  width={face.width}
-                  height={face.height}
-                  alt=""
-                />
-                <span className="grow">{face.personName ?? t("people-unknown")}</span>
-                {personId && (
-                  <button
-                    type="button"
-                    className="primary"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await api.confirmFace(face.id, personId);
-                        onChanged();
-                        void faces.matchAfterTag();
-                      })
-                    }
-                  >
-                    {t("people-confirm")}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await api.rejectFace(face.id);
-                      onChanged();
-                    })
-                  }
-                >
-                  {t("people-reject")}
-                </button>
-              </div>
-            );
-          })}
+          {list.map((face) => (
+            <FaceActionRow
+              key={face.id}
+              face={face}
+              people={people}
+              faceDir={thumbnailsDir}
+              peopleDir={peopleDir || thumbnailsDir}
+              margin={1.6}
+              onOpen={onOpen}
+              onChanged={onChanged}
+            />
+          ))}
         </div>
       )}
-      <ErrorText error={error ?? faces.error} />
+      <ErrorText error={faces.error} />
       <div className="row">
         <BackButton onClick={onBack} />
         <button type="button" className="primary" onClick={onContinue}>

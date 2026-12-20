@@ -120,6 +120,7 @@ export function MapView({
   const [layersOpen, setLayersOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
   const [viewer, setViewer] = useState<{ pictures: MapPicture[]; index: number } | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<CommandError | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -129,6 +130,7 @@ export function MapView({
   const mapRef = useRef<MapLibreMap | null>(null);
   const pendingRef = useRef<{ pictures: MapPicture[]; fit: boolean } | null>(null);
   const picturesRef = useRef<MapPicture[]>([]);
+  const hoveredRef = useRef<string | null>(null);
   const fitKeyRef = useRef("");
   const styleKeyRef = useRef("");
   const userMovedRef = useRef(false);
@@ -173,6 +175,7 @@ export function MapView({
       pendingRef.current = null;
       const pictures = pending?.pictures ?? picturesRef.current;
       geoSource(map)?.setData(toCollection(pictures));
+      showHover(map, hoveredRef.current, pictures);
       if (pending?.fit) {
         userMovedRef.current = false;
         fitTo(map, pictures);
@@ -298,6 +301,7 @@ export function MapView({
           return;
         }
         source.setData(toCollection(next.pictures));
+        showHover(map, hoveredRef.current, next.pictures);
         if (fit) fitTo(map, next.pictures);
         setBounds(map.getBounds());
         // The profile page often gains a scrollbar, or the picture row, after this fit.
@@ -360,6 +364,12 @@ export function MapView({
   const pictures = view ?? [];
   const locatedCount = pictures.filter((picture) => picture.latitude != null).length;
   const inView = picturesInView(pictures, bounds).sort((a, b) => (b.year ?? -1) - (a.year ?? -1));
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    showHover(map, hovered, view ?? []);
+  }, [hovered, view]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -639,6 +649,15 @@ export function MapView({
                 key={picture.id}
                 type="button"
                 className="map-frame"
+                onMouseEnter={() => {
+                  hoveredRef.current = picture.id;
+                  setHovered(picture.id);
+                }}
+                onMouseLeave={() => {
+                  if (hoveredRef.current !== picture.id) return;
+                  hoveredRef.current = null;
+                  setHovered(null);
+                }}
                 onClick={() => setViewer({ pictures: inView, index })}
               >
                 <Frame picture={picture} dir={dir} />
@@ -790,6 +809,36 @@ function addPictures(map: MapLibreMap) {
       "circle-stroke-color": "#ffffff",
     },
   });
+  map.addSource("hover", { type: "geojson", data: toCollection([]) });
+  map.addLayer({
+    id: "hover-pin",
+    type: "circle",
+    source: "hover",
+    paint: HOVER_PIN,
+  });
+}
+
+/** A green pin just larger than the others. Those have a radius of 6. */
+const HOVER_PIN = {
+  "circle-radius": 8,
+  "circle-color": "#2fbe4f",
+  "circle-opacity": 1,
+  "circle-stroke-width": 1.5,
+  "circle-stroke-color": "#ffffff",
+} as const;
+
+function showHover(map: MapLibreMap, id: string | null, pictures: MapPicture[]) {
+  const source = map.getSource("hover");
+  if (source?.type !== "geojson") return;
+  if (map.getLayer("hover-pin")) {
+    map.setPaintProperty("hover-pin", "circle-radius", HOVER_PIN["circle-radius"]);
+    map.setPaintProperty("hover-pin", "circle-color", HOVER_PIN["circle-color"]);
+    map.setPaintProperty("hover-pin", "circle-opacity", HOVER_PIN["circle-opacity"]);
+    map.setPaintProperty("hover-pin", "circle-stroke-width", HOVER_PIN["circle-stroke-width"]);
+    map.setPaintProperty("hover-pin", "circle-stroke-color", HOVER_PIN["circle-stroke-color"]);
+  }
+  const picture = id ? pictures.find((item) => item.id === id) : undefined;
+  (source as GeoJSONSource).setData(toCollection(picture ? [picture] : []));
 }
 
 function geoSource(map: MapLibreMap): GeoJSONSource | null {

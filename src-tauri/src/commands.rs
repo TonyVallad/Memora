@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
+use std::collections::HashMap;
+
 use memora_core::library::{self, FolderInspection};
 use memora_core::lock::LockOwner;
+use memora_core::people::{self, PersonSummary};
 use memora_core::profiles::{self, Language, MapStyle, Theme, UserProfile};
 use memora_core::{CoreError, Library};
 use serde::Serialize;
@@ -40,6 +43,10 @@ pub struct AppStatus {
     profiles: Vec<UserProfile>,
     last_profile_id: Option<Uuid>,
     active_profile_id: Option<Uuid>,
+    /// Person marked as "me" for each profile that has one, keyed by profile id.
+    me_by_profile: HashMap<String, PersonSummary>,
+    /// Library thumbnails folder when the library is open.
+    thumbnails_dir: Option<String>,
 }
 
 /// Returns the current state, opening the configured library first if needed.
@@ -201,6 +208,20 @@ pub fn set_collection_tab(
 }
 
 #[tauri::command]
+pub fn set_profile_tab(
+    state: State<'_, AppState>,
+    id: Uuid,
+    tab: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_profile_tab(
+        inner.library()?.conn(),
+        id,
+        &tab,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_tree_zoom(
     state: State<'_, AppState>,
     id: Uuid,
@@ -221,6 +242,20 @@ pub fn set_tree_mode(
 }
 
 #[tauri::command]
+pub fn set_profile_tree_mode(
+    state: State<'_, AppState>,
+    id: Uuid,
+    mode: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_profile_tree_mode(
+        inner.library()?.conn(),
+        id,
+        &mode,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_tree_depth(
     state: State<'_, AppState>,
     id: Uuid,
@@ -231,6 +266,76 @@ pub fn set_tree_depth(
         inner.library()?.conn(),
         id,
         depth,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_sibling_order(
+    state: State<'_, AppState>,
+    id: Uuid,
+    order: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_sibling_order(
+        inner.library()?.conn(),
+        id,
+        &order,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_family_tree_depth(
+    state: State<'_, AppState>,
+    id: Uuid,
+    depth: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_family_tree_depth(
+        inner.library()?.conn(),
+        id,
+        depth,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_tree_show_partners(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_show_partners(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_tree_show_partner_family(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_show_partner_family(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_viewer_show_hud(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_viewer_show_hud(
+        inner.library()?.conn(),
+        id,
+        show,
     )?)
 }
 
@@ -324,9 +429,22 @@ fn ensure_library_open(app: &AppHandle, inner: &mut Inner) -> LibraryStatus {
 }
 
 fn build_status(inner: &Inner, library: LibraryStatus) -> CommandResult<AppStatus> {
-    let profiles = match &inner.library {
-        Some(lib) => profiles::list(lib.conn())?,
-        None => Vec::new(),
+    let (profiles, me_by_profile, thumbnails_dir) = match &inner.library {
+        Some(lib) => {
+            let profiles = profiles::list(lib.conn())?;
+            let mut me_by_profile = HashMap::new();
+            for profile in &profiles {
+                if let Some(person) = people::me_summary(lib.conn(), profile.id)? {
+                    me_by_profile.insert(profile.id.to_string(), person);
+                }
+            }
+            (
+                profiles,
+                me_by_profile,
+                Some(display(&lib.thumbnails_dir())),
+            )
+        }
+        None => (Vec::new(), HashMap::new(), None),
     };
     let last_profile_id = inner
         .config
@@ -338,6 +456,8 @@ fn build_status(inner: &Inner, library: LibraryStatus) -> CommandResult<AppStatu
         profiles,
         last_profile_id,
         active_profile_id: inner.active_profile,
+        me_by_profile,
+        thumbnails_dir,
     })
 }
 
