@@ -9,18 +9,19 @@ import {
   type SiblingOrder,
   type TreeLink,
   type PartialDate,
+  type Language,
   type TreePerson,
   type UnionKind,
 } from "../api";
-import { completedAge } from "../dates";
+import { completedAge, formatTreeBirthDate } from "../dates";
 import { kinshipLabel } from "../kinship";
-import { useT, type Translate } from "../i18n";
+import { useLanguage, useT, type Translate } from "../i18n";
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
 import { PartialDatePicker } from "./PartialDatePicker";
 import { Portrait } from "./Portrait";
-import { dismissPreviews, FaceCrop } from "./FaceCrop";
+import { cropThumb, dismissPreviews, FaceCrop } from "./FaceCrop";
 import {
   EMPTY_PERSON_CREATE,
   PersonCreateFields,
@@ -70,6 +71,8 @@ interface Props {
   fit?: boolean;
   /** Oldest first by default. Youngest first when Settings says so. */
   siblingOrder?: SiblingOrder;
+  /** Relationship to "me" under each card. Off until Settings turns it on. */
+  showKinship?: boolean;
   /** Controls rendered before the zoom +/- buttons. */
   zoomBefore?: ReactNode;
   /** Controls rendered after the zoom +/- buttons. */
@@ -91,6 +94,7 @@ export function FamilyBoard({
   cursorZoom = true,
   fit = false,
   siblingOrder = "oldest",
+  showKinship = false,
   zoomBefore,
   zoomAfter,
   onOpenPerson,
@@ -98,6 +102,7 @@ export function FamilyBoard({
   onChanged,
 }: Props) {
   const t = useT();
+  const language = useLanguage();
   const [scale, setScale] = useState(compact ? 0.85 : 1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const camera = useRef({ scale, pan });
@@ -302,7 +307,7 @@ export function FamilyBoard({
           {[...positions].map(([id, point]) => {
             const person = peopleById.get(id);
             if (!person) return null;
-            const years = lifeYears(person, t("tree-present"));
+            const years = lifeLine(person, language, t);
             const age = lifeAge(person);
             return (
               <article
@@ -327,12 +332,8 @@ export function FamilyBoard({
                   >
                     {person.avatar ? (
                       <FaceCrop
-                        pictureId={person.avatar.pictureId}
+                        {...cropThumb(person.avatar)}
                         thumbnailsDir={thumbnailsDir}
-                        x={person.avatar.x}
-                        y={person.avatar.y}
-                        width={person.avatar.width}
-                        height={person.avatar.height}
                         alt=""
                       />
                     ) : (
@@ -351,7 +352,7 @@ export function FamilyBoard({
                   {age != null && (
                     <span className="muted tree-years">{t("tree-age", { years: age })}</span>
                   )}
-                  {person.kinship && (
+                  {showKinship && person.kinship && (
                     <span className="tree-kin">{kinshipLabel(t, person.kinship)}</span>
                   )}
                   <button
@@ -598,21 +599,17 @@ export function AddRelativeForm({
             <div className="tree-add-chosen">
               <button type="button" className="tree-suggest-person selected" disabled>
                 {chosen.avatar ? (
-                  <FaceCrop
-                    pictureId={chosen.avatar.pictureId}
-                    thumbnailsDir={thumbnailsDir}
-                    x={chosen.avatar.x}
-                    y={chosen.avatar.y}
-                    width={chosen.avatar.width}
-                    height={chosen.avatar.height}
-                    alt=""
-                  />
+                  <FaceCrop {...cropThumb(chosen.avatar)} thumbnailsDir={thumbnailsDir} alt="" />
                 ) : (
                   <Portrait gender={chosen.gender} />
                 )}
                 <PersonName person={chosen} />
               </button>
-              <button type="button" className="primary tree-add-pick" onClick={() => setPicking(true)}>
+              <button
+                type="button"
+                className="primary tree-add-pick"
+                onClick={() => setPicking(true)}
+              >
                 <PickLibraryIcon />
                 {t("tree-add-existing")}
               </button>
@@ -654,12 +651,8 @@ export function AddRelativeForm({
                       >
                         {person.avatar ? (
                           <FaceCrop
-                            pictureId={person.avatar.pictureId}
+                            {...cropThumb(person.avatar)}
                             thumbnailsDir={thumbnailsDir}
-                            x={person.avatar.x}
-                            y={person.avatar.y}
-                            width={person.avatar.width}
-                            height={person.avatar.height}
                             alt=""
                           />
                         ) : (
@@ -781,6 +774,7 @@ export function AddRelativeForm({
                 pictureCount: 0,
                 avatar: null,
                 gender: full.gender,
+                deceased: !!(full.death || full.deathPlace),
               });
             })();
           }}
@@ -957,11 +951,18 @@ function kindFor(role: RelativeRole, variant: string): RelationKind {
   return "parent";
 }
 
-function lifeYears(person: TreePerson, present: string): string {
+function lifeLine(person: TreePerson, language: Language, t: Translate): string {
+  const deathYear = yearOf(person.death, person.deathYear);
+  if (deathYear != null) return lifeYears(person);
+  const birth = person.birth ?? yearDate(person.birthYear);
+  if (!birth) return "";
+  return formatTreeBirthDate(birth, language, t);
+}
+
+function lifeYears(person: TreePerson): string {
   const birthYear = yearOf(person.birth, person.birthYear);
   const deathYear = yearOf(person.death, person.deathYear);
   if (birthYear != null && deathYear != null) return `${birthYear} - ${deathYear}`;
-  if (birthYear != null) return `${birthYear} - ${present}`;
   if (deathYear != null) return `${deathYear}`;
   return "";
 }

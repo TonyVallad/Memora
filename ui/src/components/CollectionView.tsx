@@ -1,32 +1,46 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
   type AlbumSummary,
   type DeletePreview,
   type FaceBox,
-  type FaceView,
+  type CollectionFaces as CollectionFaceGroups,
   type MapStyle,
+  type PartialDate,
   type PictureThumb,
   type CollectionTab,
   type SearchHit,
+  type TimeOfDay,
 } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
-import { BackButton, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
+import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
+import { BulkDateDialog } from "./BulkDateDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
-import { dismissPreviews, FaceCrop, PictureHover } from "./FaceCrop";
+import { dismissPreviews, PictureHover } from "./FaceCrop";
 import { MapView } from "./MapSection";
 import { usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
+import { PersonPhoto } from "./Portrait";
+import { displayThumbId } from "../thumbnails";
+import { PictureGallery } from "./PictureGallery";
+import { GalleryGroupToggles } from "./GalleryGroupToggles";
+import { MoveToAlbumDialog, MoveToAlbumIcon } from "./MoveToAlbumDialog";
+import { AlbumCover } from "./AlbumCover";
+import { CollectionFaces } from "./CollectionFaces";
 import { Thumbnail } from "./Thumbnail";
 import { TimelineView } from "./TimelineView";
-import { UntaggedFaces, Viewer } from "./Viewer";
+import { Viewer } from "./Viewer";
 import { rememberView } from "./ViewModeBar";
+import { toggleGroupSelection } from "./gallerySelection";
 
 type Tab = CollectionTab;
+
+export type AlbumFilter =
+  { scope: "all" } | { scope: "direct" } | { scope: "child"; childId: string };
 
 interface EventChoice {
   id: string;
@@ -51,13 +65,19 @@ interface Props {
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string) => void;
   onBack: () => void;
-  albums: AlbumSummary[];
   events: EventChoice[];
   albumId: string | null;
   eventId: string | null;
   /** Direct album members that can be removed. Every picture can leave an event. */
   removableIds: string[] | null;
   initialTab: CollectionTab;
+  /** Direct child albums for the left filter rail (albums only). */
+  childAlbums?: AlbumSummary[];
+  albumFilter?: AlbumFilter;
+  onAlbumFilter?: (filter: AlbumFilter) => void;
+  groupByAlbum?: boolean;
+  onGroupByAlbum?: (next: boolean) => void;
+  onOpenAlbum?: (albumId: string) => void;
   onCover: (pictureId: string | null) => Promise<void>;
   onRemove: (ids: string[]) => Promise<void>;
   settings: (close: () => void) => ReactNode;
@@ -81,34 +101,84 @@ export function CollectionView({
   registerVersionDrop,
   onOpenPerson,
   onBack,
-  albums,
   events,
   albumId,
   eventId,
   removableIds,
   initialTab,
+  childAlbums = [],
+  albumFilter = { scope: "all" },
+  onAlbumFilter,
+  groupByAlbum = false,
+  onGroupByAlbum,
+  onOpenAlbum,
   onCover,
   onRemove,
   settings,
 }: Props) {
   const t = useT();
-  const { pictures } = usePreviewSizes();
+  const { cards } = usePreviewSizes();
   const { refresh } = useImport();
   const [tab, setTab] = useState<Tab>(initialTab);
   const [showNames, setShowNames] = useState(false);
+  const [showFavorite, setShowFavorite] = useState(true);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
-  const [menu, setMenu] = useState<"move" | "add" | null>(null);
+  const [menu, setMenu] = useState<"move" | null>(null);
   const [targetEvent, setTargetEvent] = useState("");
-  const [targetAlbum, setTargetAlbum] = useState("");
-  const [newAlbum, setNewAlbum] = useState("");
+  const [moveAlbumOpen, setMoveAlbumOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
+  const [viewerHits, setViewerHits] = useState<SearchHit[]>(hits);
+  const [subalbumsOpen, setSubalbumsOpen] = useState(true);
   const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const [dateEdit, setDateEdit] = useState(false);
+  const [coverPickOpen, setCoverPickOpen] = useState(false);
+  const [galleryChromeHost, setGalleryChromeHost] = useState<HTMLDivElement | null>(null);
+  const [groupByDate, setGroupByDate] = useState(true);
   const { run, error, busy } = useAction();
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStatus().then((status) => {
+      if (cancelled) return;
+      const found = status.profiles.find((item) => item.id === profileId);
+      if (found) {
+        setShowNames(found.galleryShowNames ?? false);
+        setShowFavorite(found.galleryShowFavorite ?? true);
+        setGroupByDate(found.galleryGroupByDate ?? true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
+
+  useEffect(() => {
+    if (tab !== "people") return;
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "n" || event.key === "N") {
+        setShowNames((value) => {
+          const next = !value;
+          void api.setGalleryShowNames(profileId, next);
+          return next;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tab, profileId]);
 
   const chosen = new Set(selected);
   const removable = selected.filter((id) => removableIds === null || removableIds.includes(id));
+  const hasSubalbums = kind === "album" && childAlbums.length > 0;
   const chooseTab = (next: Tab) => {
     dismissPreviews();
     setTab(next);
@@ -123,6 +193,10 @@ export function CollectionView({
     );
   };
 
+  const toggleGroup = (ids: string[]) => {
+    setSelected((current) => toggleGroupSelection(current, ids));
+  };
+
   const finish = async (action: () => Promise<void>) => {
     await action();
     setSelected([]);
@@ -134,7 +208,12 @@ export function CollectionView({
     <div className="collection">
       <header className="collection-head">
         <BackButton onClick={onBack} />
-        <Cover picture={cover} thumbnailsDir={thumbnailsDir} />
+        <Cover
+          albumId={kind === "album" ? (albumId ?? null) : null}
+          picture={cover}
+          thumbnailsDir={thumbnailsDir}
+          onEdit={() => setCoverPickOpen(true)}
+        />
         <div className="collection-title">
           <div className="collection-heading">
             <h3>{title}</h3>
@@ -166,17 +245,19 @@ export function CollectionView({
             </button>
           ))}
         </div>
-        {(tab === "gallery" || tab === "timeline") && <SizeSlider kind="pictures" />}
-        {tab === "gallery" && (
-          <button
-            type="button"
-            className={showNames ? "primary" : ""}
-            aria-pressed={showNames}
-            onClick={() => setShowNames((current) => !current)}
-          >
-            {t("viewer-names")}
-          </button>
+        {tab === "gallery" && <div ref={setGalleryChromeHost} className="gallery-chrome-slot" />}
+        {tab === "gallery" && kind === "album" && onGroupByAlbum && (
+          <GalleryGroupToggles
+            groupByAlbum={groupByAlbum}
+            onGroupByAlbum={onGroupByAlbum}
+            groupByDate={groupByDate}
+            onGroupByDate={(next) => {
+              setGroupByDate(next);
+              void api.setGalleryGroupByDate(profileId, next);
+            }}
+          />
         )}
+        {(tab === "gallery" || tab === "timeline") && <SizeSlider kind="pictures" />}
         <div className="row">
           <button
             type="button"
@@ -204,21 +285,17 @@ export function CollectionView({
           <span className="muted">{t("collection-selected", { count: selected.length })}</span>
           <button
             type="button"
-            disabled={busy || selected.length !== 1}
-            onClick={() => {
-              const pictureId = selected[0];
-              if (!pictureId) return;
-              void run(() => finish(() => onCover(pictureId)));
-            }}
-          >
-            {t("collection-cover")}
-          </button>
-          <button
-            type="button"
             disabled={busy || removable.length === 0}
             onClick={() => void run(() => finish(() => onRemove(removable)))}
           >
             {t(kind === "album" ? "album-remove-picture" : "collection-remove-event")}
+          </button>
+          <button
+            type="button"
+            disabled={busy || selected.length === 0}
+            onClick={() => setDateEdit(true)}
+          >
+            {t("bulk-date-action")}
           </button>
           <button
             type="button"
@@ -241,10 +318,13 @@ export function CollectionView({
           </button>
           <button
             type="button"
+            className="icon-button"
+            aria-label={t("album-move")}
+            title={t("album-move")}
             disabled={busy || selected.length === 0}
-            onClick={() => setMenu(menu === "add" ? null : "add")}
+            onClick={() => setMoveAlbumOpen(true)}
           >
-            {t("collection-add")}
+            <MoveToAlbumIcon />
           </button>
         </div>
       )}
@@ -276,102 +356,92 @@ export function CollectionView({
         </div>
       )}
 
-      {menu === "add" && (
-        <div className="row">
-          <select
-            value={targetAlbum}
-            onChange={(event) => setTargetAlbum(event.target.value)}
-            aria-label={t("collection-add")}
-          >
-            <option value="">{t("collection-add-choose")}</option>
-            {albums
-              .filter((album) => album.id !== albumId)
-              .map((album) => (
-                <option key={album.id} value={album.id}>
-                  {album.name}
-                </option>
-              ))}
-          </select>
-          <button
-            type="button"
-            disabled={busy || targetAlbum.length === 0}
-            onClick={() =>
-              void run(() =>
-                finish(async () => {
-                  await api.addAlbumPictures(targetAlbum, selected);
-                }),
-              )
-            }
-          >
-            {t("collection-add")}
-          </button>
-          <input
-            value={newAlbum}
-            placeholder={t("collection-new-album")}
-            aria-label={t("collection-new-album")}
-            onChange={(event) => setNewAlbum(event.target.value)}
-          />
-          <button
-            type="button"
-            disabled={busy || newAlbum.trim().length === 0}
-            onClick={() =>
-              void run(() =>
-                finish(async () => {
-                  const created = await api.createAlbum(newAlbum.trim());
-                  await api.addAlbumPictures(created.id, selected);
-                  setNewAlbum("");
-                }),
-              )
-            }
-          >
-            {t("album-create")}
-          </button>
-        </div>
+      {moveAlbumOpen && (
+        <MoveToAlbumDialog
+          pictureIds={selected}
+          currentAlbumId={albumId}
+          onClose={() => setMoveAlbumOpen(false)}
+          onMoved={() => {
+            setMoveAlbumOpen(false);
+            setSelected([]);
+            setSelecting(false);
+            refresh();
+          }}
+        />
       )}
 
       <ErrorText error={error} />
 
       <div className="collection-body">
+        {hasSubalbums && tab === "gallery" && onAlbumFilter && !groupByAlbum && (
+          <SubalbumBar
+            open={subalbumsOpen}
+            onToggle={() => setSubalbumsOpen((value) => !value)}
+            childrenAlbums={childAlbums}
+            filter={albumFilter}
+            onFilter={onAlbumFilter}
+            thumbnailsDir={thumbnailsDir}
+          />
+        )}
         <div className={tab === "map" ? "collection-main map" : "collection-main"}>
-          {tab === "gallery" && (
-            <div className="recent-grid sized" style={thumbStyle(pictures)}>
-              {hits.map((hit, index) => (
-                <div key={hit.id} className="tile-wrap">
-                  <button
-                    type="button"
-                    className={chosen.has(hit.id) ? "tile selected" : "tile"}
-                    onClick={() => (selecting ? toggle(hit.id) : setOpen(index))}
-                  >
-                    {hit.hasThumbnail ? (
-                      <PictureHover
-                        pictureId={hit.id}
-                        thumbnailsDir={thumbnailsDir}
-                        x={0}
-                        y={0}
-                        width={0}
-                        height={0}
-                        mark={false}
-                        names={pictureNames(hit, names, showNames)}
-                      >
-                        <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
-                      </PictureHover>
-                    ) : (
-                      <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
-                    )}
-                  </button>
-                  {selecting && (
-                    <span className={chosen.has(hit.id) ? "tile-mark on" : "tile-mark"} />
-                  )}
-                </div>
+          {tab === "gallery" && groupByAlbum && childAlbums.length > 0 && onOpenAlbum && (
+            <div className="card-grid album-group-cards" style={cardStyle(cards)}>
+              {childAlbums.map((album) => (
+                <button
+                  key={album.id}
+                  type="button"
+                  className="preview-card"
+                  onClick={() => onOpenAlbum(album.id)}
+                >
+                  <span className="preview-frame">
+                    <AlbumCover
+                      albumId={album.id}
+                      picture={album.cover}
+                      thumbnailsDir={thumbnailsDir}
+                    />
+                    <span
+                      className="preview-photo-count"
+                      aria-label={t("picture-count", { count: album.pictureCount })}
+                    >
+                      {album.pictureCount}
+                    </span>
+                  </span>
+                  <span>{album.name}</span>
+                </button>
               ))}
             </div>
+          )}
+          {tab === "gallery" && (
+            <PictureGallery
+              profileId={profileId}
+              hits={hits}
+              thumbnailsDir={thumbnailsDir}
+              selecting={selecting}
+              selected={chosen}
+              onToggle={toggle}
+              onToggleGroup={toggleGroup}
+              toolbarHost={galleryChromeHost}
+              groupByDate={groupByDate}
+              preferChronological={kind === "album" || kind === "event"}
+              onOpen={(index, sortedHits) => {
+                setViewerHits(sortedHits);
+                setOpen(index);
+              }}
+            />
           )}
           {tab === "timeline" && (
             <TimelineView
               hits={hits}
               thumbnailsDir={thumbnailsDir}
               names={names}
-              onOpen={(id) => setOpen(hits.findIndex((hit) => hit.id === id))}
+              showFavorite={showFavorite}
+              place={kind === "album" ? "album" : "event"}
+              albumId={albumId}
+              eventId={eventId}
+              onOpen={(id, shown) => {
+                setViewerHits(shown);
+                setOpen(shown.findIndex((hit) => hit.id === id));
+              }}
               onRange={() => undefined}
             />
           )}
@@ -397,23 +467,55 @@ export function CollectionView({
               albumId={albumId}
               thumbnailsDir={thumbnailsDir}
               showNames={showNames}
+              showFavorite={showFavorite}
               onOpenPerson={onOpenPerson}
-              onOpenPicture={(id) => setOpen(hits.findIndex((hit) => hit.id === id))}
+              onOpenPicture={(id) => {
+                setViewerHits(hits);
+                setOpen(hits.findIndex((hit) => hit.id === id));
+              }}
             />
           )}
         </div>
         {settingsOpen && settings(() => setSettingsOpen(false))}
       </div>
 
-      {open !== null && hits[open] && (
+      {open !== null && viewerHits[open] && (
         <Viewer
-          pictures={hits}
+          pictures={viewerHits}
           startIndex={open}
           thumbnailsDir={thumbnailsDir}
           libraryPath={libraryPath}
           registerVersionDrop={registerVersionDrop}
           onOpenPerson={onOpenPerson}
           onClose={() => setOpen(null)}
+        />
+      )}
+      {dateEdit && (
+        <BulkDateDialog
+          pictureIds={selected}
+          onClose={() => setDateEdit(false)}
+          onApplied={() => {
+            setDateEdit(false);
+            setSelecting(false);
+            setSelected([]);
+            refresh();
+          }}
+        />
+      )}
+      {coverPickOpen && (
+        <CoverPicker
+          hits={hits}
+          currentId={cover?.id ?? null}
+          thumbnailsDir={thumbnailsDir}
+          busy={busy}
+          onClose={() => setCoverPickOpen(false)}
+          onPick={(pictureId) =>
+            void run(async () => {
+              await onCover(pictureId);
+              setCoverPickOpen(false);
+              refresh();
+            })
+          }
         />
       )}
       {preview && (
@@ -445,31 +547,267 @@ export function CollectionView({
 }
 
 function Cover({
+  albumId,
   picture,
   thumbnailsDir,
+  onEdit,
 }: {
+  albumId: string | null;
   picture: PictureThumb | null;
   thumbnailsDir: string;
+  onEdit: () => void;
 }) {
-  if (!picture) return <div className="collection-cover" />;
+  const t = useT();
   return (
     <div className="collection-cover">
-      <Thumbnail picture={picture} thumbnailsDir={thumbnailsDir} />
+      {albumId ? (
+        <AlbumCover albumId={albumId} picture={picture} thumbnailsDir={thumbnailsDir} />
+      ) : (
+        picture && <Thumbnail picture={picture} thumbnailsDir={thumbnailsDir} />
+      )}
+      <button
+        type="button"
+        className="icon-button collection-cover-edit"
+        aria-label={t("collection-cover-edit")}
+        title={t("collection-cover-edit")}
+        onClick={onEdit}
+      >
+        <CoverEditIcon />
+      </button>
     </div>
   );
 }
 
-function pictureNames(hit: SearchHit, names: Record<string, string>, show: boolean): string[] {
-  if (!show) return [];
-  const seen = new Set<string>();
-  const labels: string[] = [];
-  for (const id of hit.people) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const name = names[id];
-    if (name) labels.push(name);
+export function CoverPicker({
+  hits,
+  currentId,
+  thumbnailsDir,
+  busy,
+  onClose,
+  onPick,
+}: {
+  hits: SearchHit[];
+  currentId: string | null;
+  thumbnailsDir: string;
+  busy: boolean;
+  onClose: () => void;
+  onPick: (pictureId: string | null) => void;
+}) {
+  const t = useT();
+  const ordered = useMemo(() => sortHitsChronological(hits), [hits]);
+
+  return (
+    <div className="modal-backdrop" onClick={() => !busy && onClose()}>
+      <div
+        className="modal cover-picker-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("collection-cover-pick")}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="side-panel-header">
+          <h3>{t("collection-cover-pick")}</h3>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("details-close")}
+            title={t("details-close")}
+            disabled={busy}
+            onClick={onClose}
+          >
+            <CloseIcon />
+          </button>
+        </div>
+        {ordered.length === 0 ? (
+          <p className="muted">{t("collection-cover-empty")}</p>
+        ) : (
+          <div className="cover-picker-grid">
+            {ordered.map((hit) => {
+              const selected = hit.id === currentId;
+              return (
+                <button
+                  key={hit.id}
+                  type="button"
+                  className={selected ? "cover-pick-cell selected" : "cover-pick-cell"}
+                  disabled={busy}
+                  aria-label={t("collection-cover")}
+                  aria-pressed={selected}
+                  onClick={() => onPick(hit.id)}
+                >
+                  <Thumbnail picture={hitAsThumb(hit)} thumbnailsDir={thumbnailsDir} />
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="row">
+          <button type="button" disabled={busy} onClick={() => onPick(null)}>
+            {t("collection-cover-latest")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function hitAsThumb(hit: SearchHit): PictureThumb {
+  return {
+    id: hit.id,
+    hasThumbnail: hit.hasThumbnail,
+    width: hit.width,
+    height: hit.height,
+    primaryVersionId: hit.primaryVersionId,
+    originalVersionId: hit.originalVersionId,
+  };
+}
+
+function sortHitsChronological(hits: SearchHit[]): SearchHit[] {
+  const copy = [...hits];
+  copy.sort((a, b) => {
+    const aKey = chronologicalKey(a.date, a.time);
+    const bKey = chronologicalKey(b.date, b.time);
+    if (!aKey && !bKey) return a.id.localeCompare(b.id);
+    if (!aKey) return 1;
+    if (!bKey) return -1;
+    const cmp = aKey.localeCompare(bKey);
+    return cmp === 0 ? a.id.localeCompare(b.id) : cmp;
+  });
+  return copy;
+}
+
+function chronologicalKey(date: PartialDate | null, time: TimeOfDay | null): string {
+  if (!date) return "";
+  let day: string;
+  switch (date.precision) {
+    case "day":
+      day = `${date.year}-${String(date.month).padStart(2, "0")}-${String(date.day).padStart(2, "0")}`;
+      break;
+    case "month":
+      day = `${date.year}-${String(date.month).padStart(2, "0")}-00`;
+      break;
+    case "year":
+      day = `${date.year}-00-00`;
+      break;
+    case "decade":
+      day = `${date.decade}-00-00`;
+      break;
   }
-  return labels;
+  if (!time) return `${day}T00:00:00`;
+  return `${day}T${String(time.hour).padStart(2, "0")}:${String(time.minute).padStart(2, "0")}:${String(time.second).padStart(2, "0")}`;
+}
+
+function CoverEditIcon() {
+  return (
+    <svg
+      className="gallery-tool-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 20h9" />
+      <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      className="gallery-tool-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  );
+}
+
+function SubalbumBar({
+  open,
+  onToggle,
+  childrenAlbums,
+  filter,
+  onFilter,
+  thumbnailsDir,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  childrenAlbums: AlbumSummary[];
+  filter: AlbumFilter;
+  onFilter: (filter: AlbumFilter) => void;
+  thumbnailsDir: string;
+}) {
+  const t = useT();
+  const selected =
+    filter.scope === "all" ? "all" : filter.scope === "direct" ? "direct" : filter.childId;
+
+  return (
+    <aside className={open ? "subalbum-bar" : "subalbum-bar collapsed"}>
+      <button
+        type="button"
+        className="icon-button subalbum-toggle"
+        aria-label={t(open ? "gallery-subalbums-collapse" : "gallery-subalbums-expand")}
+        title={t(open ? "gallery-subalbums-collapse" : "gallery-subalbums-expand")}
+        onClick={onToggle}
+      >
+        <span className={open ? "gallery-chevron open" : "gallery-chevron"}>▸</span>
+      </button>
+      {open && (
+        <div className="subalbum-list">
+          <button
+            type="button"
+            className={selected === "all" ? "subalbum-item active" : "subalbum-item"}
+            onClick={() => onFilter({ scope: "all" })}
+          >
+            <span className="subalbum-cover placeholder" />
+            <span className="subalbum-meta">
+              <span>{t("gallery-all-pictures")}</span>
+            </span>
+          </button>
+          {childrenAlbums.map((album) => (
+            <button
+              key={album.id}
+              type="button"
+              className={selected === album.id ? "subalbum-item active" : "subalbum-item"}
+              onClick={() => onFilter({ scope: "child", childId: album.id })}
+            >
+              <span className="subalbum-cover">
+                <AlbumCover
+                  albumId={album.id}
+                  picture={album.cover}
+                  thumbnailsDir={thumbnailsDir}
+                />
+              </span>
+              <span className="subalbum-meta">
+                <span>{album.name}</span>
+                <span className="muted">{t("picture-count", { count: album.pictureCount })}</span>
+              </span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className={selected === "direct" ? "subalbum-item active" : "subalbum-item"}
+            onClick={() => onFilter({ scope: "direct" })}
+          >
+            <span className="subalbum-cover placeholder" />
+            <span className="subalbum-meta">
+              <span>{t("gallery-no-subalbum")}</span>
+            </span>
+          </button>
+        </div>
+      )}
+    </aside>
+  );
 }
 
 function CollectionPeople({
@@ -479,6 +817,7 @@ function CollectionPeople({
   albumId,
   thumbnailsDir,
   showNames,
+  showFavorite,
   onOpenPerson,
   onOpenPicture,
 }: {
@@ -488,27 +827,37 @@ function CollectionPeople({
   albumId: string | null;
   thumbnailsDir: string;
   showNames: boolean;
+  showFavorite: boolean;
   onOpenPerson: (id: string) => void;
   onOpenPicture: (id: string) => void;
 }) {
   const t = useT();
-  const { refresh, libraryVersion } = useImport();
+  const { refresh, libraryVersion, faces: faceJobs } = useImport();
   const { people, thumbnailsDir: peopleDir } = usePeople();
   const { pictures } = usePreviewSizes();
   const tagged = peopleIn(hits, names);
-  const [untagged, setUntagged] = useState<FaceView[] | null>(null);
+  const [faceLoad, setFaceLoad] = useState<{
+    eventId: string | null;
+    albumId: string | null;
+    groups: CollectionFaceGroups;
+  } | null>(null);
   const [reload, setReload] = useState(0);
   const [focus, setFocus] = useState<string | null>(null);
   const [marks, setMarks] = useState<{
     personId: string;
     boxes: Record<string, FaceBox>;
   } | null>(null);
+  const previousSuggestions = useRef<number | null>(null);
+  const faces =
+    faceLoad && faceLoad.eventId === eventId && faceLoad.albumId === albumId
+      ? faceLoad.groups
+      : null;
 
   useEffect(() => {
     let live = true;
-    api.untaggedFaces(eventId, albumId).then(
+    api.collectionFaces(eventId, albumId).then(
       (rows) => {
-        if (live) setUntagged(rows);
+        if (live) setFaceLoad({ eventId, albumId, groups: rows });
       },
       (error: unknown) => console.error("[faces]", error),
     );
@@ -516,6 +865,19 @@ function CollectionPeople({
       live = false;
     };
   }, [eventId, albumId, libraryVersion, reload]);
+
+  useEffect(() => {
+    if (faces === null) {
+      previousSuggestions.current = null;
+      return;
+    }
+    const count = faces.suggested.length;
+    const previous = previousSuggestions.current;
+    previousSuggestions.current = count;
+    if (previous === null || previous === 0 || count > 0) return;
+    const pictureId = hits[0]?.id ?? faces.untagged[0]?.[0]?.pictureId ?? null;
+    if (pictureId) void faceJobs.matchAfterTag(pictureId);
+  }, [faces, hits, faceJobs]);
 
   useEffect(() => {
     if (!focus) return;
@@ -536,10 +898,12 @@ function CollectionPeople({
     };
   }, [focus]);
 
-  if (untagged === null && tagged.length === 0) {
+  const untaggedCount = faces?.untagged.reduce((sum, group) => sum + group.length, 0) ?? 0;
+  const waiting = (faces?.suggested.length ?? 0) + untaggedCount;
+  if (faces === null && tagged.length === 0) {
     return <p className="muted">{t("loading")}</p>;
   }
-  if (untagged !== null && tagged.length === 0 && untagged.length === 0) {
+  if (faces !== null && tagged.length === 0 && waiting === 0) {
     return <p className="muted">{t("collection-people-empty")}</p>;
   }
   const dir = peopleDir || thumbnailsDir;
@@ -567,18 +931,28 @@ function CollectionPeople({
                 {hit.hasThumbnail ? (
                   <PictureHover
                     pictureId={hit.id}
+                    thumbId={displayThumbId(hit, showFavorite)}
                     thumbnailsDir={thumbnailsDir}
                     x={face?.x ?? 0}
                     y={face?.y ?? 0}
                     width={face?.width ?? 0}
                     height={face?.height ?? 0}
+                    versionId={face?.versionId}
                     mark={face != null}
-                    names={pictureNames(hit, names, showNames)}
+                    showNames={showNames}
                   >
-                    <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
+                    <Thumbnail
+                      picture={hit}
+                      thumbnailsDir={thumbnailsDir}
+                      showFavorite={showFavorite}
+                    />
                   </PictureHover>
                 ) : (
-                  <Thumbnail picture={hit} thumbnailsDir={thumbnailsDir} />
+                  <Thumbnail
+                    picture={hit}
+                    thumbnailsDir={thumbnailsDir}
+                    showFavorite={showFavorite}
+                  />
                 )}
               </button>
             );
@@ -595,16 +969,8 @@ function CollectionPeople({
           return (
             <div key={person.id} className="people-tagged-card">
               <button type="button" onClick={() => setFocus(person.id)}>
-                {summary?.avatar && dir ? (
-                  <FaceCrop
-                    pictureId={summary.avatar.pictureId}
-                    thumbnailsDir={dir}
-                    x={summary.avatar.x}
-                    y={summary.avatar.y}
-                    width={summary.avatar.width}
-                    height={summary.avatar.height}
-                    alt=""
-                  />
+                {summary ? (
+                  <PersonPhoto person={summary} thumbnailsDir={dir} />
                 ) : (
                   <span className="face-crop" />
                 )}
@@ -619,20 +985,26 @@ function CollectionPeople({
           );
         })}
       </div>
-      {untagged !== null && untagged.length > 0 && (
-        <section className="untagged-section">
-          <h4>{t("viewer-people-untagged")}</h4>
-          <UntaggedFaces
-            faces={untagged}
-            people={people}
-            thumbnailsDir={dir}
-            onOpen={onOpenPerson}
-            onChanged={() => {
-              setReload((current) => current + 1);
-              refresh();
-            }}
-          />
-        </section>
+      {faces !== null && waiting > 0 && (
+        <CollectionFaces
+          suggested={faces.suggested}
+          untagged={faces.untagged}
+          people={people}
+          faceDir={dir}
+          peopleDir={dir}
+          margin={1.6}
+          matchPictureId={
+            hits[0]?.id ??
+            faces.suggested[0]?.pictureId ??
+            faces.untagged[0]?.[0]?.pictureId ??
+            null
+          }
+          onOpen={onOpenPerson}
+          onChanged={() => {
+            setReload((current) => current + 1);
+            refresh();
+          }}
+        />
       )}
     </div>
   );

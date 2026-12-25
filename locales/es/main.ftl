@@ -10,6 +10,7 @@ nav-map = Mapa
 nav-people = Personas
 nav-tree = Árbol genealógico
 nav-import = Importar
+nav-import-continue = Continuar la importación
 nav-settings = Ajustes
 section-not-available = Esta sección todavía no está disponible.
 
@@ -48,6 +49,58 @@ settings-personal = Ajustes personales
 settings-personal-hint = Estos ajustes solo se aplican a tu perfil.
 settings-language = Idioma
 settings-language-system = Idioma del sistema
+settings-viewer-verso = Abrir el verso junto a la foto
+settings-viewer-verso-tip = Cuando una foto tiene verso, abrir la favorita a la izquierda y el verso a la derecha. Las miniaturas de la galería siguen mostrando la favorita.
+settings-gallery-group = Agrupar las fotos de la galería por fecha
+settings-gallery-group-tip = Mostrar encabezados de día en las galerías de álbum, evento, búsqueda y persona.
+settings-gallery-undated = Empezar con Sin fecha plegado
+settings-gallery-undated-tip = Las fotos sin fecha quedan en un grupo al inicio de la galería. Si está activado, ese grupo empieza cerrado.
+settings-gallery-favorite = Mostrar la versión favorita en la galería
+settings-gallery-favorite-tip = Cuando una foto tiene varias versiones, las cuadrículas muestran la favorita (principal). Desactívalo para seguir viendo el original en las cuadrículas; el visor sigue abriendo la favorita.
+settings-clock-24h = Usar hora de 24 horas
+settings-clock-24h-tip = Mostrar las horas en formato de 24 horas. Desactívalo para el formato de 12 horas.
+settings-picture-gap = Espacio entre fotos
+settings-picture-gap-tip = Espacio entre las fotos de las cuadrículas, en píxeles. Cero las deja pegadas.
+settings-people-list-group = Agrupación de la lista Personas
+settings-people-list-group-tip = Cómo agrupa la pestaña Personas la lista por defecto. Aún puedes cambiarlo en la página Personas.
+settings-people-list-letter = Primera letra
+settings-people-list-groups = Grupos guardados
+settings-people-list-none = Sin agrupación
+settings-people-show-deceased = Mostrar personas fallecidas en la lista Personas
+settings-people-show-deceased-tip = Si está desactivado, las personas con fecha o lugar de fallecimiento se ocultan hasta que busques o actives esto. La búsqueda siempre incluye a todos.
+settings-albums-list-group = Agrupación de la lista Álbumes
+settings-albums-list-group-tip = Cómo agrupa la pestaña Álbumes la lista por defecto. Aún puedes cambiarlo en la página Álbumes.
+settings-albums-list-year = Por año y mes
+settings-albums-list-none = Sin agrupación
+gallery-layout-grid = Vista de cuadrícula
+gallery-group-albums = Agrupar por álbum
+gallery-group-dates = Agrupar por fecha
+gallery-layout-list = Vista de lista
+gallery-sort = Ordenar fotos
+gallery-sort-date-newest = Fecha, más recientes primero
+gallery-sort-date-oldest = Fecha, más antiguas primero
+gallery-sort-name-az = Nombre de archivo, A a Z
+gallery-sort-name-za = Nombre de archivo, Z a A
+gallery-undated = Sin fecha
+gallery-has-verso = Tiene verso
+gallery-needs-alignment = Necesita alineación
+gallery-all-pictures = Todas las fotos
+gallery-no-subalbum = Fotos sin subálbum
+gallery-subalbums-collapse = Ocultar subálbumes
+gallery-subalbums-expand = Mostrar subálbumes
+settings-reorganize = Carpetas de la biblioteca
+settings-reorganize-hint = Compara la carpeta de cada foto con la disposición esperada por álbum. Aceptar solo mueve archivos dentro de la biblioteca.
+settings-reorganize-scan = Comprobar disposición
+settings-reorganize-apply = Aplicar { $count ->
+    [one] 1 traslado
+   *[other] { $count } traslados
+}
+settings-reorganize-deny = Ahora no
+settings-reorganize-summary = { $count ->
+    [one] 1 archivo se movería
+   *[other] { $count } archivos se moverían
+}
+settings-reorganize-more = …y { $count } más
 settings-theme = Tema
 settings-tree-zoom = Zoom del árbol
 settings-tree-zoom-cursor = Hacia el cursor
@@ -61,6 +114,8 @@ settings-tree-depth-hint = Hasta dónde llega el árbol genealógico en la pági
 settings-family-tree-depth-hint = Hasta dónde llega la página Árbol al abrirse. Todos sigue a la familia mientras esté conectada.
 settings-tree-show-partners = Mostrar las parejas de los familiares por defecto
 settings-tree-show-partner = Mostrar la familia de la pareja por defecto
+settings-tree-show-kinship = Mostrar el parentesco conmigo en el árbol
+settings-tree-show-kinship-tip = Etiquetas como «Tu primo» bajo cada persona en el árbol.
 settings-sibling-order = Orden de los hermanos
 settings-sibling-oldest = Del mayor al menor
 settings-sibling-youngest = Del menor al mayor
@@ -103,7 +158,35 @@ gallery-empty = Todavía no hay fotos.
 
 ## Import
 
-import-intro = Memora copia las fotos en la carpeta de tu biblioteca y las organiza por fecha y evento. Tus archivos originales no se modifican.
+import-tab-import = Importar
+import-tab-history = Historial
+import-history-hint = Las importaciones anteriores quedan aquí para poder deshacer una. Las personas añadidas se conservan; las etiquetas de los archivos eliminados desaparecen con ellos.
+import-history-empty = Todavía no hay importaciones terminadas.
+import-history-pictures = { $count ->
+    [one] 1 foto
+   *[other] { $count } fotos
+}
+import-history-in-albums = { $count ->
+    [one] 1 en un álbum
+   *[other] { $count } en álbumes
+}
+import-history-loose = { $count ->
+    [one] 1 sin álbum
+   *[other] { $count } sin álbum
+}
+import-history-albums = Álbumes: { $names }
+import-history-active = Todavía abierta para revisión
+import-history-delete = Eliminar esta importación
+import-history-delete-title = ¿Eliminar esta importación?
+import-history-delete-body = Esto quita { $pictures ->
+    [one] 1 foto
+   *[other] { $pictures } fotos
+} y { $albums ->
+    [one] 1 álbum
+   *[other] { $albums } álbumes
+} creados por esta importación. Las personas permanecen en la biblioteca.
+import-history-delete-confirm = Eliminar importación
+import-intro = Memora copia las fotos en la carpeta de tu biblioteca y las organiza por fecha y álbum. Tus archivos originales no se modifican.
 import-folder = Importar carpetas…
 import-files = Importar archivos…
 import-file-filter = Fotos
@@ -137,16 +220,58 @@ import-failure-unsupportedFormat = Formato de imagen no compatible
 import-failure-copyFailed = No se pudo copiar a la biblioteca
 import-failure-copyMismatch = La copia no coincide con el original
 import-failure-database = No se pudo guardar en la biblioteca
-import-organize = Álbumes y eventos
+import-organize = Álbumes
+import-phases = Pasos de importación
+import-phase-versions = Versiones
+import-phase-organize = Álbumes
+import-phase-dates = Fechas
+import-phase-suggest = Caras
+import-phase-tag = Revisión
+import-phase-people = Personas
+import-phase-recap = Resumen
+import-versions-title = Versiones y versos
+import-versions-body = Enlaza un verso u otras versiones de esta importación. Los versos vacíos están bien: continúa cuando quieras.
+import-versions-show-all = Mostrar todas las fotos
+import-versions-none-suggested = No quedan sugerencias de versión. Activa Mostrar todas las fotos para enlazar un verso u otras versiones a mano.
+import-versions-empty = No quedan fotos de esta importación para enlazar.
+import-versions-add-verso = Enlazar un verso
+import-versions-add-version = Añadir una versión
+import-versions-pick-verso = Elegir un verso
+import-versions-pick-version = Elegir una versión
+import-versions-picker-empty = No quedan fotos para enlazar.
+import-versions-picker-original = Original
+import-versions-picker-current = Foto actual
+import-versions-suffix = Sufijo de archivo
+import-versions-suffix-hint = Nombre personalizado opcional (p. ej. HD)
+import-versions-suffix-edit = Editar sufijo de archivo
+import-versions-suffix-save = Guardar sufijo
+import-versions-suffix-clear = Déjalo vacío para usar el nombre del tipo de versión.
+import-versions-link = Enlazar
+import-versions-recommend = Coincidencia sugerida
+import-versions-dismiss-suggest = Descartar sugerencia
+import-versions-unlink = Desenlazar versión
+import-versions-unlink-yes = Desenlazar
+import-versions-unlink-body = ¿Desenlazar la versión { $kind } para que vuelva a ser su propia foto?
 import-role-root = Carpeta importada
 import-role-sub = Subcarpeta
 import-as-album = Álbum
-import-as-event = Evento
+import-as-event = Evento (opcional)
 import-name = Nombre
 import-date-year = Año
 import-date-month = Mes
 import-date-day = Día
 import-date-suggested = Fecha sugerida: { $date }
+import-album-date-mode = Fechas del álbum
+import-album-date-manual = Fijar fecha de inicio
+import-album-date-from-pictures = Según la primera y la última foto
+import-album-date-unknown = Desconocida
+import-album-start-year = Año de inicio
+import-album-start-month = Mes de inicio
+import-album-start-day = Día de inicio
+import-album-review = Álbum { $index } de { $total }: { $name }
+import-album-prev = Álbum anterior
+import-album-next = Álbum siguiente
+import-album-untitled = Álbum
 import-target-new = Crear
 import-target-existing = Añadir a uno existente
 import-album-target = Álbum
@@ -155,9 +280,28 @@ import-link-event = Vincular este álbum al evento principal
 import-link-waiting = Crea primero el evento de la carpeta principal para vincular este álbum.
 import-validate = Crear
 import-skip = Omitir
-import-loose = Sin álbum ni evento
-import-loose-empty = Cada foto de esta importación está en un álbum o en un evento con nombre.
+import-loose = Sin álbum
+import-loose-empty = Cada foto de esta importación está en un álbum.
 import-continue = Continuar
+import-album-new = Álbum nuevo
+import-album-existing = Añadir a un álbum existente
+import-album-remove = Quitar del álbum
+import-album-adding = Se añaden fotos a este álbum
+import-album-parent = Álbum superior
+import-album-no-parent = Sin álbum superior
+import-album-move = Mover
+import-album-location-set = Este álbum tiene un lugar.
+import-dates = Fechas
+import-dates-match = Las fechas de las fotos coinciden con la fecha de la carpeta.
+import-dates-differ = Las fechas de las fotos no coinciden con la fecha de la carpeta.
+import-dates-folder = Carpeta: { $date }
+import-dates-pictures = Fotos: { $date }
+import-dates-existing = Las fotos se añaden a este álbum. Sus fechas no cambian.
+import-dates-start = Inicio
+import-dates-end = Fin
+import-dates-start-time = Hora de inicio
+import-dates-end-time = Hora de fin
+import-album-date-force = Fijar inicio y fin
 import-back = Volver
 back = Volver
 unsaved-title = ¿Guardar los cambios?
@@ -166,6 +310,7 @@ unsaved-save = Guardar
 unsaved-discard = Salir sin guardar
 size-preview = Tamaño de las vistas previas
 size-pictures = Tamaño de las fotos
+size-faces = Tamaño de las caras
 import-tag = Nombres sugeridos
 import-people = Personas en estos archivos
 import-people-hint = Estos nombres ya estaban en las fotos. Añade cada uno, o únelo a alguien que ya tengas. Si un nombre es distinto, elige qué valor conservar.
@@ -186,13 +331,25 @@ import-people-save = Guardar esta persona
 import-people-skip = Omitir
 import-people-capitalize = Mayúscula en la primera letra
 import-tag-title = Etiquetar a las personas de estas fotos
-import-tag-hint = Confirma o rechaza una sugerencia. En la página siguiente etiquetas a alguien a mano.
+import-tag-hint = Las sugerencias están agrupadas por persona. Desmarca un rostro incorrecto y confirma o rechaza los que sigan seleccionados. En la página siguiente etiquetas a alguien a mano.
+import-tag-confirm-batch = Confirmar lote
+import-tag-select = Incluir este rostro
+import-tag-unselect = Dejar este rostro fuera
+import-tag-group-count = { $count ->
+    [one] 1 sugerencia
+   *[other] { $count } sugerencias
+}
 import-tag-manual = Etiquetar a mano
 import-tag-manual-hint = Abre una foto y etiqueta a las personas.
 import-tag-back = Volver a álbumes y eventos
 import-tag-done = Listo
 import-tag-empty = Todavía no hay nombres sugeridos.
-import-tag-scanning = Buscando caras…
+import-tag-none = Nada que confirmar
+import-tag-match = Comparar con caras conocidas
+import-section-expand = Mostrar esta sección
+import-section-collapse = Ocultar esta sección
+import-untagged = Rostros sin etiquetar
+import-untagged-hint = Los rostros parecidos se agrupan. Confirma la sugerencia, etiqueta el grupo tú mismo, o continúa sin etiquetarlos a todos.
 import-recap-title = Resumen
 import-recap-pictures = { $count ->
     [one] 1 foto en esta importación
@@ -305,6 +462,12 @@ rescan-failed = { $count ->
 }
 home-changes = Se modificaron fotos de la carpeta de la biblioteca fuera de Memora ({ $changed } modificadas, { $added } nuevas, { $missing } que faltan).
 home-changes-rescan = Actualizar ahora
+home-reorganize = { $count ->
+    [one] 1 foto no está en la carpeta de álbum esperada.
+   *[other] { $count } fotos no están en las carpetas de álbum esperadas.
+}
+home-reorganize-apply = Reorganizar
+home-reorganize-deny = Dejar como está
 
 ## Viewer and versions
 
@@ -321,13 +484,20 @@ viewer-mode-toggle = Alternar
 viewer-zoom-linked = Zoom vinculado
 viewer-zoom-independent = Zoom independiente
 viewer-magnifier = Lupa
+viewer-rotate-cw = Girar a la derecha
+viewer-rotate-ccw = Girar a la izquierda
 viewer-details = Detalles
 viewer-people = Personas
+viewer-people-resize = Cambiar el tamaño del panel Personas
 viewer-align = Alinear versiones
 viewer-align-adjust = Ajustar la alineación
-viewer-align-hint = Arrastra para mover esta versión. La rueda cambia su escala.
-viewer-align-save = Guardar la alineación
-viewer-align-reset = Restablecer
+viewer-align-points = Puntos de alineación
+viewer-align-point = Punto { $n }
+viewer-align-set-point = Marcar el punto
+viewer-align-edit-point = Editar
+viewer-align-original-point = En el original
+viewer-align-verso = Un verso no se alinea.
+viewer-align-pick = Haga clic en la imagen para marcar este punto. Arrastre para mover y use la rueda para ampliar.
 viewer-people-empty = Nadie está etiquetado en esta foto todavía.
 viewer-people-rescan = Buscar caras de nuevo
 viewer-people-detect = Sensibilidad de la detección
@@ -341,6 +511,7 @@ version-kind-colorized = Coloreada
 version-kind-upscaled = Ampliada
 version-kind-cropped = Recortada
 version-kind-edited = Editada
+version-kind-verso = Verso
 version-kind-other = Otra
 version-primary = Mostrada en la galería
 version-make-primary = Mostrar en la galería
@@ -363,6 +534,11 @@ near-name = Sufijo del archivo
 near-name-placeholder = HD
 near-link = Vincular como versión
 near-dismiss = Mantener separadas
+near-reject-all = Rechazar todas
+near-reject-all-title = ¿Rechazar todas las sugerencias?
+near-reject-all-body = Estas fotos se quedan separadas. Todavía puedes vincular versiones más tarde.
+near-show-all = Mostrar todas ({ $count })
+near-show-fewer = Mostrar menos
 error-cannot-remove-original = La versión original permanece en la biblioteca.
 error-picture-has-several-versions = Esta foto ya tiene varias versiones, así que no se puede vincular como una sola versión de otra foto.
 error-image-already-in-library = Esta foto ya está en la biblioteca.
@@ -373,6 +549,10 @@ error-person-not-found = Esa persona ya no está en la biblioteca.
 error-face-not-found = Esa cara ya no está en la foto.
 error-invalid-person-name = Escriba un nombre de 80 caracteres como máximo.
 error-invalid-face-box = Dibuje el recuadro dentro de la foto.
+error-version-not-aligned = Alinee esta versión con el original antes de dibujar un rostro en ella.
+error-invalid-alignment-point = Coloque el punto de alineación dentro de la imagen.
+error-alignment-points-too-close = Elija dos puntos de alineación más separados.
+error-verso-not-aligned = Un verso no se alinea con el original.
 people-empty = Todavía no hay nadie en la biblioteca. Las caras con nombre aparecen aquí.
 people-review = Sugerencias
 people-review-empty = No hay sugerencias que revisar.
@@ -384,13 +564,39 @@ people-pictures = { $count ->
     [one] { $count } foto
    *[other] { $count } fotos
 }
+people-album-share = { $tagged } / { $total }
+people-album-all = Mostrar todas las fotos de este álbum
+people-day-all = Mostrar todas las fotos de este día
+people-album-profile = Volver al perfil
+people-album-open = Abrir el álbum { $name }
 people-new = Nueva persona
+people-search = Buscar personas
+people-search-clear = Borrar búsqueda
+people-search-empty = Nadie coincide con esa búsqueda.
+people-show-deceased = Mostrar fallecidos
+people-show-deceased-tip = Si está desactivado, las personas con fecha o lugar de fallecimiento permanecen ocultas. La búsqueda siempre las muestra.
+people-group-mode = Agrupación de la lista Personas
+people-group-letter = Agrupar por primera letra
+people-group-saved = Agrupar por grupos guardados
+people-group-none = Sin agrupación
+people-section-favorites = Favoritos
+people-section-family = Familia
+people-section-ungrouped = Sin grupo
+people-pin = Fijar en Favoritos
+people-unpin = Quitar de Favoritos
+people-me-badge = Yo
 people-back = Todas las personas
 people-close = Cerrar
 people-tab-gallery = Galería
+people-unorganized = Sin organizar
+people-albums-empty = Todavía no hay fotos de esta persona.
 people-tab-information = Información
 people-tab-tree = Árbol genealógico
 viewer-people-untagged = Sin etiquetar
+collection-face-count = { $count ->
+    [one] 1 rostro
+   *[other] { $count } rostros
+}
 people-tab-people = Personas
 people-together-empty = Todavía no aparece en fotos con nadie más.
 people-save = Guardar
@@ -475,6 +681,36 @@ settings-faces-margin-range = 1–3. Valor predeterminado: 1.6.
 settings-faces-detect = Puntuación mínima de una cara
 settings-faces-detect-hint = Más bajo conserva más caras.
 settings-faces-detect-range = 0.3–0.95. Valor predeterminado: 0.8.
+settings-faces-import-match = Caras nombradas en la importación antes de volver a comparar
+settings-faces-import-match-tip = Cuando ya no queden nombres sugeridos, nombrar esta cantidad de caras restantes compara las caras sin nombre con las personas ya etiquetadas. También puede iniciar esa comparación desde el paso Caras.
+settings-faces-import-match-range = 1–999. Valor predeterminado: 25.
+settings-faces-age-years = Mostrar la edad solo en años después de
+settings-faces-age-years-tip = Por encima de esta edad en años, una cara en una foto muestra solo los años.
+settings-faces-age-years-range = 0–20. Valor predeterminado: 5.
+settings-faces-age-months = Mostrar años y meses después de
+settings-faces-age-months-tip = Por encima de este número de meses, y sin haber pasado el límite en años, una cara muestra años y meses. Una cara más joven muestra semanas y días.
+settings-faces-age-months-range = 0–60. Valor predeterminado: 1.
+picture-age-years =
+    { $years ->
+        [one] { $years } año
+       *[other] { $years } años
+    }
+picture-age-months =
+    { $months ->
+        [one] { $months } mes
+       *[other] { $months } meses
+    }
+picture-age-weeks =
+    { $weeks ->
+        [one] { $weeks } semana
+       *[other] { $weeks } semanas
+    }
+picture-age-days =
+    { $days ->
+        [one] { $days } día
+       *[other] { $days } días
+    }
+picture-age-weeks-days = { $weeks }, { $days }
 settings-reset = Restablecer
 settings-open-tab-tip = La primera pestaña al abrir un álbum o un evento.
 settings-profile-tab-tip = La primera pestaña al abrir el perfil de una persona.
@@ -548,18 +784,45 @@ search-decade = Años { $year }
 search-status-untaggedFaces = Caras sin nombre
 search-status-noLocation = Sin lugar
 search-status-noDate = Sin fecha
-timeline-zoom-decade = Décadas
-timeline-zoom-year = Años
-timeline-zoom-month = Meses
-timeline-zoom-day = Días
 timeline-year = Año
 timeline-month = Mes
 timeline-clear-range = Quitar fechas
 timeline-undated = Sin fecha ({ $count })
 timeline-undated-hint = Arrastra una foto a una fecha para fecharla.
 timeline-person = Persona
+timeline-album-start = Inicio del álbum
+timeline-album-end = Fin del álbum
+timeline-event-start = Inicio del evento
+timeline-event-end = Fin del evento
+timeline-born = Nacimiento
+timeline-died = Fallecimiento
+timeline-today = Hoy
+timeline-range-start = Inicio
+timeline-range-end = Fin
+timeline-bound = { $label } - { $date }
+timeline-show-all = Mostrar todas las fotos
+timeline-lifespan = Vida completa
+timeline-lifespan-tip = Mostrar la línea de tiempo desde el nacimiento hasta la muerte, o hasta hoy. Desactivado, va de la primera a la última foto.
 album-name = Nombre del álbum
 album-create = Crear álbum
+album-search = Buscar álbumes
+album-search-clear = Borrar búsqueda
+album-search-empty = Ningún álbum coincide con esa búsqueda.
+album-group-mode = Agrupación de la lista Álbumes
+album-group-year = Agrupar por año y mes
+album-group-none = Sin agrupación
+album-child-name = Nombre del álbum hijo
+album-child-create = Crear álbum hijo
+album-children = { $count ->
+    [one] 1 álbum anidado
+   *[other] { $count } álbumes anidados
+}
+album-date-mode = Fechas del álbum
+album-dates-from-album = Esta fecha es la fecha de inicio del álbum.
+album-not-on-timeline = No en la línea de tiempo
+album-not-on-timeline-tip = Este álbum no aparece en las líneas de tiempo. Sus fotos sí siguen ahí.
+album-date-start = Inicio
+album-date-end = Fin
 album-empty = Todavía no hay álbumes.
 album-rename = Renombrar
 album-delete = Eliminar álbum
@@ -574,15 +837,49 @@ event-settings = Ajustes del evento
 collection-description = Descripción
 collection-select = Seleccionar fotos
 collection-selected = { $count } seleccionadas
+gallery-select-group = Seleccionar todo en este grupo
+gallery-deselect-group = Quitar la selección de este grupo
+bulk-date-action = Establecer fecha…
+bulk-date-title = Editar fechas
+bulk-date-count = { $count ->
+    [one] { $count } foto seleccionada
+   *[other] { $count } fotos seleccionadas
+}
+bulk-date-set = Poner la misma fecha en todas
+bulk-date-clear = Borrar fecha y hora (desconocida)
+bulk-date-clear-tip = Las fotos pasan a Sin fecha cuando no tienen otra fecha que seguir.
+bulk-date-time = Hora del día
+bulk-date-time-keep = Conservar la hora de cada foto
+bulk-date-time-clear = Borrar la hora en todas
+bulk-date-apply = Continuar
+bulk-date-confirm-set-title = Confirmar cambio de fecha
+bulk-date-confirm-set-body = ¿Establecer esta fecha en { $count ->
+    [one] { $count } foto?
+   *[other] { $count } fotos?
+}
+bulk-date-confirm-set = Establecer fecha
+bulk-date-confirm-clear-title = Confirmar borrar fechas
+bulk-date-confirm-clear-body = ¿Borrar la fecha y la hora en { $count ->
+    [one] { $count } foto?
+   *[other] { $count } fotos?
+}
+bulk-date-confirm-clear = Borrar fechas
 collection-cover = Usar como portada
+collection-cover-edit = Cambiar la portada
+collection-cover-pick = Elegir una portada
+collection-cover-empty = No hay fotos para elegir.
 collection-cover-latest = Usar la foto más reciente
 collection-remove-event = Quitar del evento
 collection-delete = Eliminar de la biblioteca
 collection-move = Mover a un evento
 collection-move-choose = Elige un evento
-collection-add = Añadir a un álbum
 collection-add-choose = Elige un álbum
 collection-new-album = Nombre del álbum nuevo
+album-move = Mover a un álbum
+album-move-existing = Mover a un álbum existente
+album-move-new = Crear un álbum nuevo
+album-move-sub = Crear un subálbum
+album-move-parent = Álbum padre
 collection-people-empty = Nadie está etiquetado en estas fotos.
 collection-person-tags = { $count ->
     [one] { $count } vez
@@ -645,6 +942,7 @@ home-featured = Personas destacadas
 home-recent-people = Personas recién identificadas
 home-recent-versions = Versiones nuevas
 error-invalid-name = Escribe un nombre de 80 caracteres como máximo.
+error-album-folder-reserved = Ese nombre de álbum está reservado en la raíz de la biblioteca. Elige otro nombre.
 error-import-choice = Esa opción de importación ya no está disponible.
 
 ## Genealogy
@@ -911,3 +1209,4 @@ settings-me-clear = Quitar quién soy
 error-relationship-cycle = Eso haría que alguien fuera su propio antepasado.
 error-relationship-exists = Ese parentesco ya está guardado.
 error-relationship-invalid = Esas personas no se pueden vincular así.
+error-reorganize-blocked = No se pueden actualizar las carpetas de la biblioteca ahora ({ $message }).

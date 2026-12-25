@@ -356,6 +356,191 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE user_profile ADD COLUMN profile_tree_mode TEXT NOT NULL DEFAULT 'hourglass';",
     // 25: show date and resolution on the picture in the viewer (H toggles).
     "ALTER TABLE user_profile ADD COLUMN viewer_show_hud INTEGER NOT NULL DEFAULT 1;",
+    // 26: albums own folders (nested), picture home album, verso viewer default.
+    "ALTER TABLE album ADD COLUMN parent_id TEXT REFERENCES album(id) ON DELETE SET NULL;
+     ALTER TABLE album ADD COLUMN date_mode TEXT NOT NULL DEFAULT 'unknown';
+     ALTER TABLE album ADD COLUMN start_precision TEXT;
+     ALTER TABLE album ADD COLUMN start_year INTEGER;
+     ALTER TABLE album ADD COLUMN start_month INTEGER;
+     ALTER TABLE album ADD COLUMN start_day INTEGER;
+     ALTER TABLE album ADD COLUMN end_precision TEXT;
+     ALTER TABLE album ADD COLUMN end_year INTEGER;
+     ALTER TABLE album ADD COLUMN end_month INTEGER;
+     ALTER TABLE album ADD COLUMN end_day INTEGER;
+     ALTER TABLE picture ADD COLUMN album_id TEXT REFERENCES album(id) ON DELETE SET NULL;
+     CREATE INDEX picture_album ON picture(album_id);
+     CREATE INDEX album_parent ON album(parent_id);
+     ALTER TABLE user_profile ADD COLUMN viewer_show_verso INTEGER NOT NULL DEFAULT 1;
+     UPDATE picture
+        SET album_id = (
+            SELECT ap.album_id FROM album_picture ap
+             WHERE ap.picture_id = picture.id
+             ORDER BY ap.album_id
+             LIMIT 1
+        )
+      WHERE album_id IS NULL
+        AND EXISTS (SELECT 1 FROM album_picture ap WHERE ap.picture_id = picture.id);",
+    // 27: keep finished import batches for History; albums created per batch.
+    "ALTER TABLE import_batch ADD COLUMN status TEXT NOT NULL DEFAULT 'active';
+     CREATE TABLE import_batch_album (
+         batch_id TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+         album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+         PRIMARY KEY (batch_id, album_id)
+     );
+     CREATE INDEX import_batch_album_album ON import_batch_album(album_id);",
+    // 28: gallery chrome prefs (group by date, undated tray, sort, layout).
+    "ALTER TABLE user_profile ADD COLUMN gallery_group_by_date INTEGER NOT NULL DEFAULT 1;
+     ALTER TABLE user_profile ADD COLUMN gallery_undated_collapsed INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE user_profile ADD COLUMN gallery_sort TEXT NOT NULL DEFAULT 'date';
+     ALTER TABLE user_profile ADD COLUMN gallery_sort_desc INTEGER NOT NULL DEFAULT 1;
+     ALTER TABLE user_profile ADD COLUMN gallery_layout TEXT NOT NULL DEFAULT 'grid';",
+    // 29: show favorite (primary) version in gallery grids.
+    "ALTER TABLE user_profile ADD COLUMN gallery_show_favorite INTEGER NOT NULL DEFAULT 1;",
+    // 30: remember N for gallery hover name labels (separate from the viewer).
+    "ALTER TABLE user_profile ADD COLUMN gallery_show_names INTEGER NOT NULL DEFAULT 0;",
+    // 31: People list grouping, deceased filter, and per-profile pins.
+    "ALTER TABLE user_profile ADD COLUMN people_list_group TEXT NOT NULL DEFAULT 'letter';
+     ALTER TABLE user_profile ADD COLUMN people_show_deceased INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE profile_person_pin (
+         profile_id TEXT NOT NULL REFERENCES user_profile(id) ON DELETE CASCADE,
+         person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+         pinned_at INTEGER NOT NULL,
+         PRIMARY KEY (profile_id, person_id)
+     );
+     CREATE INDEX profile_person_pin_person ON profile_person_pin(person_id);",
+    // 32: Albums list grouping (by year or flat).
+    "ALTER TABLE user_profile ADD COLUMN albums_list_group TEXT NOT NULL DEFAULT 'year';",
+    // 33: Import batch image picker layout (grid or list).
+    "ALTER TABLE user_profile ADD COLUMN import_picker_layout TEXT NOT NULL DEFAULT 'grid';",
+    // 34: Viewer People panel width.
+    "ALTER TABLE user_profile ADD COLUMN people_panel_width INTEGER NOT NULL DEFAULT 520;",
+    // 35: Face crop size on suggestion / review rows.
+    "ALTER TABLE user_profile ADD COLUMN face_review_size INTEGER NOT NULL DEFAULT 72;",
+    // 36: albums can be left off timelines while their pictures still appear there.
+    "ALTER TABLE album ADD COLUMN on_timeline INTEGER NOT NULL DEFAULT 1;",
+    // 37: people confirmed in each album, rebuilt from face tags and home albums.
+    "CREATE TABLE album_person (
+         album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+         person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+         picture_count INTEGER NOT NULL,
+         PRIMARY KEY (album_id, person_id)
+     );
+     CREATE INDEX album_person_person ON album_person(person_id);
+     INSERT INTO album_person (album_id, person_id, picture_count)
+     SELECT p.album_id, f.person_id, COUNT(DISTINCT p.id)
+       FROM face f
+       JOIN picture p ON p.id = f.picture_id
+      WHERE f.status = 'confirmed'
+        AND f.person_id IS NOT NULL
+        AND p.album_id IS NOT NULL
+      GROUP BY p.album_id, f.person_id;",
+    // 38: relationship-to-me labels on the family tree, off until Settings turns them on.
+    "ALTER TABLE user_profile ADD COLUMN tree_show_kinship INTEGER NOT NULL DEFAULT 0;",
+    // 39: face boxes live on the original. Non-original versions are not scanned.
+    "UPDATE version SET faces_scanned = 1 WHERE kind != 'original';
+     UPDATE version SET is_primary = 0
+      WHERE kind = 'verso' AND is_primary = 1;
+     UPDATE version SET is_primary = 1
+      WHERE kind = 'original'
+        AND picture_id IN (
+          SELECT picture_id FROM version GROUP BY picture_id HAVING SUM(is_primary) = 0
+        );",
+    // 40: two alignment points per version; a verso is not aligned.
+    "ALTER TABLE version ADD COLUMN align_p1_x REAL;
+     ALTER TABLE version ADD COLUMN align_p1_y REAL;
+     ALTER TABLE version ADD COLUMN align_p2_x REAL;
+     ALTER TABLE version ADD COLUMN align_p2_y REAL;
+     UPDATE version SET align_x = 0, align_y = 0, align_scale = 0 WHERE kind = 'verso';",
+    // 41: album membership, dates, covers, and tagged pictures, so lists do not rescan pictures.
+    "ALTER TABLE album ADD COLUMN picture_count INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE album ADD COLUMN subalbum_count INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE album ADD COLUMN first_precision TEXT;
+     ALTER TABLE album ADD COLUMN first_year INTEGER;
+     ALTER TABLE album ADD COLUMN first_month INTEGER;
+     ALTER TABLE album ADD COLUMN first_day INTEGER;
+     ALTER TABLE album ADD COLUMN last_precision TEXT;
+     ALTER TABLE album ADD COLUMN last_year INTEGER;
+     ALTER TABLE album ADD COLUMN last_month INTEGER;
+     ALTER TABLE album ADD COLUMN last_day INTEGER;
+     ALTER TABLE album ADD COLUMN shown_cover_id TEXT;
+     ALTER TABLE album ADD COLUMN cover_crop_key TEXT;
+     ALTER TABLE person ADD COLUMN profile_crop_key TEXT;
+     CREATE TABLE album_member (
+         album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+         picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+         PRIMARY KEY (album_id, picture_id)
+     );
+     CREATE INDEX album_member_picture ON album_member(picture_id);
+     CREATE TABLE album_person_picture (
+         album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+         person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+         picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+         PRIMARY KEY (album_id, person_id, picture_id)
+     );
+     CREATE INDEX album_person_picture_person ON album_person_picture(person_id, album_id);
+     CREATE TABLE album_person_tree (
+         album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+         person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+         picture_count INTEGER NOT NULL,
+         PRIMARY KEY (album_id, person_id)
+     );
+     CREATE INDEX album_person_tree_person ON album_person_tree(person_id);
+     CREATE TABLE person_loose_picture (
+         person_id TEXT NOT NULL REFERENCES person(id) ON DELETE CASCADE,
+         picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+         PRIMARY KEY (person_id, picture_id)
+     );
+     CREATE TABLE album_cache_state (
+         id INTEGER PRIMARY KEY CHECK (id = 1),
+         built INTEGER NOT NULL
+     );
+     INSERT INTO album_cache_state (id, built) VALUES (1, 0);",
+    // 42: import album plan, kept until dates are confirmed; optional album start and end times.
+    "ALTER TABLE album ADD COLUMN start_time TEXT;
+     ALTER TABLE album ADD COLUMN end_time TEXT;
+     CREATE TABLE import_plan_album (
+         id TEXT PRIMARY KEY NOT NULL,
+         batch_id TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+         name TEXT NOT NULL,
+         parent_plan_id TEXT REFERENCES import_plan_album(id) ON DELETE SET NULL,
+         parent_album_id TEXT REFERENCES album(id) ON DELETE SET NULL,
+         existing_album_id TEXT REFERENCES album(id) ON DELETE SET NULL,
+         created_album_id TEXT REFERENCES album(id) ON DELETE SET NULL,
+         on_timeline INTEGER NOT NULL DEFAULT 1,
+         latitude REAL,
+         longitude REAL,
+         location_precision TEXT,
+         folder_start_precision TEXT,
+         folder_start_year INTEGER,
+         folder_start_month INTEGER,
+         folder_start_day INTEGER,
+         folder_end_precision TEXT,
+         folder_end_year INTEGER,
+         folder_end_month INTEGER,
+         folder_end_day INTEGER,
+         date_mode TEXT,
+         start_precision TEXT,
+         start_year INTEGER,
+         start_month INTEGER,
+         start_day INTEGER,
+         end_precision TEXT,
+         end_year INTEGER,
+         end_month INTEGER,
+         end_day INTEGER,
+         start_time TEXT,
+         end_time TEXT
+     );
+     CREATE INDEX import_plan_album_batch ON import_plan_album(batch_id);
+     CREATE TABLE import_plan_picture (
+         batch_id TEXT NOT NULL REFERENCES import_batch(id) ON DELETE CASCADE,
+         picture_id TEXT NOT NULL REFERENCES picture(id) ON DELETE CASCADE,
+         plan_album_id TEXT REFERENCES import_plan_album(id) ON DELETE SET NULL,
+         PRIMARY KEY (batch_id, picture_id)
+     );",
+    // 43: gap between pictures in grids, remembered on the profile.
+    "ALTER TABLE user_profile ADD COLUMN picture_gap INTEGER NOT NULL DEFAULT 3;",
+    // 44: 24-hour clock, remembered on the profile.
+    "ALTER TABLE user_profile ADD COLUMN clock_24h INTEGER NOT NULL DEFAULT 1;",
 ];
 
 pub fn schema_version() -> u32 {
@@ -380,6 +565,7 @@ pub(crate) fn open_in_memory() -> Result<Connection> {
 fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
     Ok(())
 }
 

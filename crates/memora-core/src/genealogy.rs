@@ -1023,35 +1023,61 @@ fn avatar(conn: &Connection, person: &Brief) -> Result<Option<FaceBox>> {
     {
         return Ok(Some(face));
     }
-    conn.query_row(
-        "SELECT id, picture_id, version_id, x, y, width, height FROM face
-         WHERE person_id = ?1 AND status = 'confirmed' LIMIT 1",
-        params![person.id.to_string()],
-        face_row,
-    )
-    .optional()
-    .map_err(CoreError::from)
+    let face = conn
+        .query_row(
+            "SELECT id, picture_id, version_id, x, y, width, height FROM face
+             WHERE person_id = ?1 AND status = 'confirmed' LIMIT 1",
+            params![person.id.to_string()],
+            face_row,
+        )
+        .optional()
+        .map_err(CoreError::from)?;
+    match face {
+        Some(mut face) => {
+            people::apply_crop(conn, &mut face)?;
+            Ok(Some(face))
+        }
+        None => Ok(None),
+    }
 }
 
 fn face_box(conn: &Connection, face_id: Uuid) -> Result<Option<FaceBox>> {
-    conn.query_row(
-        "SELECT id, picture_id, version_id, x, y, width, height FROM face WHERE id = ?1",
-        params![face_id.to_string()],
-        face_row,
-    )
-    .optional()
-    .map_err(CoreError::from)
+    let face = conn
+        .query_row(
+            "SELECT id, picture_id, version_id, x, y, width, height FROM face WHERE id = ?1",
+            params![face_id.to_string()],
+            face_row,
+        )
+        .optional()
+        .map_err(CoreError::from)?;
+    match face {
+        Some(mut face) => {
+            people::apply_crop(conn, &mut face)?;
+            Ok(Some(face))
+        }
+        None => Ok(None),
+    }
 }
 
 fn face_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FaceBox> {
+    let picture_id = uuid_at(row, 1)?;
+    let x = row.get(3)?;
+    let y = row.get(4)?;
+    let width = row.get(5)?;
+    let height = row.get(6)?;
     Ok(FaceBox {
         id: uuid_at(row, 0)?,
-        picture_id: uuid_at(row, 1)?,
+        picture_id,
         version_id: uuid_at(row, 2)?,
-        x: row.get(3)?,
-        y: row.get(4)?,
-        width: row.get(5)?,
-        height: row.get(6)?,
+        x,
+        y,
+        width,
+        height,
+        crop_thumb_id: picture_id,
+        crop_x: x,
+        crop_y: y,
+        crop_width: width,
+        crop_height: height,
     })
 }
 

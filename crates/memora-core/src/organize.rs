@@ -34,10 +34,19 @@ pub struct PeopleGroup {
 pub struct AlbumSummary {
     pub id: Uuid,
     pub name: String,
+    pub parent_id: Option<Uuid>,
     pub event_id: Option<Uuid>,
     pub picture_count: u32,
+    /// Display start (album dates when set, otherwise first home picture). Year grouping uses this.
+    pub start: Option<crate::dates::PartialDate>,
+    /// Display end (album dates when set, otherwise last home picture).
+    pub end: Option<crate::dates::PartialDate>,
     /// The chosen cover, or the latest picture when none was chosen.
     pub cover: Option<catalog::PictureThumb>,
+    /// When false, the album is grouped apart on the Albums list and kept off timelines.
+    pub on_timeline: bool,
+    /// True when the list dates come from the album's own start, not from picture dates.
+    pub dates_from_album: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -45,8 +54,13 @@ pub struct AlbumSummary {
 pub struct AlbumDetails {
     pub id: Uuid,
     pub name: String,
+    pub parent_id: Option<Uuid>,
     /// The event this album belongs to, such as one person's pictures of a wedding.
     pub event_id: Option<Uuid>,
+    /// `manual`, `from_pictures`, or `unknown`.
+    pub date_mode: String,
+    pub start: Option<crate::dates::PartialDate>,
+    pub end: Option<crate::dates::PartialDate>,
     pub pictures: Vec<Uuid>,
     /// Whole events whose pictures are part of the album.
     pub events: Vec<Uuid>,
@@ -59,6 +73,8 @@ pub struct AlbumDetails {
     pub longitude: Option<f64>,
     pub precision: Option<String>,
     pub place: PlaceName,
+    /// When false, the album is grouped apart on the Albums list and kept off timelines.
+    pub on_timeline: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -219,45 +235,111 @@ pub fn event_groups(conn: &Connection, event_id: Uuid) -> Result<Vec<Uuid>> {
 }
 
 pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
-    let mut statement =
-        conn.prepare("SELECT id, name, event_id FROM album ORDER BY name COLLATE NOCASE, id")?;
+    crate::album_cache::ensure(conn)?;
+    let mut statement = conn.prepare(
+        "SELECT id, name, event_id, parent_id, date_mode,
+                start_precision, start_year, start_month, start_day,
+                end_precision, end_year, end_month, end_day, on_timeline,
+                picture_count, shown_cover_id,
+                first_precision, first_year, first_month, first_day,
+                last_precision, last_year, last_month, last_day
+         FROM album
+         ORDER BY name COLLATE NOCASE, id",
+    )?;
     let rows = statement
         .query_map([], |row| {
+            let mode: String = row.get(4)?;
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                layout::AlbumDateMode::parse(&mode).unwrap_or(layout::AlbumDateMode::Unknown),
+                catalog::date_from_row(row, 5)?,
+                catalog::date_from_row(row, 9)?,
+                row.get::<_, i64>(13)? != 0,
+                row.get::<_, i64>(14)? as u32,
+                row.get::<_, Option<String>>(15)?,
+                catalog::date_from_row(row, 16)?,
+                catalog::date_from_row(row, 20)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
-        .map(|(id, name, event_id)| {
-            let id = parse_id(&id)?;
-            let event_id = event_id.as_deref().map(parse_id).transpose()?;
-            Ok(AlbumSummary {
-                picture_count: album_picture_ids(conn, id)?.len() as u32,
-                cover: album_cover(conn, id)?,
-                event_id,
+        .map(
+            |(
                 id,
                 name,
-            })
-        })
+                event_id,
+                parent_id,
+                date_mode,
+                stored_start,
+                stored_end,
+                on_timeline,
+                picture_count,
+                shown_cover,
+                first,
+                last,
+            )| {
+                let id = parse_id(&id)?;
+                let event_id = event_id.as_deref().map(parse_id).transpose()?;
+                let parent_id = parent_id.as_deref().map(parse_id).transpose()?;
+                let (start, end) =
+                    layout::album_display_range(date_mode, stored_start, stored_end, first, last);
+                let cover = match shown_cover.as_deref() {
+                    Some(cover_id) => catalog::picture_thumb(conn, parse_id(cover_id)?)?,
+                    None => None,
+                };
+                Ok(AlbumSummary {
+                    picture_count,
+                    cover,
+                    parent_id,
+                    event_id,
+                    start,
+                    end,
+                    id,
+                    name,
+                    on_timeline,
+                    dates_from_album: date_mode == layout::AlbumDateMode::Manual
+                        && stored_start.is_some(),
+                })
+            },
+        )
         .collect()
 }
 
 pub fn create_album(conn: &Connection, name: &str) -> Result<AlbumDetails> {
+    create_child_album(conn, name, None)
+}
+
+pub fn create_child_album(
+    conn: &Connection,
+    name: &str,
+    parent_id: Option<Uuid>,
+) -> Result<AlbumDetails> {
     let name = required_name(name)?;
+    if let Some(parent_id) = parent_id {
+        album(conn, parent_id)?;
+    }
     let id = Uuid::new_v4();
     conn.execute(
-        "INSERT INTO album (id, name, created_at) VALUES (?1, ?2, ?3)",
-        params![id.to_string(), name, now_unix()],
+        "INSERT INTO album (id, name, parent_id, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            id.to_string(),
+            name,
+            parent_id.map(|value| value.to_string()),
+            now_unix()
+        ],
     )?;
-    tracing::info!(%id, "album created");
+    crate::album_people::refresh(conn)?;
+    tracing::info!(%id, parent = ?parent_id, "album created");
     album(conn, id)
 }
 
-pub fn rename_album(conn: &Connection, id: Uuid, name: &str) -> Result<AlbumDetails> {
+pub fn rename_album(root: &Path, conn: &Connection, id: Uuid, name: &str) -> Result<AlbumDetails> {
     let name = required_name(name)?;
+    let current = album(conn, id)?;
+    refuse_reserved_root_folder(current.parent_id, current.on_timeline, &name)?;
     let updated = conn.execute(
         "UPDATE album SET name = ?2 WHERE id = ?1",
         params![id.to_string(), name],
@@ -265,6 +347,7 @@ pub fn rename_album(conn: &Connection, id: Uuid, name: &str) -> Result<AlbumDeta
     if updated == 0 {
         return Err(CoreError::AlbumNotFound(id));
     }
+    let _ = crate::reorganize::reorganize_album_tree(root, conn, id)?;
     album(conn, id)
 }
 
@@ -282,9 +365,19 @@ pub fn set_album_link(conn: &Connection, id: Uuid, event_id: Option<Uuid>) -> Re
     album(conn, id)
 }
 
-pub fn set_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Result<AlbumDetails> {
+pub fn set_album_pictures(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    pictures: &[Uuid],
+) -> Result<AlbumDetails> {
     album(conn, id)?;
+    let previous = direct_pictures(conn, id)?;
     let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE picture SET album_id = NULL WHERE album_id = ?1",
+        params![id.to_string()],
+    )?;
     tx.execute(
         "DELETE FROM album_picture WHERE album_id = ?1",
         params![id.to_string()],
@@ -293,15 +386,186 @@ pub fn set_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Res
         if !catalog::picture_exists(&tx, *picture)? {
             return Err(CoreError::PictureNotFound(*picture));
         }
+        // One home album per picture: clear other memberships.
+        tx.execute(
+            "DELETE FROM album_picture WHERE picture_id = ?1",
+            params![picture.to_string()],
+        )?;
         tx.execute(
             "INSERT INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            params![id.to_string(), picture.to_string()],
+        )?;
+        tx.execute(
+            "UPDATE picture SET album_id = ?1 WHERE id = ?2",
             params![id.to_string(), picture.to_string()],
         )?;
     }
     tx.commit()?;
     forget_absent_covers(conn)?;
+    let mut touched: Vec<Uuid> = previous;
+    for picture in pictures {
+        if !touched.contains(picture) {
+            touched.push(*picture);
+        }
+    }
+    let _ = crate::reorganize::reorganize_pictures(root, conn, &touched)?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = pictures.len(), "album pictures saved");
     album(conn, id)
+}
+
+pub fn set_album_parent(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    parent_id: Option<Uuid>,
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    if parent_id == Some(id) {
+        return Err(CoreError::RelationshipInvalid);
+    }
+    if let Some(parent_id) = parent_id {
+        album(conn, parent_id)?;
+        if album_is_descendant(conn, parent_id, id)? {
+            return Err(CoreError::RelationshipCycle);
+        }
+    }
+    let current = album(conn, id)?;
+    refuse_reserved_root_folder(parent_id, current.on_timeline, &current.name)?;
+    conn.execute(
+        "UPDATE album SET parent_id = ?2 WHERE id = ?1",
+        params![id.to_string(), parent_id.map(|value| value.to_string())],
+    )?;
+    let _ = crate::reorganize::reorganize_album_tree(root, conn, id)?;
+    crate::album_people::refresh(conn)?;
+    tracing::info!(%id, parent = ?parent_id, "album parent saved");
+    album(conn, id)
+}
+
+pub fn set_album_dates(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    mode: &str,
+    start: Option<crate::dates::PartialDate>,
+    end: Option<crate::dates::PartialDate>,
+) -> Result<AlbumDetails> {
+    album(conn, id)?;
+    let mode = layout::AlbumDateMode::parse(mode).ok_or(CoreError::InvalidDate)?;
+    let (sp, sy, sm, sd) = date_columns(start);
+    let (ep, ey, em, ed) = date_columns(end);
+    conn.execute(
+        "UPDATE album SET date_mode = ?2,
+                start_precision = ?3, start_year = ?4, start_month = ?5, start_day = ?6,
+                end_precision = ?7, end_year = ?8, end_month = ?9, end_day = ?10
+         WHERE id = ?1",
+        params![
+            id.to_string(),
+            mode.as_str(),
+            sp,
+            sy,
+            sm,
+            sd,
+            ep,
+            ey,
+            em,
+            ed
+        ],
+    )?;
+    let _ = crate::reorganize::reorganize_album_tree(root, conn, id)?;
+    tracing::info!(%id, mode = mode.as_str(), "album dates saved");
+    album(conn, id)
+}
+
+/// Optional clock times kept with a forced album start and end.
+pub fn set_album_times(
+    conn: &Connection,
+    id: Uuid,
+    start: Option<crate::dates::TimeOfDay>,
+    end: Option<crate::dates::TimeOfDay>,
+) -> Result<()> {
+    album(conn, id)?;
+    conn.execute(
+        "UPDATE album SET start_time = ?2, end_time = ?3 WHERE id = ?1",
+        params![
+            id.to_string(),
+            start.map(crate::dates::TimeOfDay::format),
+            end.map(crate::dates::TimeOfDay::format)
+        ],
+    )?;
+    tracing::debug!(%id, "album times saved");
+    Ok(())
+}
+
+pub fn set_album_on_timeline(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    on_timeline: bool,
+) -> Result<AlbumDetails> {
+    let current = album(conn, id)?;
+    refuse_reserved_root_folder(current.parent_id, on_timeline, &current.name)?;
+    conn.execute(
+        "UPDATE album SET on_timeline = ?2 WHERE id = ?1",
+        params![id.to_string(), if on_timeline { 1 } else { 0 }],
+    )?;
+    let _ = crate::reorganize::reorganize_album_tree(root, conn, id)?;
+    tracing::info!(%id, on_timeline, "album timeline visibility saved");
+    album(conn, id)
+}
+
+fn refuse_reserved_root_folder(
+    parent_id: Option<Uuid>,
+    on_timeline: bool,
+    name: &str,
+) -> Result<()> {
+    if parent_id.is_some() || on_timeline {
+        return Ok(());
+    }
+    if layout::reserved_root_album_folder(name) {
+        return Err(CoreError::AlbumFolderReserved);
+    }
+    Ok(())
+}
+
+fn album_is_descendant(conn: &Connection, maybe_child: Uuid, ancestor: Uuid) -> Result<bool> {
+    let mut current = Some(maybe_child);
+    let mut guard = 0;
+    while let Some(id) = current {
+        if id == ancestor {
+            return Ok(true);
+        }
+        guard += 1;
+        if guard > 64 {
+            return Err(CoreError::RelationshipCycle);
+        }
+        current = conn
+            .query_row(
+                "SELECT parent_id FROM album WHERE id = ?1",
+                params![id.to_string()],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .as_deref()
+            .map(parse_id)
+            .transpose()?;
+    }
+    Ok(false)
+}
+
+fn date_columns(
+    date: Option<crate::dates::PartialDate>,
+) -> (Option<&'static str>, Option<i32>, Option<u8>, Option<u8>) {
+    match date {
+        Some(value) => (
+            Some(value.precision()),
+            Some(value.year()),
+            value.month_value(),
+            value.day_value(),
+        ),
+        None => (None, None, None, None),
+    }
 }
 
 pub fn set_album_events(conn: &Connection, id: Uuid, events: &[Uuid]) -> Result<AlbumDetails> {
@@ -320,6 +584,7 @@ pub fn set_album_events(conn: &Connection, id: Uuid, events: &[Uuid]) -> Result<
     }
     tx.commit()?;
     forget_absent_covers(conn)?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, events = events.len(), "album events saved");
     album(conn, id)
 }
@@ -364,7 +629,10 @@ pub fn set_album_place(
 pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
     conn.query_row(
         "SELECT name, event_id, description, cover_picture_id, latitude, longitude, location_precision,
-                place_location, place_city, place_region, place_country
+                place_location, place_city, place_region, place_country,
+                parent_id, date_mode,
+                start_precision, start_year, start_month, start_day,
+                end_precision, end_year, end_month, end_day, on_timeline
          FROM album WHERE id = ?1",
         params![id.to_string()],
         |row| {
@@ -380,6 +648,11 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<String>>(9)?,
                 row.get::<_, Option<String>>(10)?,
+                row.get::<_, Option<String>>(11)?,
+                row.get::<_, String>(12)?,
+                catalog::date_from_row(row, 13)?,
+                catalog::date_from_row(row, 17)?,
+                row.get::<_, i64>(21)? != 0,
             ))
         },
     )
@@ -398,12 +671,21 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
             city,
             region,
             country,
+            parent_id,
+            date_mode,
+            start,
+            end,
+            on_timeline,
         )| {
             let cover_picture_id = cover_picture_id.as_deref().map(parse_id).transpose()?;
             let mut details = AlbumDetails {
                 id,
                 name,
+                parent_id: parent_id.as_deref().map(parse_id).transpose()?,
                 event_id: event_id.as_deref().map(parse_id).transpose()?,
+                date_mode,
+                start,
+                end,
                 pictures: Vec::new(),
                 events: Vec::new(),
                 description,
@@ -418,6 +700,7 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                     region,
                     country,
                 },
+                on_timeline,
             };
             details.pictures = direct_pictures(conn, id)?;
             details.events = id_list(
@@ -432,7 +715,12 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
 }
 
 /// Adds pictures to an album without removing the ones already there.
-pub fn add_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Result<AlbumDetails> {
+pub fn add_album_pictures(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    pictures: &[Uuid],
+) -> Result<AlbumDetails> {
     album(conn, id)?;
     let tx = conn.unchecked_transaction()?;
     for picture in pictures {
@@ -440,17 +728,28 @@ pub fn add_album_pictures(conn: &Connection, id: Uuid, pictures: &[Uuid]) -> Res
             return Err(CoreError::PictureNotFound(*picture));
         }
         tx.execute(
-            "INSERT OR IGNORE INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            "DELETE FROM album_picture WHERE picture_id = ?1",
+            params![picture.to_string()],
+        )?;
+        tx.execute(
+            "INSERT INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            params![id.to_string(), picture.to_string()],
+        )?;
+        tx.execute(
+            "UPDATE picture SET album_id = ?1 WHERE id = ?2",
             params![id.to_string(), picture.to_string()],
         )?;
     }
     tx.commit()?;
+    let _ = crate::reorganize::reorganize_pictures(root, conn, pictures)?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = pictures.len(), "pictures added to album");
     album(conn, id)
 }
 
 /// Drops direct membership. Pictures that belong because a whole event is included stay.
 pub fn remove_album_pictures(
+    root: &Path,
     conn: &Connection,
     id: Uuid,
     pictures: &[Uuid],
@@ -462,9 +761,15 @@ pub fn remove_album_pictures(
             "DELETE FROM album_picture WHERE album_id = ?1 AND picture_id = ?2",
             params![id.to_string(), picture.to_string()],
         )?;
+        tx.execute(
+            "UPDATE picture SET album_id = NULL WHERE id = ?1 AND album_id = ?2",
+            params![picture.to_string(), id.to_string()],
+        )?;
     }
     tx.commit()?;
     forget_absent_covers(conn)?;
+    let _ = crate::reorganize::reorganize_pictures(root, conn, pictures)?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = pictures.len(), "pictures removed from album");
     album(conn, id)
 }
@@ -499,6 +804,7 @@ pub fn set_album_cover(
         "UPDATE album SET cover_picture_id = ?2 WHERE id = ?1",
         params![id.to_string(), picture_id.map(|value| value.to_string())],
     )?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, chosen = picture_id.is_some(), "album cover saved");
     album(conn, id)
 }
@@ -660,6 +966,7 @@ pub fn delete_pictures(
         tracing::info!(picture = %id, "picture deleted");
     }
     let events = catalog::delete_empty_events(conn)?;
+    crate::album_people::refresh(conn)?;
     tracing::debug!(pictures = removed, events, "delete finished");
     Ok(removed)
 }
@@ -674,12 +981,14 @@ pub fn delete_album(
     if !remove_pictures {
         let _ = album(conn, id)?;
         conn.execute("DELETE FROM album WHERE id = ?1", params![id.to_string()])?;
+        crate::album_people::refresh(conn)?;
         tracing::info!(%id, "album deleted, pictures kept");
         return Ok(0);
     }
     let pictures = album_picture_ids(conn, id)?;
     let removed = delete_pictures(root, thumbnails_dir, conn, &pictures)?;
     conn.execute("DELETE FROM album WHERE id = ?1", params![id.to_string()])?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = removed, "album deleted");
     Ok(removed)
 }
@@ -701,6 +1010,7 @@ pub fn delete_event(
             params![album_id.to_string()],
         )?;
     }
+    crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = removed, albums = doomed.len(), "event deleted");
     Ok(removed)
 }
@@ -913,42 +1223,25 @@ fn picture_in_album(conn: &Connection, album_id: Uuid, picture_id: Uuid) -> Resu
 }
 
 fn newest_album_picture(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
-    let row = conn
+    let picture_id: Option<String> = conn
         .query_row(
-            "SELECT p.id, p.has_thumbnail FROM picture p
+            "SELECT p.id FROM picture p
              WHERE EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = ?1 AND ap.picture_id = p.id)
                 OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = ?1 AND ae.event_id = p.event_id)
              ORDER BY p.sort_key IS NULL, p.sort_key DESC, p.imported_at DESC, p.id
              LIMIT 1",
             params![id.to_string()],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
-        )
-        .optional()?;
-    row.map(|(picture_id, has_thumbnail)| {
-        Ok(catalog::PictureThumb {
-            id: parse_id(&picture_id)?,
-            has_thumbnail,
-            width: None,
-            height: None,
-        })
-    })
-    .transpose()
-}
-
-fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
-    let flag: Option<i64> = conn
-        .query_row(
-            "SELECT has_thumbnail FROM picture WHERE id = ?1",
-            params![id.to_string()],
             |row| row.get(0),
         )
         .optional()?;
-    Ok(flag.map(|flag| catalog::PictureThumb {
-        id,
-        has_thumbnail: flag != 0,
-        width: None,
-        height: None,
-    }))
+    match picture_id {
+        Some(picture_id) => catalog::picture_thumb(conn, parse_id(&picture_id)?),
+        None => Ok(None),
+    }
+}
+
+fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThumb>> {
+    catalog::picture_thumb(conn, id)
 }
 
 fn required_name(name: &str) -> Result<String> {
@@ -1051,12 +1344,156 @@ mod tests {
     }
 
     #[test]
+    fn list_albums_includes_effective_start() {
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "pic");
+        let album = create_album(&conn, "Family").unwrap();
+        set_album_pictures(Path::new("."), &conn, album.id, &[picture]).unwrap();
+        set_album_dates(Path::new("."), &conn, album.id, "from_pictures", None, None).unwrap();
+        let listed = list_albums(&conn).unwrap();
+        let summary = listed.iter().find(|item| item.id == album.id).unwrap();
+        assert_eq!(summary.start, PartialDate::day(2020, 6, 1));
+        assert_eq!(summary.end, PartialDate::day(2020, 6, 1));
+        assert!(summary.on_timeline);
+        assert!(!summary.dates_from_album);
+        set_album_dates(
+            Path::new("."),
+            &conn,
+            album.id,
+            "manual",
+            PartialDate::day(2019, 1, 1),
+            None,
+        )
+        .unwrap();
+        let listed = list_albums(&conn).unwrap();
+        let summary = listed.iter().find(|item| item.id == album.id).unwrap();
+        assert!(summary.dates_from_album);
+        assert_eq!(summary.start, PartialDate::day(2019, 1, 1));
+    }
+
+    #[test]
+    fn album_can_be_left_off_the_timeline() {
+        let conn = open_in_memory().unwrap();
+        let album = create_album(&conn, "Scans").unwrap();
+        assert!(album.on_timeline);
+        let album = set_album_on_timeline(Path::new("."), &conn, album.id, false).unwrap();
+        assert!(!album.on_timeline);
+        let listed = list_albums(&conn).unwrap();
+        assert!(
+            !listed
+                .iter()
+                .find(|item| item.id == album.id)
+                .unwrap()
+                .on_timeline
+        );
+        let album = set_album_on_timeline(Path::new("."), &conn, album.id, true).unwrap();
+        assert!(album.on_timeline);
+    }
+
+    #[test]
+    fn not_on_timeline_albums_live_at_the_library_root_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("2020").join("2020-06-01 Trip");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("pic.jpg"), b"pic").unwrap();
+        fs::write(source.join("box.jpg"), b"box").unwrap();
+
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "pic");
+        let nested = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "box");
+        let album = create_album(&conn, "Photo Scans").unwrap();
+        set_album_dates(
+            root,
+            &conn,
+            album.id,
+            "manual",
+            PartialDate::day(2020, 6, 1),
+            None,
+        )
+        .unwrap();
+        set_album_pictures(root, &conn, album.id, &[picture]).unwrap();
+        assert!(
+            root.join("2020")
+                .join("2020-06-01 Photo Scans")
+                .join("pic.jpg")
+                .is_file()
+        );
+
+        set_album_on_timeline(root, &conn, album.id, false).unwrap();
+        assert!(root.join("Photo Scans").join("pic.jpg").is_file());
+        assert_eq!(version_path(&conn, picture), "Photo Scans/pic.jpg");
+
+        let child = create_child_album(&conn, "Box 1", Some(album.id)).unwrap();
+        set_album_dates(
+            root,
+            &conn,
+            child.id,
+            "manual",
+            PartialDate::day(2020, 6, 1),
+            None,
+        )
+        .unwrap();
+        set_album_pictures(root, &conn, child.id, &[nested]).unwrap();
+        assert!(
+            root.join("Photo Scans")
+                .join("Box 1")
+                .join("box.jpg")
+                .is_file()
+        );
+        assert_eq!(version_path(&conn, nested), "Photo Scans/Box 1/box.jpg");
+
+        set_album_on_timeline(root, &conn, album.id, true).unwrap();
+        assert!(
+            root.join("2020")
+                .join("2020-06-01 Photo Scans")
+                .join("pic.jpg")
+                .is_file()
+        );
+        assert!(
+            root.join("2020")
+                .join("2020-06-01 Photo Scans")
+                .join("2020-06-01 Box 1")
+                .join("box.jpg")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn reserved_root_names_are_refused_when_an_album_leaves_the_timeline() {
+        let conn = open_in_memory().unwrap();
+        let album = create_album(&conn, "2007").unwrap();
+        let error = set_album_on_timeline(Path::new("."), &conn, album.id, false).unwrap_err();
+        assert!(matches!(error, CoreError::AlbumFolderReserved));
+        assert!(album_on_timeline(&conn, album.id));
+    }
+
+    fn version_path(conn: &Connection, picture: Uuid) -> String {
+        conn.query_row(
+            "SELECT path FROM version WHERE picture_id = ?1",
+            params![picture.to_string()],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
+    fn album_on_timeline(conn: &Connection, id: Uuid) -> bool {
+        conn.query_row(
+            "SELECT on_timeline FROM album WHERE id = ?1",
+            params![id.to_string()],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+            != 0
+    }
+
+    #[test]
     fn an_album_cover_is_the_latest_picture_until_one_is_chosen() {
         let mut conn = open_in_memory().unwrap();
         let older = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "old");
         let newer = add_picture(&mut conn, "2024/2024-06-01 Trip", 2024, "new");
         let album = create_album(&conn, "Family").unwrap();
-        let album = set_album_pictures(&conn, album.id, &[older, newer]).unwrap();
+        let album = set_album_pictures(Path::new("."), &conn, album.id, &[older, newer]).unwrap();
         assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(newer));
         assert_eq!(album.cover_picture_id, None);
         assert_eq!(album.description, None);
@@ -1066,7 +1503,7 @@ mod tests {
         let album = set_album_cover(&conn, album.id, Some(older)).unwrap();
         assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(older));
 
-        let album = set_album_pictures(&conn, album.id, &[newer]).unwrap();
+        let album = set_album_pictures(Path::new("."), &conn, album.id, &[newer]).unwrap();
         assert_eq!(album.cover.as_ref().map(|cover| cover.id), Some(newer));
         assert_eq!(album.cover_picture_id, None);
 
@@ -1113,7 +1550,7 @@ mod tests {
         let second = add_picture(&mut conn, "2021/2021-06-01 Trip", 2021, "bbb");
         let event_id = catalog::picture_details(&conn, second).unwrap().event_id;
         let album = create_album(&conn, "Family").unwrap();
-        set_album_pictures(&conn, album.id, &[first]).unwrap();
+        set_album_pictures(Path::new("."), &conn, album.id, &[first]).unwrap();
         set_album_events(&conn, album.id, &[event_id]).unwrap();
         let mut ids = album_picture_ids(&conn, album.id).unwrap();
         ids.sort();
@@ -1137,7 +1574,7 @@ mod tests {
         )
         .unwrap();
         let album = create_album(&conn, "Vittel").unwrap();
-        set_album_pictures(&conn, album.id, &[bare, owned]).unwrap();
+        set_album_pictures(Path::new("."), &conn, album.id, &[bare, owned]).unwrap();
         let place = PlaceName {
             country: Some("France".into()),
             city: Some("Vittel".into()),

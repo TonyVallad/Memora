@@ -61,6 +61,11 @@ pub fn engine() -> Result<&'static Engine> {
     Ok(ENGINE.get_or_init(|| loaded))
 }
 
+/// A separate model instance, so one scan worker does not wait on another.
+pub fn fresh_engine() -> Result<Engine> {
+    Engine::load().map_err(CoreError::FaceModel)
+}
+
 impl Engine {
     fn load() -> std::result::Result<Self, String> {
         let detector = tract_onnx::onnx()

@@ -26,6 +26,14 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-invalid-person-name");
     case "invalidFaceBox":
       return l10n.getString("error-invalid-face-box");
+    case "versionNotAligned":
+      return l10n.getString("error-version-not-aligned");
+    case "invalidAlignmentPoint":
+      return l10n.getString("error-invalid-alignment-point");
+    case "alignmentPointsTooClose":
+      return l10n.getString("error-alignment-points-too-close");
+    case "versoNotAligned":
+      return l10n.getString("error-verso-not-aligned");
     case "invalidLocation":
       return l10n.getString("error-invalid-location");
     case "pictureNotFound":
@@ -47,6 +55,8 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-unsupported-picture");
     case "invalidName":
       return l10n.getString("error-invalid-name");
+    case "albumFolderReserved":
+      return l10n.getString("error-album-folder-reserved");
     case "importChoice":
       return l10n.getString("error-import-choice");
     case "relationshipCycle":
@@ -55,6 +65,8 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-relationship-exists");
     case "relationshipInvalid":
       return l10n.getString("error-relationship-invalid");
+    case "reorganizeBlocked":
+      return l10n.getString("error-reorganize-blocked", { message: error.message });
     case "versionNotFound":
       return l10n.getString("error-not-found");
     case "libraryFolderMissing":

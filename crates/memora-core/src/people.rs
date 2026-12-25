@@ -1,9 +1,10 @@
 //! People and the faces linked to them.
 //!
-//! A confirmed face is written into every version of its picture (`PersonInImage` plus
-//! the box on the version it belongs to). Suggestions stay in the database until
+//! A confirmed face is stored on the original and written there as a region.
+//! `PersonInImage` is written on every version. Suggestions stay in the database until
 //! someone confirms or rejects them.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use image::metadata::Orientation;
@@ -54,6 +55,8 @@ pub struct PersonSummary {
     pub picture_count: u32,
     pub avatar: Option<FaceBox>,
     pub gender: Option<String>,
+    /// True when a death date or place is recorded.
+    pub deceased: bool,
 }
 
 /// Someone who appears in the same pictures as another person.
@@ -76,6 +79,12 @@ pub struct FaceBox {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// Thumbnail to crop: the picture id for the favorite, or the original version id.
+    pub crop_thumb_id: Uuid,
+    pub crop_x: f64,
+    pub crop_y: f64,
+    pub crop_width: f64,
+    pub crop_height: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -88,9 +97,20 @@ pub struct FaceView {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    /// Thumbnail to crop: the picture id for the favorite, or the original version id.
+    pub crop_thumb_id: Uuid,
+    pub crop_x: f64,
+    pub crop_y: f64,
+    pub crop_width: f64,
+    pub crop_height: f64,
     pub status: String,
     pub person_id: Option<Uuid>,
     pub person_name: Option<String>,
+    pub given_name: Option<String>,
+    pub family_name: Option<String>,
+    pub nickname: Option<String>,
+    /// Age on the picture's date, when both that date and the birth date are known.
+    pub picture_age: Option<crate::dates::PictureAge>,
     pub confidence: Option<f32>,
     pub candidates: Vec<FaceCandidate>,
 }
@@ -135,7 +155,8 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
         "SELECT p.id, p.display_name, p.given_name, p.family_name, p.nicknames,
                 (SELECT COUNT(DISTINCT picture_id) FROM face
                   WHERE person_id = p.id AND status = 'confirmed'),
-                p.profile_face_id, p.gender
+                p.profile_face_id, p.gender,
+                p.death_year, p.death_place
          FROM person p
          ORDER BY p.display_name COLLATE NOCASE",
     )?;
@@ -150,6 +171,8 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
             row.get::<_, i64>(5)? as u32,
             optional_uuid_cell(row, 6)?,
             row.get::<_, Option<String>>(7)?,
+            row.get::<_, Option<i64>>(8)?,
+            row.get::<_, Option<String>>(9)?,
         ))
     })?;
     let mut people = Vec::new();
@@ -163,6 +186,8 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
             picture_count,
             profile_face_id,
             gender,
+            death_year,
+            death_place,
         ) = row?;
         people.push(PersonSummary {
             id,
@@ -173,6 +198,7 @@ pub fn list_people(conn: &Connection) -> Result<Vec<PersonSummary>> {
             picture_count,
             avatar: avatar_box(conn, id, profile_face_id)?,
             gender,
+            deceased: is_deceased(death_year, death_place.as_deref()),
         });
     }
     Ok(people)
@@ -234,7 +260,11 @@ pub fn save_person(
         .or_else(|| clean_name(&draft.display_name))
         .ok_or(CoreError::InvalidPersonName)?;
     let id = id.unwrap_or_else(Uuid::new_v4);
-    let existed = person_exists(conn, id)?;
+    let previous_name = if person_exists(conn, id)? {
+        Some(get_person(conn, id)?.display_name)
+    } else {
+        None
+    };
     let nicknames =
         serde_json::to_string(&clean_list(&draft.nicknames)).unwrap_or_else(|_| "[]".into());
     let birth = draft.birth;
@@ -275,8 +305,19 @@ pub fn save_person(
             now_unix(),
         ],
     )?;
-    if existed {
+    // Only the display name is written into picture files. Profile fields (notes, dates, …)
+    // stay in the database, so a merge that keeps the same name must not touch every tagged file.
+    if previous_name.as_deref() == Some(display_name.as_str()) {
+        tracing::debug!(%id, %display_name, "person saved; file tags unchanged");
+    } else if previous_name.is_some() {
         let pictures = pictures_of(conn, id)?;
+        tracing::debug!(
+            %id,
+            previous = ?previous_name,
+            %display_name,
+            pictures = pictures.len(),
+            "person name changed; rewriting people tags"
+        );
         progress::each(&pictures, |picture| {
             if let Err(error) = write_picture_people(root, conn, *picture) {
                 // The person row is already saved; one bad file must not undo that.
@@ -309,6 +350,7 @@ pub fn delete_person(root: &Path, conn: &mut Connection, id: Uuid) -> Result<()>
         write_picture_people(root, conn, *picture)
     })?;
     tracing::info!(%id, "person deleted");
+    crate::album_people::refresh(conn)?;
     Ok(())
 }
 
@@ -406,6 +448,8 @@ pub fn untagged_faces(
     for row in rows {
         let mut face = row?;
         face.candidates = candidates(conn, face.id)?;
+        apply_view_crop(conn, &mut face)?;
+        attach_picture_person(conn, &mut face)?;
         faces.push(face);
     }
     tracing::debug!(
@@ -415,6 +459,95 @@ pub fn untagged_faces(
         "untagged faces in a collection"
     );
     Ok(faces)
+}
+
+/// Suggested names and leftover unknown faces in one album or event.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionFaces {
+    pub suggested: Vec<FaceView>,
+    pub untagged: Vec<Vec<FaceView>>,
+}
+
+/// Faces still to tag in one album or event: sure suggestions, then unknown faces grouped by resemblance.
+pub fn collection_faces(
+    conn: &Connection,
+    event_id: Option<Uuid>,
+    album_id: Option<Uuid>,
+) -> Result<CollectionFaces> {
+    let faces = untagged_faces(conn, event_id, album_id)?;
+    let mut suggested = Vec::new();
+    let mut unknown_pictures = HashSet::new();
+    for face in faces {
+        if face.status == "suggested" {
+            suggested.push(face);
+        } else {
+            unknown_pictures.insert(face.picture_id);
+        }
+    }
+    suggested.sort_by(|left, right| {
+        right
+            .confidence
+            .partial_cmp(&left.confidence)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let untagged = if unknown_pictures.is_empty() {
+        Vec::new()
+    } else {
+        unknown_groups_among(conn, &unknown_pictures)?
+    };
+    tracing::debug!(
+        suggested = suggested.len(),
+        untagged = untagged.iter().map(Vec::len).sum::<usize>(),
+        ?event_id,
+        ?album_id,
+        "collection faces loaded"
+    );
+    Ok(CollectionFaces {
+        suggested,
+        untagged,
+    })
+}
+
+/// Confirmed people on other pictures in the same album or the same import batch.
+/// Used to put those names first when tagging a face.
+pub fn preferred_tag_people(conn: &Connection, picture_id: Uuid) -> Result<Vec<Uuid>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT f.person_id
+         FROM face f
+         JOIN picture p ON p.id = f.picture_id
+         WHERE f.status = 'confirmed'
+           AND f.person_id IS NOT NULL
+           AND f.picture_id != ?1
+           AND (
+             (
+               SELECT album_id FROM picture WHERE id = ?1
+             ) IS NOT NULL
+             AND p.album_id = (SELECT album_id FROM picture WHERE id = ?1)
+             OR EXISTS (
+               SELECT 1 FROM import_item mine
+               JOIN import_item other
+                 ON other.batch_id = mine.batch_id AND other.picture_id = p.id
+               WHERE mine.picture_id = ?1
+             )
+           )
+         ORDER BY f.person_id",
+    )?;
+    let rows = statement.query_map(params![picture_id.to_string()], |row| {
+        Uuid::parse_str(&row.get::<_, String>(0)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(row?);
+    }
+    tracing::debug!(%picture_id, count = ids.len(), "preferred tag people");
+    Ok(ids)
 }
 
 pub fn faces_for_picture(conn: &Connection, picture_id: Uuid) -> Result<Vec<FaceView>> {
@@ -430,6 +563,8 @@ pub fn faces_for_picture(conn: &Connection, picture_id: Uuid) -> Result<Vec<Face
     for row in rows {
         let mut face = row?;
         face.candidates = candidates(conn, face.id)?;
+        apply_view_crop(conn, &mut face)?;
+        attach_picture_person(conn, &mut face)?;
         faces.push(face);
     }
     Ok(faces)
@@ -448,18 +583,7 @@ pub fn pictures_of_person(conn: &Connection, person_id: Uuid) -> Result<Vec<Face
          ORDER BY p.sort_key, v.is_primary DESC",
     )?;
     let rows = statement.query_map(params![person_id.to_string()], |row| {
-        Ok((
-            FaceBox {
-                id: uuid_cell(row, 0)?,
-                picture_id: uuid_cell(row, 1)?,
-                version_id: uuid_cell(row, 2)?,
-                x: row.get(3)?,
-                y: row.get(4)?,
-                width: row.get(5)?,
-                height: row.get(6)?,
-            },
-            row.get::<_, i64>(7)? == 1,
-        ))
+        Ok((face_box_row(row)?, row.get::<_, i64>(7)? == 1))
     })?;
     let mut chosen: Vec<FaceBox> = Vec::new();
     let mut seen = Vec::new();
@@ -474,6 +598,9 @@ pub fn pictures_of_person(conn: &Connection, person_id: Uuid) -> Result<Vec<Face
             chosen.push(face);
         }
     }
+    for face in &mut chosen {
+        apply_box_crop(conn, face)?;
+    }
     Ok(chosen)
 }
 
@@ -483,19 +610,50 @@ pub fn confirm_face(
     face_id: Uuid,
     person_id: Uuid,
 ) -> Result<FaceView> {
+    confirm_faces(root, conn, &[face_id], person_id)?;
+    tracing::info!(%face_id, %person_id, "face confirmed");
+    face_view(conn, face_id)
+}
+
+/// Confirms several faces as the same person. Unselected faces of that person
+/// on other pictures stay suggested; another suggestion of them on a picture
+/// that was confirmed is cleared. Each picture file is written once.
+pub fn confirm_faces(
+    root: &Path,
+    conn: &Connection,
+    face_ids: &[Uuid],
+    person_id: Uuid,
+) -> Result<()> {
+    if face_ids.is_empty() {
+        return Ok(());
+    }
     if !person_exists(conn, person_id)? {
         return Err(CoreError::PersonNotFound(person_id));
     }
-    let picture = picture_of_face(conn, face_id)?;
-    conn.execute(
-        "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
-        params![face_id.to_string(), person_id.to_string()],
-    )?;
-    clear_person_suggestions_on_picture(conn, picture, person_id, face_id)?;
-    ensure_profile_face(conn, person_id, face_id)?;
-    write_picture_people(root, conn, picture)?;
-    tracing::info!(%face_id, %person_id, "face confirmed");
-    face_view(conn, face_id)
+    let mut pictures: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
+    for face_id in face_ids {
+        let picture = picture_of_face(conn, *face_id)?;
+        conn.execute(
+            "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
+            params![face_id.to_string(), person_id.to_string()],
+        )?;
+        if let Some((_, kept)) = pictures.iter_mut().find(|(id, _)| *id == picture) {
+            kept.push(*face_id);
+        } else {
+            pictures.push((picture, vec![*face_id]));
+        }
+    }
+    for (picture, kept) in &pictures {
+        clear_person_suggestions_on_picture(conn, *picture, person_id, kept)?;
+    }
+    let picture_ids: Vec<Uuid> = pictures.iter().map(|(id, _)| *id).collect();
+    progress::each(&picture_ids, |picture| {
+        write_picture_people(root, conn, *picture)
+    })?;
+    ensure_profile_face(conn, person_id, face_ids[0])?;
+    tracing::info!(%person_id, faces = face_ids.len(), "faces confirmed together");
+    crate::album_people::refresh(conn)?;
+    Ok(())
 }
 
 pub fn reject_suggestion(conn: &Connection, face_id: Uuid) -> Result<FaceView> {
@@ -528,7 +686,67 @@ pub fn reject_suggestion(conn: &Connection, face_id: Uuid) -> Result<FaceView> {
         params![face_id.to_string()],
     )?;
     tracing::info!(%face_id, picture = %picture, "face suggestion rejected");
+    crate::album_people::refresh(conn)?;
     face_view(conn, face_id)
+}
+
+/// Rejects several suggestions. Each face is remembered as not that person.
+pub fn reject_faces(conn: &Connection, face_ids: &[Uuid]) -> Result<()> {
+    for face_id in face_ids {
+        reject_suggestion(conn, *face_id)?;
+    }
+    tracing::info!(faces = face_ids.len(), "face suggestions rejected together");
+    Ok(())
+}
+
+/// Remembers that these faces are not `person_id`, including unknown faces that only
+/// had that person as a below-threshold candidate.
+pub fn reject_faces_as(conn: &Connection, face_ids: &[Uuid], person_id: Uuid) -> Result<()> {
+    for face_id in face_ids {
+        reject_face_as(conn, *face_id, person_id)?;
+    }
+    tracing::info!(
+        faces = face_ids.len(),
+        %person_id,
+        "face candidates rejected together"
+    );
+    crate::album_people::refresh(conn)?;
+    Ok(())
+}
+
+fn reject_face_as(conn: &Connection, face_id: Uuid, person_id: Uuid) -> Result<()> {
+    let (picture, current, embedding) = conn
+        .query_row(
+            "SELECT picture_id, person_id, embedding FROM face WHERE id = ?1",
+            params![face_id.to_string()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<Vec<u8>>>(2)?,
+                ))
+            },
+        )
+        .optional()?
+        .ok_or(CoreError::FaceNotFound(face_id))?;
+    if let Some(embedding) = embedding {
+        conn.execute(
+            "INSERT INTO suggestion_rejection (id, person_id, embedding) VALUES (?1, ?2, ?3)",
+            params![Uuid::new_v4().to_string(), person_id.to_string(), embedding],
+        )?;
+    }
+    conn.execute(
+        "DELETE FROM face_candidate WHERE face_id = ?1 AND person_id = ?2",
+        params![face_id.to_string(), person_id.to_string()],
+    )?;
+    if current.as_deref() == Some(person_id.to_string().as_str()) {
+        conn.execute(
+            "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
+            params![face_id.to_string()],
+        )?;
+    }
+    tracing::debug!(%face_id, picture = %picture, %person_id, "face candidate rejected");
+    Ok(())
 }
 
 pub fn clear_face(root: &Path, conn: &Connection, face_id: Uuid) -> Result<FaceView> {
@@ -538,6 +756,7 @@ pub fn clear_face(root: &Path, conn: &Connection, face_id: Uuid) -> Result<FaceV
         params![face_id.to_string()],
     )?;
     write_picture_people(root, conn, picture)?;
+    crate::album_people::refresh(conn)?;
     face_view(conn, face_id)
 }
 
@@ -551,6 +770,7 @@ pub fn remove_face(root: &Path, conn: &Connection, face_id: Uuid) -> Result<()> 
         return Err(CoreError::FaceNotFound(face_id));
     }
     write_picture_people(root, conn, picture)?;
+    crate::album_people::refresh(conn)?;
     tracing::info!(%face_id, "face removed");
     Ok(())
 }
@@ -573,7 +793,9 @@ pub fn add_manual_face(
     {
         return Err(CoreError::InvalidFaceBox);
     }
-    let (picture_id, path, format, orientation) = version_location(conn, version_id)?;
+    let (picture_id, original_id, placed) =
+        faces::original_box(conn, version_id, [x, y, width, height])?;
+    let (_, path, format, orientation) = version_location(conn, original_id)?;
     let absolute = library_path(root, &path);
     let bytes = std::fs::read(&absolute).map_err(|e| CoreError::io(&absolute, e))?;
     let Some(format) = parse_format(&format).filter(|format| format.is_decodable()) else {
@@ -583,10 +805,10 @@ pub fn add_manual_face(
     let (pixel_w, pixel_h) = (image.width() as f32, image.height() as f32);
     let embedding = faces::engine()?.embed_box(
         &image,
-        x as f32 * pixel_w,
-        y as f32 * pixel_h,
-        width as f32 * pixel_w,
-        height as f32 * pixel_h,
+        placed[0] as f32 * pixel_w,
+        placed[1] as f32 * pixel_h,
+        placed[2] as f32 * pixel_w,
+        placed[3] as f32 * pixel_h,
     )?;
     let face_id = Uuid::new_v4();
     store_detected(
@@ -594,17 +816,17 @@ pub fn add_manual_face(
         StoredFace {
             id: face_id,
             picture_id,
-            version_id,
-            x,
-            y,
-            width,
-            height,
+            version_id: original_id,
+            x: placed[0],
+            y: placed[1],
+            width: placed[2],
+            height: placed[3],
             score: None,
             embedding: Some(&embedding),
             source: "manual",
         },
     )?;
-    tracing::info!(%face_id, %version_id, "manual face added");
+    tracing::info!(%face_id, version = %original_id, "manual face added");
     face_view(conn, face_id)
 }
 
@@ -637,7 +859,8 @@ pub fn unknown_groups(conn: &Connection) -> Result<Vec<Vec<FaceBox>>> {
     for group in groups {
         let mut boxes = Vec::new();
         for face_id in group {
-            if let Some(face) = box_of(conn, face_id)? {
+            if let Some(mut face) = box_of(conn, face_id)? {
+                apply_box_crop(conn, &mut face)?;
                 boxes.push(face);
             }
         }
@@ -646,6 +869,92 @@ pub fn unknown_groups(conn: &Connection) -> Result<Vec<Vec<FaceBox>>> {
         }
     }
     Ok(result)
+}
+
+/// Unknown faces on these pictures, grouped by resemblance. Singletons are kept.
+pub fn unknown_groups_among(
+    conn: &Connection,
+    picture_ids: &HashSet<Uuid>,
+) -> Result<Vec<Vec<FaceView>>> {
+    let loaded = unknown_embeddings_among(conn, Some(picture_ids))?;
+    let threshold = settings::face_match_threshold(conn)?;
+    let seed = settings::face_cluster_seed(conn)?;
+    let clustered = group::cluster(
+        &loaded
+            .iter()
+            .map(|(id, embedding)| (*id, embedding.clone()))
+            .collect::<Vec<_>>(),
+        threshold,
+        seed,
+    );
+    tracing::info!(
+        seed,
+        threshold,
+        faces = loaded.len(),
+        clusters = clustered.len(),
+        model_detector = "yunet-2023mar",
+        model_recognizer = "sface-2021dec",
+        "unknown faces clustered for import"
+    );
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for group in clustered {
+        let mut faces = Vec::new();
+        for face_id in group {
+            seen.insert(face_id);
+            faces.push(face_view(conn, face_id)?);
+        }
+        if !faces.is_empty() {
+            result.push(faces);
+        }
+    }
+    for face in unknown_faces_among(conn, picture_ids)? {
+        if seen.insert(face.id) {
+            result.push(vec![face]);
+        }
+    }
+    for group in &mut result {
+        for face in group {
+            ensure_face_candidates(conn, face)?;
+        }
+    }
+    result.sort_by_key(|group| std::cmp::Reverse(group.len()));
+    Ok(result)
+}
+
+fn ensure_face_candidates(conn: &Connection, face: &mut FaceView) -> Result<()> {
+    if !face.candidates.is_empty() {
+        return Ok(());
+    }
+    let embedding: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT embedding FROM face WHERE id = ?1",
+            params![face.id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let Some(bytes) = embedding else {
+        return Ok(());
+    };
+    let Some(values) = unpack_embedding(&bytes) else {
+        return Ok(());
+    };
+    let known = confirmed_embeddings(conn)?;
+    let available = known_excluding_picture(conn, &known, face.picture_id)?;
+    let rejected = rejection_embeddings(conn)?;
+    let ranked = group::rank(&values, &available, &rejected, CANDIDATES);
+    for item in &ranked {
+        conn.execute(
+            "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
+            params![face.id.to_string(), item.person_id.to_string(), item.score],
+        )?;
+    }
+    face.candidates = candidates(conn, face.id)?;
+    if face.confidence.is_none() {
+        face.confidence = ranked.first().map(|item| item.score);
+    }
+    Ok(())
 }
 
 pub fn name_faces(
@@ -675,6 +984,7 @@ pub fn name_faces(
         ensure_profile_face(conn, person_id, *face_id)?;
     }
     tracing::info!(%person_id, faces = face_ids.len(), "faces named together");
+    crate::album_people::refresh(conn)?;
     Ok(())
 }
 
@@ -695,7 +1005,8 @@ fn ensure_profile_face(conn: &Connection, person_id: Uuid, face_id: Uuid) -> Res
 
 pub fn unscanned_count(conn: &Connection) -> Result<u32> {
     let count: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM version WHERE faces_scanned = 0 AND format != 'heic'",
+        "SELECT COUNT(*) FROM version
+         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'",
         [],
         |row| row.get(0),
     )?;
@@ -703,11 +1014,35 @@ pub fn unscanned_count(conn: &Connection) -> Result<u32> {
 }
 
 /// Matches unnamed faces to people who are already tagged. Returns how many became suggestions.
-pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) -> Result<u32> {
+pub fn match_known_faces(conn: &Connection, report: impl FnMut(u32, u32)) -> Result<u32> {
+    match_known_faces_scoped(conn, None, report)
+}
+
+/// Same as [`match_known_faces`], but only unnamed faces on pictures near `picture_id`
+/// (same home album, or same import batch when there is no album).
+pub fn match_known_faces_near(
+    conn: &Connection,
+    picture_id: Uuid,
+    report: impl FnMut(u32, u32),
+) -> Result<u32> {
+    let scope = nearby_picture_ids(conn, picture_id)?;
+    tracing::debug!(
+        %picture_id,
+        pictures = scope.len(),
+        "matching unnamed faces near a picture"
+    );
+    match_known_faces_scoped(conn, Some(&scope), report)
+}
+
+fn match_known_faces_scoped(
+    conn: &Connection,
+    picture_ids: Option<&std::collections::HashSet<Uuid>>,
+    mut report: impl FnMut(u32, u32),
+) -> Result<u32> {
     let threshold = settings::face_match_threshold(conn)?;
     let known = confirmed_embeddings(conn)?;
     let rejected = rejection_embeddings(conn)?;
-    let unknown = unknown_faces_for_match(conn)?;
+    let unknown = unknown_faces_for_match(conn, picture_ids)?;
     let total = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
     let people = known
         .iter()
@@ -718,6 +1053,7 @@ pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) ->
         faces = total,
         people,
         threshold,
+        scoped = picture_ids.is_some(),
         model_recognizer = "sface-2021dec",
         "matching unnamed faces to known people"
     );
@@ -726,6 +1062,16 @@ pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) ->
     for (index, (face_id, picture_id, embedding)) in unknown.into_iter().enumerate() {
         let available = known_excluding_picture(conn, &known, picture_id)?;
         let ranked = group::rank(&embedding, &available, &rejected, CANDIDATES);
+        conn.execute(
+            "DELETE FROM face_candidate WHERE face_id = ?1",
+            params![face_id.to_string()],
+        )?;
+        for item in &ranked {
+            conn.execute(
+                "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
+                params![face_id.to_string(), item.person_id.to_string(), item.score],
+            )?;
+        }
         if let Some(best) = ranked
             .first()
             .filter(|item| item.score >= threshold)
@@ -737,23 +1083,56 @@ pub fn match_known_faces(conn: &Connection, mut report: impl FnMut(u32, u32)) ->
                 params![face_id.to_string(), best.person_id.to_string(), best.score],
             )?;
             if changed == 1 {
-                conn.execute(
-                    "DELETE FROM face_candidate WHERE face_id = ?1",
-                    params![face_id.to_string()],
-                )?;
-                for item in &ranked {
-                    conn.execute(
-                        "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
-                        params![face_id.to_string(), item.person_id.to_string(), item.score],
-                    )?;
-                }
                 suggested += 1;
             }
+        } else if let Some(best) = ranked.first() {
+            conn.execute(
+                "UPDATE face SET confidence = ?2 WHERE id = ?1 AND status = 'unknown'",
+                params![face_id.to_string(), best.score],
+            )?;
         }
         report(u32::try_from(index + 1).unwrap_or(total), total);
     }
     tracing::info!(suggested, "known-face match finished");
     Ok(suggested)
+}
+
+/// Pictures in the same home album as `picture_id`, or the same import batch when undated/loose.
+fn nearby_picture_ids(
+    conn: &Connection,
+    picture_id: Uuid,
+) -> Result<std::collections::HashSet<Uuid>> {
+    let album_id: Option<String> = conn
+        .query_row(
+            "SELECT album_id FROM picture WHERE id = ?1",
+            params![picture_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let mut ids = std::collections::HashSet::new();
+    ids.insert(picture_id);
+    if let Some(album_id) = album_id {
+        let mut statement = conn.prepare("SELECT id FROM picture WHERE album_id = ?1")?;
+        let rows = statement.query_map(params![album_id], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            ids.insert(parse_id(row?)?);
+        }
+        return Ok(ids);
+    }
+    let mut statement = conn.prepare(
+        "SELECT other.picture_id
+         FROM import_item mine
+         JOIN import_item other ON other.batch_id = mine.batch_id
+         WHERE mine.picture_id = ?1",
+    )?;
+    let rows = statement.query_map(params![picture_id.to_string()], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for row in rows {
+        ids.insert(parse_id(row?)?);
+    }
+    Ok(ids)
 }
 
 pub fn attention(conn: &Connection) -> Result<Attention> {
@@ -894,8 +1273,7 @@ pub struct PendingVersion {
 pub fn pending_versions(conn: &Connection) -> Result<Vec<PendingVersion>> {
     let mut statement = conn.prepare(
         "SELECT id, picture_id, path, format, orientation FROM version
-         WHERE faces_scanned = 0 AND format != 'heic'
-         ORDER BY is_primary DESC",
+         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(PendingVersion {
@@ -991,7 +1369,8 @@ fn write_version_people(
 ) -> Result<()> {
     let path = library_path(root, &version.path);
     let bytes = std::fs::read(&path).map_err(|e| CoreError::io(&path, e))?;
-    let mut metadata = WritableMetadata::from_metadata(&metadata::read(&bytes));
+    let current = WritableMetadata::from_metadata(&metadata::read(&bytes));
+    let mut metadata = current.clone();
     metadata.faces = Some(
         faces
             .iter()
@@ -1007,6 +1386,10 @@ fn write_version_people(
             .collect(),
     );
     metadata.person_names = Some(names.to_vec());
+    if metadata.normalized().matches(&current.normalized()) {
+        tracing::debug!(path = %path.display(), "people tags already match file");
+        return Ok(());
+    }
     let written = metadata::write(&path, &metadata, mode)?;
     catalog::update_version_file(
         conn,
@@ -1019,6 +1402,23 @@ fn write_version_people(
     Ok(())
 }
 
+/// Profile face of each person, with the crop placed on the thumbnail that shows it.
+pub fn profile_avatars(conn: &Connection) -> Result<Vec<(Uuid, Option<FaceBox>)>> {
+    let mut statement = conn.prepare("SELECT id, profile_face_id FROM person")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut avatars = Vec::new();
+    for (id, face) in rows {
+        let person_id = parse_id(id)?;
+        let face_id = optional_id(face)?;
+        avatars.push((person_id, avatar_box(conn, person_id, face_id)?));
+    }
+    Ok(avatars)
+}
+
 fn avatar_box(
     conn: &Connection,
     person_id: Uuid,
@@ -1029,44 +1429,40 @@ fn avatar_box(
     {
         return Ok(Some(face));
     }
-    conn.query_row(
-        "SELECT id, picture_id, version_id, x, y, width, height FROM face
-         WHERE person_id = ?1 AND status = 'confirmed' LIMIT 1",
-        params![person_id.to_string()],
-        |row| {
-            Ok(FaceBox {
-                id: uuid_cell(row, 0)?,
-                picture_id: uuid_cell(row, 1)?,
-                version_id: uuid_cell(row, 2)?,
-                x: row.get(3)?,
-                y: row.get(4)?,
-                width: row.get(5)?,
-                height: row.get(6)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(CoreError::from)
+    let face = conn
+        .query_row(
+            "SELECT id, picture_id, version_id, x, y, width, height FROM face
+             WHERE person_id = ?1 AND status = 'confirmed' LIMIT 1",
+            params![person_id.to_string()],
+            face_box_row,
+        )
+        .optional()
+        .map_err(CoreError::from)?;
+    match face {
+        Some(mut face) => {
+            apply_box_crop(conn, &mut face)?;
+            Ok(Some(face))
+        }
+        None => Ok(None),
+    }
 }
 
 fn box_of(conn: &Connection, face_id: Uuid) -> Result<Option<FaceBox>> {
-    conn.query_row(
-        "SELECT id, picture_id, version_id, x, y, width, height FROM face WHERE id = ?1",
-        params![face_id.to_string()],
-        |row| {
-            Ok(FaceBox {
-                id: uuid_cell(row, 0)?,
-                picture_id: uuid_cell(row, 1)?,
-                version_id: uuid_cell(row, 2)?,
-                x: row.get(3)?,
-                y: row.get(4)?,
-                width: row.get(5)?,
-                height: row.get(6)?,
-            })
-        },
-    )
-    .optional()
-    .map_err(CoreError::from)
+    let face = conn
+        .query_row(
+            "SELECT id, picture_id, version_id, x, y, width, height FROM face WHERE id = ?1",
+            params![face_id.to_string()],
+            face_box_row,
+        )
+        .optional()
+        .map_err(CoreError::from)?;
+    match face {
+        Some(mut face) => {
+            apply_box_crop(conn, &mut face)?;
+            Ok(Some(face))
+        }
+        None => Ok(None),
+    }
 }
 
 fn face_view(conn: &Connection, id: Uuid) -> Result<FaceView> {
@@ -1092,7 +1488,65 @@ fn face_view(conn: &Connection, id: Uuid) -> Result<FaceView> {
         }
     }
     face.candidates = candidates(conn, id)?;
+    apply_view_crop(conn, &mut face)?;
+    attach_picture_person(conn, &mut face)?;
     Ok(face)
+}
+
+fn face_box_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FaceBox> {
+    let picture_id = uuid_cell(row, 1)?;
+    let x = row.get(3)?;
+    let y = row.get(4)?;
+    let width = row.get(5)?;
+    let height = row.get(6)?;
+    Ok(FaceBox {
+        id: uuid_cell(row, 0)?,
+        picture_id,
+        version_id: uuid_cell(row, 2)?,
+        x,
+        y,
+        width,
+        height,
+        crop_thumb_id: picture_id,
+        crop_x: x,
+        crop_y: y,
+        crop_width: width,
+        crop_height: height,
+    })
+}
+
+pub(crate) fn apply_crop(conn: &Connection, face: &mut FaceBox) -> Result<()> {
+    apply_box_crop(conn, face)
+}
+
+fn apply_box_crop(conn: &Connection, face: &mut FaceBox) -> Result<()> {
+    let crop = faces::crop_box(
+        conn,
+        face.picture_id,
+        face.version_id,
+        [face.x, face.y, face.width, face.height],
+    )?;
+    face.crop_thumb_id = crop.thumb_id;
+    face.crop_x = crop.x;
+    face.crop_y = crop.y;
+    face.crop_width = crop.width;
+    face.crop_height = crop.height;
+    Ok(())
+}
+
+fn apply_view_crop(conn: &Connection, face: &mut FaceView) -> Result<()> {
+    let crop = faces::crop_box(
+        conn,
+        face.picture_id,
+        face.version_id,
+        [face.x, face.y, face.width, face.height],
+    )?;
+    face.crop_thumb_id = crop.thumb_id;
+    face.crop_x = crop.x;
+    face.crop_y = crop.y;
+    face.crop_width = crop.width;
+    face.crop_height = crop.height;
+    Ok(())
 }
 
 fn face_view_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FaceView> {
@@ -1107,13 +1561,71 @@ fn face_view_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<FaceView> {
         y: row.get(4)?,
         width: row.get(5)?,
         height: row.get(6)?,
+        crop_thumb_id: parse_id(row.get(1)?)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
+        crop_x: row.get(3)?,
+        crop_y: row.get(4)?,
+        crop_width: row.get(5)?,
+        crop_height: row.get(6)?,
         status: row.get(7)?,
         person_id: optional_id(row.get(8)?)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
         person_name: row.get(9)?,
+        given_name: None,
+        family_name: None,
+        nickname: None,
+        picture_age: None,
         confidence: row.get(10)?,
         candidates: Vec::new(),
     })
+}
+
+fn attach_picture_person(conn: &Connection, face: &mut FaceView) -> Result<()> {
+    let Some(person_id) = face.person_id else {
+        return Ok(());
+    };
+    let row = conn
+        .query_row(
+            "SELECT given_name, family_name, nicknames, birth_precision, birth_year, birth_month, birth_day
+             FROM person WHERE id = ?1",
+            params![person_id.to_string()],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                    date_from(row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((given, family, nicknames, birth)) = row else {
+        return Ok(());
+    };
+    face.given_name = given;
+    face.family_name = family;
+    face.nickname = parse_nicknames(&nicknames)
+        .into_iter()
+        .map(|name| name.trim().to_string())
+        .find(|name| !name.is_empty());
+    let picture_date = conn
+        .query_row(
+            "SELECT date_precision, date_year, date_month, date_day FROM picture WHERE id = ?1",
+            params![face.picture_id.to_string()],
+            |row| date_from(row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+        )
+        .optional()?
+        .flatten();
+    face.picture_age = match (birth, picture_date) {
+        (Some(birth), Some(at)) => crate::dates::picture_age(
+            birth,
+            at,
+            settings::face_age_years_only_after(conn)?,
+            settings::face_age_months_after(conn)?,
+        ),
+        _ => None,
+    };
+    Ok(())
 }
 
 fn candidates(conn: &Connection, face_id: Uuid) -> Result<Vec<FaceCandidate>> {
@@ -1180,28 +1692,40 @@ fn clear_person_suggestions_on_picture(
     conn: &Connection,
     picture_id: Uuid,
     person_id: Uuid,
-    keep_face: Uuid,
+    keep_faces: &[Uuid],
 ) -> Result<()> {
-    conn.execute(
-        "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL
-         WHERE picture_id = ?1 AND id != ?2 AND status = 'suggested' AND person_id = ?3",
-        params![
-            picture_id.to_string(),
-            keep_face.to_string(),
-            person_id.to_string()
-        ],
+    let mut statement = conn.prepare(
+        "SELECT id FROM face
+         WHERE picture_id = ?1 AND status = 'suggested' AND person_id = ?2",
     )?;
-    conn.execute(
-        "DELETE FROM face_candidate
-         WHERE person_id = ?1 AND face_id IN (
-             SELECT id FROM face WHERE picture_id = ?2 AND id != ?3
-         )",
-        params![
-            person_id.to_string(),
-            picture_id.to_string(),
-            keep_face.to_string()
-        ],
-    )?;
+    let suggested = statement
+        .query_map(
+            params![picture_id.to_string(), person_id.to_string()],
+            |row| uuid_cell(row, 0),
+        )?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for face_id in suggested {
+        if keep_faces.contains(&face_id) {
+            continue;
+        }
+        conn.execute(
+            "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
+            params![face_id.to_string()],
+        )?;
+    }
+    let mut others = conn.prepare("SELECT id FROM face WHERE picture_id = ?1")?;
+    let faces = others
+        .query_map(params![picture_id.to_string()], |row| uuid_cell(row, 0))?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for face_id in faces {
+        if keep_faces.contains(&face_id) {
+            continue;
+        }
+        conn.execute(
+            "DELETE FROM face_candidate WHERE face_id = ?1 AND person_id = ?2",
+            params![face_id.to_string(), person_id.to_string()],
+        )?;
+    }
     Ok(())
 }
 
@@ -1244,15 +1768,30 @@ fn rejection_embeddings(conn: &Connection) -> Result<Vec<(Uuid, Vec<f32>)>> {
 }
 
 fn unknown_embeddings(conn: &Connection) -> Result<Vec<(Uuid, Vec<f32>)>> {
+    unknown_embeddings_among(conn, None)
+}
+
+fn unknown_embeddings_among(
+    conn: &Connection,
+    picture_ids: Option<&HashSet<Uuid>>,
+) -> Result<Vec<(Uuid, Vec<f32>)>> {
     let mut statement = conn.prepare(
-        "SELECT id, embedding FROM face WHERE status = 'unknown' AND embedding IS NOT NULL",
+        "SELECT id, picture_id, embedding FROM face WHERE status = 'unknown' AND embedding IS NOT NULL",
     )?;
     let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Vec<u8>>(2)?,
+        ))
     })?;
     let mut faces = Vec::new();
     for row in rows {
-        let (id, bytes) = row?;
+        let (id, picture, bytes) = row?;
+        let picture_id = parse_id(picture)?;
+        if picture_ids.is_some_and(|ids| !ids.contains(&picture_id)) {
+            continue;
+        }
         if let Some(embedding) = unpack_embedding(&bytes) {
             faces.push((parse_id(id)?, embedding));
         }
@@ -1260,7 +1799,26 @@ fn unknown_embeddings(conn: &Connection) -> Result<Vec<(Uuid, Vec<f32>)>> {
     Ok(faces)
 }
 
-fn unknown_faces_for_match(conn: &Connection) -> Result<Vec<(Uuid, Uuid, Vec<f32>)>> {
+fn unknown_faces_among(conn: &Connection, picture_ids: &HashSet<Uuid>) -> Result<Vec<FaceView>> {
+    let mut statement = conn.prepare("SELECT id, picture_id FROM face WHERE status = 'unknown'")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut faces = Vec::new();
+    for row in rows {
+        let (id, picture) = row?;
+        if !picture_ids.contains(&parse_id(picture)?) {
+            continue;
+        }
+        faces.push(face_view(conn, parse_id(id)?)?);
+    }
+    Ok(faces)
+}
+
+fn unknown_faces_for_match(
+    conn: &Connection,
+    picture_ids: Option<&std::collections::HashSet<Uuid>>,
+) -> Result<Vec<(Uuid, Uuid, Vec<f32>)>> {
     let mut statement = conn.prepare(
         "SELECT id, picture_id, embedding FROM face
          WHERE status = 'unknown' AND embedding IS NOT NULL",
@@ -1275,8 +1833,12 @@ fn unknown_faces_for_match(conn: &Connection) -> Result<Vec<(Uuid, Uuid, Vec<f32
     let mut faces = Vec::new();
     for row in rows {
         let (id, picture, bytes) = row?;
+        let picture_id = parse_id(picture)?;
+        if picture_ids.is_some_and(|ids| !ids.contains(&picture_id)) {
+            continue;
+        }
         if let Some(embedding) = unpack_embedding(&bytes) {
-            faces.push((parse_id(id)?, parse_id(picture)?, embedding));
+            faces.push((parse_id(id)?, picture_id, embedding));
         }
     }
     Ok(faces)
@@ -1361,7 +1923,7 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
             "SELECT display_name, given_name, family_name, nicknames, profile_face_id,
                     (SELECT COUNT(DISTINCT picture_id) FROM face
                       WHERE person_id = person.id AND status = 'confirmed'),
-                    gender
+                    gender, death_year, death_place
              FROM person WHERE id = ?1",
             params![id.to_string()],
             |row| {
@@ -1374,6 +1936,8 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
                     optional_uuid_cell(row, 4)?,
                     row.get::<_, i64>(5)? as u32,
                     row.get::<_, Option<String>>(6)?,
+                    row.get::<_, Option<i64>>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
@@ -1386,6 +1950,8 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
         profile_face_id,
         picture_count,
         gender,
+        death_year,
+        death_place,
     )) = row
     else {
         return Ok(None);
@@ -1399,7 +1965,12 @@ fn load_summary(conn: &Connection, id: Uuid) -> Result<Option<PersonSummary>> {
         picture_count,
         avatar: avatar_box(conn, id, profile_face_id)?,
         gender,
+        deceased: is_deceased(death_year, death_place.as_deref()),
     }))
+}
+
+fn is_deceased(death_year: Option<i64>, death_place: Option<&str>) -> bool {
+    death_year.is_some() || death_place.is_some_and(|place| !place.trim().is_empty())
 }
 
 fn person_exists(conn: &Connection, id: Uuid) -> Result<bool> {
@@ -1652,6 +2223,9 @@ mod tests {
         assert_eq!(untagged.len(), 1);
         assert_eq!(untagged[0].status, "suggested");
         assert!(untagged_faces(&conn, None, None).unwrap().is_empty());
+        let grouped = collection_faces(&conn, Some(event), None).unwrap();
+        assert_eq!(grouped.suggested.len(), 1);
+        assert!(grouped.untagged.is_empty());
     }
 
     #[test]
@@ -1737,6 +2311,128 @@ mod tests {
         )
         .unwrap();
         assert_eq!(kept.display_name, "Grandma");
+    }
+
+    #[test]
+    fn saving_a_person_rewrites_files_only_when_the_name_changes() {
+        use image::{Rgb, RgbImage};
+
+        use crate::fingerprint;
+        use crate::layout;
+        use crate::settings::{MetadataWriting, set_metadata_writing};
+
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        let relative = "day/photo.jpg";
+        let path = layout::library_path(&library, relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        RgbImage::from_pixel(16, 8, Rgb([40, 0, 0]))
+            .save(&path)
+            .unwrap();
+
+        let mut conn = open_in_memory().unwrap();
+        set_metadata_writing(&conn, MetadataWriting::InFile).unwrap();
+        let event = id(1);
+        let picture = id(10);
+        let version = id(11);
+        let person = id(2);
+        let face = id(20);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash,
+             file_hash, file_size, created_at) VALUES (?1, ?2, ?3, 'original', 1, 'jpeg', 'h', 'f', 1, 0)",
+            params![version.to_string(), picture.to_string(), relative],
+        )
+        .unwrap();
+        let saved = save_person(
+            &library,
+            &mut conn,
+            Some(person),
+            PersonDraft {
+                display_name: "Alice".into(),
+                given_name: Some("Alice".into()),
+                family_name: None,
+                maiden_name: None,
+                nicknames: Vec::new(),
+                gender: None,
+                birth: None,
+                birth_place: None,
+                death: None,
+                death_place: None,
+                notes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(saved.id, person);
+        conn.execute(
+            "INSERT INTO face (id, picture_id, version_id, x, y, width, height, person_id, status,
+             source, created_at) VALUES (?1, ?2, ?3, 0.1, 0.1, 0.2, 0.2, ?4, 'confirmed', 'detected', 0)",
+            params![
+                face.to_string(),
+                picture.to_string(),
+                version.to_string(),
+                person.to_string()
+            ],
+        )
+        .unwrap();
+
+        let renamed = save_person(
+            &library,
+            &mut conn,
+            Some(person),
+            PersonDraft {
+                display_name: "ignored".into(),
+                given_name: Some("Alice".into()),
+                family_name: Some("Smith".into()),
+                maiden_name: None,
+                nicknames: Vec::new(),
+                gender: None,
+                birth: None,
+                birth_place: None,
+                death: None,
+                death_place: None,
+                notes: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(renamed.display_name, "Alice Smith");
+        let after_rename = fingerprint::file_hash(&std::fs::read(&path).unwrap());
+
+        let notes_only = save_person(
+            &library,
+            &mut conn,
+            Some(person),
+            PersonDraft {
+                display_name: "ignored".into(),
+                given_name: Some("Alice".into()),
+                family_name: Some("Smith".into()),
+                maiden_name: None,
+                nicknames: Vec::new(),
+                gender: None,
+                birth: None,
+                birth_place: None,
+                death: None,
+                death_place: None,
+                notes: Some("born in Lyon".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(notes_only.notes.as_deref(), Some("born in Lyon"));
+        assert_eq!(
+            fingerprint::file_hash(&std::fs::read(&path).unwrap()),
+            after_rename,
+            "notes-only save must not rewrite people tags"
+        );
     }
 
     #[test]
@@ -1828,6 +2524,153 @@ mod tests {
         assert_eq!(status, "unknown");
     }
 
+    #[test]
+    fn confirming_selected_faces_leaves_other_suggestions_of_that_person() {
+        use crate::settings::{MetadataWriting, set_metadata_writing};
+
+        let conn = open_in_memory().unwrap();
+        set_metadata_writing(&conn, MetadataWriting::DatabaseOnly).unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let first = id(10);
+        let second = id(11);
+        for picture in [first, second] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        insert_face(&conn, id(20), first, alice, "suggested");
+        insert_face(&conn, id(21), second, alice, "suggested");
+
+        confirm_faces(std::path::Path::new("."), &conn, &[id(20)], alice).unwrap();
+
+        let confirmed: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(20).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let leftover: (String, Option<String>) = conn
+            .query_row(
+                "SELECT status, person_id FROM face WHERE id = ?1",
+                params![id(21).to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(confirmed, "confirmed");
+        assert_eq!(leftover.0, "suggested");
+        assert_eq!(leftover.1.as_deref(), Some(alice.to_string().as_str()));
+
+        reject_faces(&conn, &[id(21)]).unwrap();
+        let rejected: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(21).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rejected, "unknown");
+    }
+
+    #[test]
+    fn import_unknown_faces_are_grouped_by_resemblance() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let first = id(10);
+        let second = id(11);
+        let outside = id(12);
+        for picture in [first, second, outside] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        insert_embedded_face(&conn, id(20), first, None, "unknown", &embedding(1.0, 0.0));
+        insert_embedded_face(&conn, id(21), second, None, "unknown", &embedding(1.0, 0.0));
+        insert_embedded_face(&conn, id(22), first, None, "unknown", &embedding(0.0, 1.0));
+        insert_embedded_face(
+            &conn,
+            id(23),
+            outside,
+            None,
+            "unknown",
+            &embedding(1.0, 0.0),
+        );
+
+        let groups =
+            unknown_groups_among(&conn, &std::collections::HashSet::from([first, second])).unwrap();
+        assert_eq!(groups[0].len(), 2);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[1].len(), 1);
+        let ids: Vec<_> = groups.iter().flatten().map(|face| face.id).collect();
+        assert!(ids.contains(&id(20)));
+        assert!(ids.contains(&id(21)));
+        assert!(ids.contains(&id(22)));
+        assert!(!ids.contains(&id(23)));
+    }
+
+    #[test]
+    fn untagged_faces_keep_the_best_match_below_the_threshold() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let known_picture = id(10);
+        let open_picture = id(11);
+        for picture in [known_picture, open_picture] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        insert_embedded_face(
+            &conn,
+            id(20),
+            known_picture,
+            Some(alice),
+            "confirmed",
+            &embedding(1.0, 0.0),
+        );
+        insert_embedded_face(
+            &conn,
+            id(21),
+            open_picture,
+            None,
+            "unknown",
+            &embedding(0.2, 0.98),
+        );
+
+        let groups =
+            unknown_groups_among(&conn, &std::collections::HashSet::from([open_picture])).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0][0].candidates[0].person_id, alice);
+        assert!(
+            groups[0][0].candidates[0].score
+                < crate::settings::face_match_threshold(&conn).unwrap()
+        );
+    }
+
     fn embedding(first: f32, second: f32) -> Vec<f32> {
         let mut values = vec![0.0; 128];
         values[0] = first;
@@ -1864,5 +2707,43 @@ mod tests {
             ],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn picture_faces_carry_the_nickname_and_age_on_that_date() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let picture = id(10);
+        conn.execute(
+            "INSERT INTO picture (id, event_id, date_precision, date_year, date_month, date_day, imported_at)
+             VALUES (?1, ?2, 'day', 1990, 6, 14, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        conn.execute(
+            "UPDATE person SET family_name = 'Bernard', nicknames = '[\"Ally\"]',
+                    birth_precision = 'day', birth_year = 1980, birth_month = 6, birth_day = 15
+             WHERE id = ?1",
+            params![alice.to_string()],
+        )
+        .unwrap();
+        insert_face(&conn, id(20), picture, alice, "confirmed");
+
+        let faces = faces_for_picture(&conn, picture).unwrap();
+        assert_eq!(faces.len(), 1);
+        assert_eq!(faces[0].nickname.as_deref(), Some("Ally"));
+        assert_eq!(faces[0].family_name.as_deref(), Some("Bernard"));
+        assert_eq!(
+            faces[0].picture_age,
+            Some(crate::dates::PictureAge::Years { years: 9 })
+        );
+        assert_eq!(faces[0].person_name.as_deref(), Some("Alice"));
     }
 }

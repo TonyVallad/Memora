@@ -71,6 +71,7 @@ export function ProfilePicker({
               >
                 <ProfileAvatar
                   name={profile.name}
+                  personId={me?.id ?? ""}
                   avatar={me?.avatar ?? null}
                   thumbnailsDir={thumbnailsDir ?? ""}
                   size={64}

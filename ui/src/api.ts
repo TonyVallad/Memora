@@ -22,12 +22,20 @@ export interface UserProfile {
   mapStyle: MapStyle;
   /** Height, in pixels, of the picture row under the map. */
   mapStripHeight: number;
+  /** Width, in pixels, of the People side panel in the viewer. */
+  peoplePanelWidth: number;
+  /** Square face crop size on suggestion / review rows. */
+  faceReviewSize: number;
   /** Square preview size for the album and event lists. */
   cardSize: number;
   /** Square preview size for the people list. */
   peopleCardSize: number;
   /** Thumbnail size in the gallery and the timeline. */
   pictureSize: number;
+  /** Gap, in pixels, between pictures in grids. Zero puts them edge to edge. */
+  pictureGap: number;
+  /** Show times on a 24-hour clock. */
+  clock24h: boolean;
   /** Tab shown when an album or an event opens. */
   collectionTab: CollectionTab;
   /** Tab shown when a person's profile opens. */
@@ -48,8 +56,34 @@ export interface UserProfile {
   treeShowPartners: boolean;
   /** Show panel default: partner's family. */
   treeShowPartnerFamily: boolean;
-  /** Show date and resolution on the picture in the viewer. */
+  /** Show each person's relationship to "me" on the family tree. */
+  treeShowKinship: boolean;
+  /** Show date and resolution on the picture in the viewer (and gallery previews). */
   viewerShowHud: boolean;
+  /** Open original + verso side by side when a verso exists. */
+  viewerShowVerso: boolean;
+  /** Group gallery pictures under day headers. */
+  galleryGroupByDate: boolean;
+  /** Start with the Undated tray collapsed. */
+  galleryUndatedCollapsed: boolean;
+  /** Gallery sort field: date or file name. */
+  gallerySort: "date" | "name";
+  /** Newest-first / Z–A when true. */
+  gallerySortDesc: boolean;
+  /** Gallery layout: grid or list. */
+  galleryLayout: "grid" | "list";
+  /** Show the favorite (primary) version in gallery grids. */
+  galleryShowFavorite: boolean;
+  /** Remember N on gallery hover previews (separate from the viewer). */
+  galleryShowNames: boolean;
+  /** People list grouping: first letter, saved groups, or flat. */
+  peopleListGroup: "letter" | "groups" | "none";
+  /** Show deceased people in the People list when not searching. */
+  peopleShowDeceased: boolean;
+  /** Albums list grouping: by year or flat. */
+  albumsListGroup: "year" | "none";
+  /** Import batch image picker: grid or list. */
+  importPickerLayout: "grid" | "list";
   createdAt: number;
   lastUsedAt: number | null;
 }
@@ -94,6 +128,10 @@ export type CommandError =
   | { kind: "faceNotFound" }
   | { kind: "invalidPersonName" }
   | { kind: "invalidFaceBox" }
+  | { kind: "versionNotAligned" }
+  | { kind: "invalidAlignmentPoint" }
+  | { kind: "alignmentPointsTooClose" }
+  | { kind: "versoNotAligned" }
   | { kind: "invalidLocation" }
   | { kind: "pictureNotFound" }
   | { kind: "eventNotFound" }
@@ -106,10 +144,12 @@ export type CommandError =
   | { kind: "invalidVersionKind" }
   | { kind: "unsupportedPicture" }
   | { kind: "invalidName" }
+  | { kind: "albumFolderReserved" }
   | { kind: "importChoice" }
   | { kind: "relationshipCycle" }
   | { kind: "relationshipExists" }
   | { kind: "relationshipInvalid" }
+  | { kind: "reorganizeBlocked"; message: string }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -129,6 +169,10 @@ export interface PictureThumb {
   /** Primary version size. Missing means the gallery falls back to a square. */
   width?: number | null;
   height?: number | null;
+  /** Favorite (primary) version — gallery/cover thumbs load this file when showing favorites. */
+  primaryVersionId?: string | null;
+  /** Original version — used when the gallery is set to show originals. */
+  originalVersionId?: string | null;
 }
 
 export interface GalleryEvent {
@@ -156,18 +200,66 @@ export interface EventAssignments {
   groups: string[];
 }
 
+export interface PersonAlbumBoard {
+  albums: AlbumSummary[];
+  unorganizedCount: number;
+  unorganizedCover: PictureThumb | null;
+}
+
+export type TimelinePlace = "library" | "search" | "album" | "event" | "person";
+
+export type TimelineBound =
+  "albumStart" | "albumEnd" | "eventStart" | "eventEnd" | "born" | "died" | "today" | "pictures";
+
+export interface TimelineAlbum {
+  id: string;
+  name: string;
+  parentId: string | null;
+  start: PartialDate | null;
+  end: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
+  cover: PictureThumb | null;
+  pictureIds: string[];
+}
+
+export interface TimelineBoard {
+  albums: TimelineAlbum[];
+  start: PartialDate | null;
+  end: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
+  startKind: TimelineBound;
+  endKind: TimelineBound;
+}
+
 export interface AlbumSummary {
   id: string;
   name: string;
+  parentId: string | null;
   eventId: string | null;
   pictureCount: number;
+  /** Display start (album dates when set, else first home picture). Year grouping uses this. */
+  start: PartialDate | null;
+  /** Display end (album dates when set, else last home picture). */
+  end: PartialDate | null;
   cover: PictureThumb | null;
+  /** When false, the album is grouped apart on the Albums list and kept off timelines. */
+  onTimeline: boolean;
+  /** True when the list dates come from the album's own start, not from picture dates. */
+  datesFromAlbum: boolean;
 }
+
+export type AlbumDateMode = "manual" | "from_pictures" | "unknown";
 
 export interface AlbumDetails {
   id: string;
   name: string;
+  parentId: string | null;
   eventId: string | null;
+  dateMode: string;
+  start: PartialDate | null;
+  end: PartialDate | null;
   pictures: string[];
   events: string[];
   description: string | null;
@@ -177,6 +269,20 @@ export interface AlbumDetails {
   longitude: number | null;
   precision: LocationPrecision | null;
   place: PlaceName;
+  /** When false, the album is grouped apart on the Albums list and kept off timelines. */
+  onTimeline: boolean;
+}
+
+export interface ReorganizeMove {
+  pictureId: string;
+  fromPath: string;
+  toPath: string;
+  reason: string;
+}
+
+export interface ReorganizePlan {
+  moves: ReorganizeMove[];
+  conflicts: string[];
 }
 
 export type DeleteTarget =
@@ -204,12 +310,21 @@ export interface PictureQuery {
   keyword?: string | null;
   text?: string | null;
   albumId?: string | null;
+  /** With albumId: all (default), direct (no subalbum), or one child. */
+  albumScope?: AlbumScope;
+  albumChildId?: string | null;
   eventId?: string | null;
   versionKind?: string | null;
   untaggedFaces?: boolean;
   noLocation?: boolean;
   noDate?: boolean;
+  /** Pictures that do not belong to an album. */
+  noAlbum?: boolean;
+  /** Pictures dated on this exact day. */
+  day?: PartialDate | null;
 }
+
+export type AlbumScope = "all" | "direct" | "child";
 
 export interface SearchHit {
   id: string;
@@ -219,6 +334,19 @@ export interface SearchHit {
   eventDate: PartialDate | null;
   eventEnd: PartialDate | null;
   date: PartialDate | null;
+  /** Exact time of day when known; used for chronological sort within a day. */
+  time: TimeOfDay | null;
+  /** Primary version path inside the library. */
+  path: string;
+  width: number | null;
+  height: number | null;
+  primaryVersionId: string | null;
+  /** Original version id when the favorite is not the original. */
+  originalVersionId: string | null;
+  /** Verso version id when this picture has a verso. */
+  versoVersionId: string | null;
+  /** True when a version other than the original or a verso is missing an alignment point. */
+  needsAlignment: boolean;
   people: string[];
 }
 
@@ -325,14 +453,96 @@ export interface ImportEventOption {
   date: PartialDate | null;
 }
 
+export interface ImportPicture {
+  id: string;
+  hasThumbnail: boolean;
+  /** Library-relative path of the original (filename sort / labels). */
+  path: string;
+  width: number | null;
+  height: number | null;
+  primaryVersionId: string | null;
+  originalVersionId: string | null;
+  versions: VersionInfo[];
+}
+
+export interface PlanAlbumView {
+  id: string;
+  name: string;
+  parentPlanId: string | null;
+  parentAlbumId: string | null;
+  existingAlbumId: string | null;
+  onTimeline: boolean;
+  pictureIds: string[];
+  cover: PictureThumb | null;
+  adding: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  precision: string | null;
+}
+
+export interface ImportAlbumBoard {
+  albums: PlanAlbumView[];
+  loose: string[];
+  existing: AlbumSummary[];
+}
+
+export interface PlanDateView {
+  id: string;
+  name: string;
+  pictureCount: number;
+  folderStart: PartialDate | null;
+  folderEnd: PartialDate | null;
+  pictureStart: PartialDate | null;
+  pictureEnd: PartialDate | null;
+  correspond: boolean;
+  existing: boolean;
+  dateMode: string;
+  start: PartialDate | null;
+  end: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
+}
+
+export interface ImportDateBoard {
+  albums: PlanDateView[];
+}
+
+export interface PlanAlbumEdit {
+  id: string;
+  name: string;
+  onTimeline: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  precision: string | null;
+}
+
+export interface PlanDateEdit {
+  id: string;
+  dateMode: string;
+  start: PartialDate | null;
+  end: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
+}
+
 export interface ImportReview {
   batchId: string;
-  phase: "versions" | "organize" | "people" | "suggest" | "tag" | "recap";
+  phase: "versions" | "organize" | "dates" | "people" | "suggest" | "tag" | "recap";
   suggestions: ImportSuggestion[];
   loose: string[];
-  pictures: PictureThumb[];
+  pictures: ImportPicture[];
   albums: AlbumSummary[];
   events: ImportEventOption[];
+}
+
+export interface ImportBatchSummary {
+  id: string;
+  createdAt: number;
+  status: string;
+  pictureCount: number;
+  inAlbumCount: number;
+  looseCount: number;
+  albums: string[];
 }
 
 export type GroupTarget = { kind: "new"; name: string } | { kind: "existing"; id: string };
@@ -347,6 +557,13 @@ export interface AssignRequest {
   album: GroupTarget | null;
   event: EventTarget | null;
   linkEventId: string | null;
+  albumDateMode?: AlbumDateMode | null;
+  albumStart?: PartialDate | null;
+  albumEnd?: PartialDate | null;
+  albumParentId?: string | null;
+  albumLatitude?: number | null;
+  albumLongitude?: number | null;
+  albumPrecision?: LocationPrecision | null;
 }
 
 /** Payload of the `import-finished` event (a serialized Rust `Result`). */
@@ -465,6 +682,15 @@ export interface VersionInfo {
   alignScale: number;
   /** EXIF orientation. Values 5–8 swap width and height. */
   orientation: number | null;
+  /** First alignment point, normalized to the oriented picture. */
+  alignPoint1: AlignPoint | null;
+  /** Second alignment point, normalized to the oriented picture. */
+  alignPoint2: AlignPoint | null;
+}
+
+export interface AlignPoint {
+  x: number;
+  y: number;
 }
 
 export const VERSION_KINDS = [
@@ -473,6 +699,7 @@ export const VERSION_KINDS = [
   "upscaled",
   "cropped",
   "edited",
+  "verso",
   "other",
 ] as const;
 export type VersionKind = "original" | (typeof VERSION_KINDS)[number];
@@ -535,6 +762,17 @@ export interface BulkEditSummary {
   failed: number;
 }
 
+export type BulkTimeMode = "keep" | "clear";
+
+/** Set or clear the taken date on many pictures. */
+export interface BulkDateEdit {
+  pictureIds: string[];
+  /** null clears date and time. */
+  date: PartialDate | null;
+  /** When date is set: keep each picture's time, or clear times. */
+  time?: BulkTimeMode;
+}
+
 export interface EventChange {
   label: string | null;
   date: PartialDate | null;
@@ -585,6 +823,12 @@ export interface FaceBox {
   y: number;
   width: number;
   height: number;
+  /** Thumbnail to crop: the picture id for the favorite, or the original version id. */
+  cropThumbId: string;
+  cropX: number;
+  cropY: number;
+  cropWidth: number;
+  cropHeight: number;
 }
 
 export interface FaceCandidate {
@@ -601,11 +845,26 @@ export interface FaceView {
   y: number;
   width: number;
   height: number;
+  cropThumbId: string;
+  cropX: number;
+  cropY: number;
+  cropWidth: number;
+  cropHeight: number;
   status: string;
   personId: string | null;
   personName: string | null;
+  givenName: string | null;
+  familyName: string | null;
+  nickname: string | null;
+  /** Age on the picture's date, when both that date and the birth date are known. */
+  pictureAge: PictureAge | null;
   confidence: number | null;
   candidates: FaceCandidate[];
+}
+
+export interface CollectionFaces {
+  suggested: FaceView[];
+  untagged: FaceView[][];
 }
 
 export interface PersonSummary {
@@ -617,7 +876,12 @@ export interface PersonSummary {
   pictureCount: number;
   avatar: FaceBox | null;
   gender: "female" | "male" | "other" | null;
+  /** True when a death date or place is recorded. */
+  deceased: boolean;
 }
+
+export type PeopleListGroup = "letter" | "groups" | "none";
+export type AlbumsListGroup = "year" | "none";
 
 export interface PersonTogether extends PersonSummary {
   together: number;
@@ -746,14 +1010,10 @@ export interface PersonDraft {
   notes: string | null;
 }
 
-export interface Attention {
-  unknown: number;
-  suggested: number;
-  /** Groups of similar unnamed faces. */
-  clusters: number;
-  /** Unnamed faces that are not in one of those groups. */
-  alone: number;
-}
+export type PictureAge =
+  | { kind: "years"; years: number }
+  | { kind: "yearsMonths"; years: number; months: number }
+  | { kind: "weeksDays"; weeks: number; days: number };
 
 export interface FaceSettings {
   matchThreshold: number;
@@ -762,6 +1022,12 @@ export interface FaceSettings {
   cropMargin: number;
   /** Smallest detector score kept. Lower finds more faces. */
   detectMinScore: number;
+  /** Named untagged faces on Import Faces before matching known people. */
+  importMatchEvery: number;
+  /** Older than this many years, a picture shows the age in years only. */
+  ageYearsOnlyAfter: number;
+  /** Older than this many months, a picture shows years and months. */
+  ageMonthsAfter: number;
 }
 
 export interface WithThumbs<T> {
@@ -810,11 +1076,46 @@ export const api = {
     invoke<void>("skip_import_suggestion", { suggestionId }),
   setImportPhase: (
     batchId: string,
-    phase: "versions" | "organize" | "people" | "suggest" | "tag" | "recap",
+    phase: "versions" | "organize" | "dates" | "people" | "suggest" | "tag" | "recap",
   ) => invoke<void>("set_import_phase", { batchId, phase }),
+  importAlbumBoard: (batchId: string) =>
+    invoke<ImportAlbumBoard>("import_album_board", { batchId }),
+  moveImportPictures: (batchId: string, pictureIds: string[], planAlbumId: string | null) =>
+    invoke<void>("move_import_pictures", { batchId, pictureIds, planAlbumId }),
+  createImportAlbum: (
+    batchId: string,
+    name: string,
+    parentPlanId: string | null,
+    parentAlbumId: string | null,
+    onTimeline: boolean,
+    pictureIds: string[],
+  ) =>
+    invoke<string>("create_import_album", {
+      batchId,
+      name,
+      parentPlanId,
+      parentAlbumId,
+      onTimeline,
+      pictureIds,
+    }),
+  useExistingImportAlbum: (batchId: string, albumId: string, pictureIds: string[]) =>
+    invoke<string>("use_existing_import_album", { batchId, albumId, pictureIds }),
+  updateImportAlbum: (batchId: string, edit: PlanAlbumEdit) =>
+    invoke<void>("update_import_album", { batchId, edit }),
+  importDateBoard: (batchId: string) => invoke<ImportDateBoard>("import_date_board", { batchId }),
+  setImportAlbumDates: (batchId: string, edit: PlanDateEdit) =>
+    invoke<void>("set_import_album_dates", { batchId, edit }),
+  applyImportPlan: (batchId: string) => invoke<void>("apply_import_plan", { batchId }),
   dismissImportReview: (batchId: string) => invoke<void>("dismiss_import_review", { batchId }),
+  listImportBatches: () => invoke<ImportBatchSummary[]>("list_import_batches"),
+  deleteImportBatch: (batchId: string) => invoke<number>("delete_import_batch", { batchId }),
   importFaces: (batchId: string) =>
-    invoke<{ thumbnailsDir: string; faces: FaceView[]; confirmed: number }>("import_faces", {
+    invoke<{
+      thumbnailsDir: string;
+      faces: FaceView[];
+      untagged: FaceView[][];
+      confirmed: number;
+    }>("import_faces", {
       batchId,
     }),
   getGallery: () => invoke<GalleryView>("get_gallery"),
@@ -838,6 +1139,8 @@ export const api = {
     invoke<UserProfile>("set_profile_map_style", { id, mapStyle }),
   setProfileMapStripHeight: (id: string, height: number) =>
     invoke<UserProfile>("set_profile_map_strip_height", { id, height }),
+  setPeoplePanelWidth: (id: string, width: number) =>
+    invoke<UserProfile>("set_people_panel_width", { id, width }),
   setCollectionTab: (id: string, tab: CollectionTab) =>
     invoke<UserProfile>("set_collection_tab", { id, tab }),
   setProfileTab: (id: string, tab: ProfileTab) =>
@@ -855,15 +1158,48 @@ export const api = {
     invoke<UserProfile>("set_tree_show_partners", { id, show }),
   setTreeShowPartnerFamily: (id: string, show: boolean) =>
     invoke<UserProfile>("set_tree_show_partner_family", { id, show }),
+  setTreeShowKinship: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_tree_show_kinship", { id, show }),
   setViewerShowHud: (id: string, show: boolean) =>
     invoke<UserProfile>("set_viewer_show_hud", { id, show }),
-  setPreviewSize: (id: string, kind: "cards" | "people" | "pictures", size: number) =>
+  setViewerShowVerso: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_viewer_show_verso", { id, show }),
+  setGalleryGroupByDate: (id: string, group: boolean) =>
+    invoke<UserProfile>("set_gallery_group_by_date", { id, group }),
+  setGalleryUndatedCollapsed: (id: string, collapsed: boolean) =>
+    invoke<UserProfile>("set_gallery_undated_collapsed", { id, collapsed }),
+  setGallerySort: (id: string, sort: "date" | "name", descending: boolean) =>
+    invoke<UserProfile>("set_gallery_sort", { id, sort, descending }),
+  setGalleryLayout: (id: string, layout: "grid" | "list") =>
+    invoke<UserProfile>("set_gallery_layout", { id, layout }),
+  setGalleryShowFavorite: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_gallery_show_favorite", { id, show }),
+  setGalleryShowNames: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_gallery_show_names", { id, show }),
+  setPeopleListGroup: (id: string, group: PeopleListGroup) =>
+    invoke<UserProfile>("set_people_list_group", { id, group }),
+  setAlbumsListGroup: (id: string, group: AlbumsListGroup) =>
+    invoke<UserProfile>("set_albums_list_group", { id, group }),
+  setImportPickerLayout: (id: string, layout: "grid" | "list") =>
+    invoke<UserProfile>("set_import_picker_layout", { id, layout }),
+  setPeopleShowDeceased: (id: string, show: boolean) =>
+    invoke<UserProfile>("set_people_show_deceased", { id, show }),
+  listPersonPins: (profileId: string) => invoke<string[]>("list_person_pins", { profileId }),
+  setPersonPin: (profileId: string, personId: string, pinned: boolean) =>
+    invoke<string[]>("set_person_pin", { profileId, personId, pinned }),
+  planReorganize: () => invoke<ReorganizePlan>("plan_reorganize"),
+  applyReorganize: (plan: ReorganizePlan) => invoke<number>("apply_reorganize", { plan }),
+  setPreviewSize: (id: string, kind: "cards" | "people" | "pictures" | "faces", size: number) =>
     invoke<UserProfile>("set_preview_size", { id, kind, size }),
+  setPictureGap: (id: string, gap: number) => invoke<UserProfile>("set_picture_gap", { id, gap }),
+  setClock24h: (id: string, clock24h: boolean) =>
+    invoke<UserProfile>("set_clock_24h", { id, clock24h }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
   editPicture: (id: string, patch: MetadataPatch) =>
     invoke<PictureDetails>("edit_picture", { id, patch }),
   editEventPictures: (eventId: string, patch: MetadataPatch) =>
     invoke<BulkEditSummary>("edit_event_pictures", { eventId, patch }),
+  editPicturesDate: (edit: BulkDateEdit) => invoke<BulkEditSummary>("edit_pictures_date", { edit }),
   editEvent: (eventId: string, change: EventChange) =>
     invoke<EventEditResult>("edit_event", { eventId, change }),
   getMetadataWriting: () => invoke<MetadataWriting>("get_metadata_writing"),
@@ -896,13 +1232,25 @@ export const api = {
   importedNames: (batchId: string) => invoke<ImportedName[]>("imported_names", { batchId }),
   resolveImportedName: (choice: NameChoice) => invoke<void>("resolve_imported_name", { choice }),
   skipImportedName: (id: string) => invoke<void>("skip_imported_name", { id }),
-  startFaceMatch: () => invoke<void>("start_face_match"),
+  /** When `pictureId` is set, only unnamed faces in that picture's album (or import batch). */
+  startFaceMatch: (pictureId?: string | null) =>
+    invoke<void>("start_face_match", { pictureId: pictureId ?? null }),
   setPrimaryVersion: (versionId: string) => invoke<void>("set_primary_version", { versionId }),
   removeVersion: (versionId: string) => invoke<void>("remove_version", { versionId }),
+  unlinkVersion: (versionId: string) => invoke<string>("unlink_version", { versionId }),
+  setVersionSuffix: (versionId: string, name: string | null) =>
+    invoke<VersionInfo>("set_version_suffix", { versionId, name }),
+  rotateVersion: (versionId: string, direction: "clockwise" | "counterClockwise") =>
+    invoke<VersionInfo>("rotate_version", { versionId, direction }),
   nearDuplicates: () => invoke<NearDuplicateView>("near_duplicates"),
   dismissNearDuplicate: (pictureId: string, otherId: string) =>
     invoke<void>("dismiss_near_duplicate", { pictureId, otherId }),
+  dismissAllNearDuplicates: () => invoke<number>("dismiss_all_near_duplicates"),
+  dismissNearDuplicatesAmong: (pictureIds: string[]) =>
+    invoke<number>("dismiss_near_duplicates_among", { pictureIds }),
   listPeople: () => invoke<WithThumbs<PersonSummary[]>>("list_people"),
+  preferredTagPeople: (pictureId: string) =>
+    invoke<string[]>("preferred_tag_people", { pictureId }),
   getPerson: (id: string) => invoke<Person>("get_person", { id }),
   savePerson: (id: string | null, draft: PersonDraft) =>
     invoke<Person>("save_person", { id, draft }),
@@ -910,22 +1258,30 @@ export const api = {
   setProfileFace: (personId: string, faceId: string | null) =>
     invoke<void>("set_profile_face", { personId, faceId }),
   getMe: (profileId: string) => invoke<string | null>("get_me", { profileId }),
-  getMeSummary: (profileId: string) => invoke<PersonSummary | null>("get_me_summary", { profileId }),
+  getMeSummary: (profileId: string) =>
+    invoke<PersonSummary | null>("get_me_summary", { profileId }),
   setMe: (profileId: string, personId: string | null) =>
     invoke<void>("set_me", { profileId, personId }),
   pictureFaces: (pictureId: string) => invoke<FaceView[]>("picture_faces", { pictureId }),
   alignPicture: (pictureId: string, force: boolean) =>
     invoke<void>("align_picture", { pictureId, force }),
-  setVersionAlignment: (versionId: string, x: number, y: number, scale: number) =>
-    invoke<void>("set_version_alignment", { update: { versionId, x, y, scale } }),
+  setAlignmentPoint: (versionId: string, index: number, x: number, y: number) =>
+    invoke<void>("set_alignment_point", { update: { versionId, index, x, y } }),
   rescanPictureFaces: (pictureId: string) => invoke<number>("rescan_picture_faces", { pictureId }),
   personPictures: (personId: string) =>
     invoke<WithThumbs<FaceBox[]>>("person_pictures", { personId }),
+  personAlbums: (personId: string) =>
+    invoke<WithThumbs<PersonAlbumBoard>>("person_albums", { personId }),
   peopleTogether: (personId: string) =>
     invoke<WithThumbs<PersonTogether[]>>("people_together", { personId }),
   confirmFace: (faceId: string, personId: string) =>
     invoke<FaceView>("confirm_face", { faceId, personId }),
+  confirmFaces: (faceIds: string[], personId: string) =>
+    invoke<void>("confirm_faces", { request: { faceIds, personId } }),
   rejectFace: (faceId: string) => invoke<FaceView>("reject_face", { faceId }),
+  rejectFaces: (faceIds: string[]) => invoke<void>("reject_faces", { faceIds }),
+  rejectFacesAs: (faceIds: string[], personId: string) =>
+    invoke<void>("reject_faces_as", { faceIds, personId }),
   clearFace: (faceId: string) => invoke<FaceView>("clear_face", { faceId }),
   removeFace: (faceId: string) => invoke<void>("remove_face", { faceId }),
   addManualFace: (versionId: string, x: number, y: number, width: number, height: number) =>
@@ -935,7 +1291,6 @@ export const api = {
   reviewFaces: () => invoke<WithThumbs<FaceView[]>>("review_faces"),
   faceClusters: () => invoke<WithThumbs<FaceBox[][]>>("face_clusters"),
   unscannedFaces: () => invoke<number>("unscanned_faces"),
-  faceAttention: () => invoke<Attention>("face_attention"),
   aloneFaces: () => invoke<WithThumbs<FaceView[]>>("alone_faces"),
   getFaceSettings: () => invoke<FaceSettings>("get_face_settings"),
   setFaceSettings: (value: FaceSettings) => invoke<void>("set_face_settings", { value }),
@@ -961,8 +1316,36 @@ export const api = {
     invoke<void>("set_event_groups", { id, groups }),
   setEventEnd: (id: string, end: PartialDate | null) => invoke<void>("set_event_end", { id, end }),
   listAlbums: () => invoke<AlbumSummary[]>("list_albums"),
+  timelineBoard: (
+    pictureIds: string[],
+    place: TimelinePlace,
+    albumId: string | null,
+    eventId: string | null,
+    personId: string | null,
+    today: PartialDate,
+  ) =>
+    invoke<TimelineBoard>("timeline_board", {
+      pictureIds,
+      place,
+      albumId,
+      eventId,
+      personId,
+      today,
+    }),
   getAlbum: (id: string) => invoke<AlbumDetails>("get_album", { id }),
   createAlbum: (name: string) => invoke<AlbumDetails>("create_album", { name }),
+  createChildAlbum: (name: string, parentId: string | null) =>
+    invoke<AlbumDetails>("create_child_album", { name, parentId }),
+  setAlbumParent: (id: string, parentId: string | null) =>
+    invoke<AlbumDetails>("set_album_parent", { id, parentId }),
+  setAlbumDates: (
+    id: string,
+    mode: AlbumDateMode,
+    start: PartialDate | null,
+    end: PartialDate | null,
+  ) => invoke<AlbumDetails>("set_album_dates", { id, mode, start, end }),
+  setAlbumOnTimeline: (id: string, onTimeline: boolean) =>
+    invoke<AlbumDetails>("set_album_on_timeline", { id, onTimeline }),
   renameAlbum: (id: string, name: string) => invoke<AlbumDetails>("rename_album", { id, name }),
   setAlbumLink: (id: string, eventId: string | null) =>
     invoke<AlbumDetails>("set_album_link", { id, eventId }),
@@ -998,6 +1381,8 @@ export const api = {
   suggestSearch: (text: string) => invoke<SearchSuggestions>("suggest_search", { text }),
   untaggedFaces: (eventId: string | null, albumId: string | null) =>
     invoke<FaceView[]>("untagged_faces", { eventId, albumId }),
+  collectionFaces: (eventId: string | null, albumId: string | null) =>
+    invoke<CollectionFaces>("collection_faces", { eventId, albumId }),
   homeBoard: () => invoke<HomeBoard>("home_board"),
   addRelative: (request: RelativeRequest) => invoke<string>("add_relative", { request }),
   setPartnership: (request: PartnershipUpdate) => invoke<void>("set_partnership", { request }),

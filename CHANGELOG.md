@@ -6,6 +6,75 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-25
+
+- Timeline shows a graph above the pictures. The graph fits the page and chooses the scale from the span. The line fades a little past the start and end. Albums are green bands with a cover and name, on one row. Pictures fill the space below. Thin blue bars mark each picture, including the start of an incomplete date, and hovering a bar or a picture highlights both in gold, opens the gallery preview, and leaves a red line on the graph. An album timeline runs from the first picture time to the last, and the start and end labels include that time when it is known. Pictures under the timeline are grouped by date, with Undated collapsed first. A person timeline runs from the first picture to the last, and an icon shows the full lifespan. Face boxes are grey when untagged, orange when suggested, cyan when tagged, and gold when highlighted.
+- Settings can show times on a 24-hour clock. It is on by default.
+
+- Import Albums shows pictures at a shared height, with their own shape. Settings sets the gap between pictures in grids, 3 pixels by default and down to none. Import Review can set an album cover from square pictures. Choosing an album cover updates the square cover right away.
+- Import Albums shows folder and subfolder boxes. Selected pictures can go to a new album, a subalbum, an album that is not on the timeline, or an existing album, or leave the album. A Dates step checks those pictures against the folder date and moves the files once, after that step is confirmed.
+- A person’s Gallery tab, and an open album on the People and Albums pages, can group by album and by date. Album grouping starts on. Date grouping starts on and is remembered on the profile. Turning date grouping off lists a person’s albums together, without the year and month headings. Turning album grouping off keeps the same profile header, tabs, and controls.
+- Home no longer shows the unnamed-face and suggestion counts.
+- Not on timeline albums, on a person profile and on the Albums page, are centered on a slightly darker background.
+- Albums are created from selected pictures. Move to album can use an existing album, a new album, or a subalbum. The Create album and Create child album forms are gone.
+- On the Albums page, the size slider sits on the same row as search and grouping.
+- The Albums page lists only root albums until a search matches a subalbum.
+- A person profile shows the person, photo, and tabs as soon as that record is ready. The open tab loads next, then the rest of the profile fills in once.
+- The suggested person's photo on a face suggestion stays the same size as the face crop.
+- The People tab of an album or event groups sure suggestions by person and leftover untagged faces by resemblance. Tagging while a match is running does not start another match afterward. A match button runs when faces are still untagged.
+- On an album or event People tab, matching waits until every suggestion is confirmed or rejected. Tagging leftover untagged faces does not start a match. The match button scans the remaining unnamed faces in that album or event. The Suggested names and Untagged faces headings line up with the collapse arrow and the face count. A person with no picture yet shows the default portrait.
+
+- An album opened from a person profile keeps the tabs, the header, and one row of picture buttons in place. Only the pictures scroll, and the scrollbar starts below those buttons. Going back to the album list returns to the same scroll position. The profile photo returns to the profile, an album cover opens that album, and parent albums appear in the header after further arrows.
+- The People page no longer counts suggestions, similar faces, or single faces on its tabs.
+- Home shows three possible versions and can reveal the rest. Reject all dismisses those suggestions, on Home and at the top of import Versions. Opening an album from a person profile keeps the profile photo, the album cover, dates, and tagged/album counts visible, and can show every album picture or every picture from one day.
+- Album lists and a person's album cards load from stored album counts, dates, tagged pictures, and square cover crops. Profile photos use a stored square crop. Those crops stay in the library data folder and are not added as pictures.
+- Faces can be tagged and face boxes can be removed while a face scan or a match is running. Names on a picture show the nickname and family name, with the age under the name in italic. Older children show years, younger children show years and months, and babies show weeks and days. Settings chooses the ages where those formats change (5 years and 1 month by default). The age is grey. Dragging a picture no longer selects those names. Adjust alignment shows only the version on screen. A gallery tile shows an orange A when an alignment point is still missing. A verso does not share zoom with the other side of the picture. The viewer People panel can remove a tag from the profile picture and leave the face unknown.
+- Adjust alignment sets two points on the original and two on each other version, then places that version from those points. The original point crops appear next to each version's Set point. A verso is not aligned.
+- Names on the enlarged gallery preview follow the alignment of the version being shown.
+- Face scanning looks only at originals and checks several pictures at a time. Tagging stays available while a scan or a match is running. Face boxes are stored on the original and placed on other versions through the alignment; a verso shows none. A face crop of a favorite follows that alignment. Opening a picture with a verso shows the favorite on the left and the verso on the right. A verso cannot be the favorite.
+- Living people on the family tree show their birth date and age instead of `YYYY - Present`. People who have died still show `YYYY - YYYY` and the age at death. Relationship-to-me labels on the tree stay hidden until Settings turns them on.
+- Returning from an album keeps the Albums list at the same scroll position. A calendar mark shows when the dates on an album card come from the album’s own start date.
+- A person profile Gallery lists the albums that person is tagged in, with Not on timeline first, then Unorganized, then year and month. Opening an album shows only that person's pictures. The database keeps who is tagged in each album.
+- Albums can be marked Not on timeline. The Albums list shows those first, then Undated, then year and month, with albums in each month ordered by start date newest first. Not-on-timeline albums stay off timelines; their pictures still appear there. Their home pictures are stored at the library root under the album name, with subalbums as subfolders.
+- Document how to make a release build, where the files go, and how to check size and speed ([docs/RELEASE.md](docs/RELEASE.md)).
+- Albums own library folders: nested albums, one home album per picture, album dates/location, and a startup/Settings reorganize prompt (accept or deny).
+- Import confirms albums first (dates from folder or file names, optional location), then faces and a per-album review.
+- Verso version kind; open original + verso together by default (gallery thumbnails stay on the primary).
+- Viewer People panel: fixed face-crop size and a wider panel so suggestion names and actions no longer overlap.
+- Changing a picture or album date (and confirming albums on import) moves files into the right year/album folder right away; undated albums sit at the library root; empty folders are removed.
+- Accepting the startup/Settings reorganize removes every empty folder under the library, not only the folders files just left.
+- Import has Import and History tabs. History can delete a past batch (its pictures and albums); people stay.
+- Shared gallery (albums, events, search, people): sort by date or file name, grid or list, group by day with an Undated tray, N for names on hover faces, H for tile resolution/date. Albums with subalbums get a left filter rail (all / subalbum / no subalbum).
+- Gallery grids show the favorite version by default (setting; when off, grids keep the original and the viewer still opens the favorite). Album/event covers and other thumbs of that picture use the favorite too. Setting a favorite regenerates the gallery thumbnail from that version.
+- Gallery **N** (names on hover previews) is remembered on the profile across galleries, separate from **N** in the image viewer.
+- People list: search with clear, group by first letter / saved groups (Favorites, Family from “me”, named groups, Ungrouped) / none; Favorites stay on top for letter and saved-groups modes; hide deceased by default (search still finds them); star on the profile photo pins Favorites (“me” shows a Me badge instead). Defaults in Settings.
+- Gallery Select on albums, events, search, and person galleries: select all in a day group, batch set/clear dates (with confirm), batch delete (with confirm).
+- Albums list: search with clear (albums and subalbums, parent path on matches), group by year or flat (remembered on the profile; Settings default). Children stay under their parent. Picture count on the cover; start–end dates under the name (picture dates when the album has none).
+- Album and event galleries open oldest-first by date/time (forwards through the day); search and other galleries stay newest-first. Sort menu can still flip for that visit.
+- Album/event cover: edit icon on the cover opens a square-cropped picker of every picture (replaces Select → Use as cover).
+- Import review: step tabs with checks; Versions board links verso/versions from the batch (filename order, optional empty versos, suffix on pick); picker grid/list remembered on the profile.
+- Import Versions board: full filename under the main picture; hover enlarge; red bin to unlink a verso/version or dismiss a suggestion; suffix badge (click to edit) on linked versions; thumb size slider uses the saved gallery picture size.
+- Import Versions tiles keep each picture’s aspect ratio without cropping; linked verso/version thumbs load the version file (not the original).
+- Gallery thumbs use the picture-id file with a cache-bust when the favorite changes (avoids missing per-version thumbs); the viewer opens on the favorite (original + verso side by side only when the favorite is one of those two).
+- Gallery tiles show a **V** badge when the picture has a verso; hovering it enlarges the verso.
+- Import Versions picker: original on the left; that file in the list highlighted and not selectable, scrolled into view; thumbs keep natural aspect (no crop).
+- Viewer: rotate any version 90° left or right (pixels rewritten upright; face boxes follow; version alignments cleared). HEIC cannot be rotated yet.
+- Person picker when tagging a face lists people already confirmed in the same album or import batch first.
+- Import Versions: “Show all pictures” (off by default) so only near-duplicate suggestions are listed until you turn it on.
+- Import Review opens the viewer with the People panel open; all face boxes stay visible while it is open; hovering a crop highlights that box on the photo (no enlarge preview). The People panel is wider and resizable (width remembered on the profile).
+- Face suggestion rows: Tag manually is an icon; the name can wrap onto two lines.
+- Import Faces step no longer shows “Looking for faces…” above the list (the activity bar already covers that).
+- Import Versions “Show all pictures” off only lists leftover pairs that can still be linked (not matches to pictures outside the batch).
+- After confirming or tagging a face, matching runs only on unnamed faces in that picture’s album (or import batch), not the whole library.
+- Face suggestion rows: size slider for crops (remembered on the profile); confirm/reject/tag sit next to the name; bin stays top-right; row hover uses a lighter background.
+- Saving a person (including merging an imported name) rewrites tagged picture files only when the file-facing name changes; notes and other profile fields no longer touch every photo.
+- Import Faces groups suggestions by person (largest group first). Crops start selected; unselect a wrong one, then confirm or reject the still-selected faces with the group check and cross. Each crop only has Tag manually and Remove face. Hover still enlarges the picture with the face box.
+- Import Faces lists leftover untagged faces after the suggestions, grouped by resemblance, and Continue stays available without tagging everyone. The Recap step is gone; People finishes the import.
+- Import Faces: untagged groups show the best match even below the usual threshold, and can still be tagged by hand. Confirm batch shows the check and label. The group under the pointer is highlighted, with a divider between Suggested names and Untagged faces.
+- Import review keeps Back on the left and Continue or Done on the bottom right, fixed while the step scrolls. Faces Continue stays disabled until the face scan has finished.
+- Import Faces: Suggested names starts open when there are suggestions, otherwise a check marks that nothing needs confirming. Untagged faces stays collapsed while suggestions remain. The bottom bar shows the import steps, and the sidebar Import button reads Continue import while a review is still open.
+- Import Faces does not match known faces while suggestions remain. After that, naming leftover untagged faces waits for 25 tags (Settings, 1–999) before matching; a button on Faces starts the match immediately. If the match finds new suggestions, it waits again until those are gone.
+
 ## 2026-12-20
 
 - Family tree cards show how many pictures that person is tagged in at the bottom right of their photo.

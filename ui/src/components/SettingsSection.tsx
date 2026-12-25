@@ -15,6 +15,7 @@ import {
   type TreeView,
   type TreeZoom,
   type UserProfile,
+  type ReorganizePlan,
 } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
@@ -129,6 +130,7 @@ export function SettingsSection({
               {t("settings-rescan")}
             </button>
             <RescanStatus />
+            <ReorganizePanel disabled={importRunning || rescan.progress !== null} />
           </section>
         </>
       )}
@@ -232,6 +234,9 @@ const FACE_DEFAULTS = {
   clusterSeed: 1,
   cropMargin: 1.6,
   detectMinScore: 0.8,
+  importMatchEvery: 25,
+  ageYearsOnlyAfter: 5,
+  ageMonthsAfter: 1,
 };
 
 function FaceSettingsForm() {
@@ -240,6 +245,9 @@ function FaceSettingsForm() {
   const [seed, setSeed] = useState("");
   const [margin, setMargin] = useState("");
   const [detect, setDetect] = useState("");
+  const [matchEvery, setMatchEvery] = useState("");
+  const [ageYears, setAgeYears] = useState("");
+  const [ageMonths, setAgeMonths] = useState("");
   const { run, error, busy } = useAction();
 
   const apply = (next: {
@@ -247,6 +255,9 @@ function FaceSettingsForm() {
     clusterSeed: number;
     cropMargin: number;
     detectMinScore: number;
+    importMatchEvery: number;
+    ageYearsOnlyAfter: number;
+    ageMonthsAfter: number;
   }) =>
     run(async () => {
       await api.setFaceSettings(next);
@@ -255,6 +266,9 @@ function FaceSettingsForm() {
       setSeed(String(saved.clusterSeed));
       setMargin(String(saved.cropMargin));
       setDetect(String(saved.detectMinScore));
+      setMatchEvery(String(saved.importMatchEvery));
+      setAgeYears(String(saved.ageYearsOnlyAfter));
+      setAgeMonths(String(saved.ageMonthsAfter));
     });
 
   useEffect(() => {
@@ -264,6 +278,9 @@ function FaceSettingsForm() {
       setSeed(String(value.clusterSeed));
       setMargin(String(value.cropMargin));
       setDetect(String(value.detectMinScore));
+      setMatchEvery(String(value.importMatchEvery));
+      setAgeYears(String(value.ageYearsOnlyAfter));
+      setAgeMonths(String(value.ageMonthsAfter));
     });
   }, [run]);
 
@@ -272,6 +289,9 @@ function FaceSettingsForm() {
     clusterSeed: Number(seed),
     cropMargin: Number(margin),
     detectMinScore: Number(detect),
+    importMatchEvery: Number(matchEvery),
+    ageYearsOnlyAfter: Number(ageYears),
+    ageMonthsAfter: Number(ageMonths),
   });
 
   return (
@@ -322,6 +342,46 @@ function FaceSettingsForm() {
         disabled={busy}
         onChange={setDetect}
         onReset={() => void apply({ ...current(), detectMinScore: FACE_DEFAULTS.detectMinScore })}
+      />
+      <NumberSetting
+        label={t("settings-faces-import-match")}
+        tip={t("settings-faces-import-match-tip")}
+        range={t("settings-faces-import-match-range")}
+        value={matchEvery}
+        min={1}
+        max={999}
+        step={1}
+        disabled={busy}
+        onChange={setMatchEvery}
+        onReset={() =>
+          void apply({ ...current(), importMatchEvery: FACE_DEFAULTS.importMatchEvery })
+        }
+      />
+      <NumberSetting
+        label={t("settings-faces-age-years")}
+        tip={t("settings-faces-age-years-tip")}
+        range={t("settings-faces-age-years-range")}
+        value={ageYears}
+        min={0}
+        max={20}
+        step={1}
+        disabled={busy}
+        onChange={setAgeYears}
+        onReset={() =>
+          void apply({ ...current(), ageYearsOnlyAfter: FACE_DEFAULTS.ageYearsOnlyAfter })
+        }
+      />
+      <NumberSetting
+        label={t("settings-faces-age-months")}
+        tip={t("settings-faces-age-months-tip")}
+        range={t("settings-faces-age-months-range")}
+        value={ageMonths}
+        min={0}
+        max={60}
+        step={1}
+        disabled={busy}
+        onChange={setAgeMonths}
+        onReset={() => void apply({ ...current(), ageMonthsAfter: FACE_DEFAULTS.ageMonthsAfter })}
       />
       <button disabled={busy} onClick={() => void apply(current())}>
         {t("people-save")}
@@ -516,6 +576,145 @@ function PersonalSettings({
           >
             <option value="dark">{t("settings-theme-dark")}</option>
             <option value="light">{t("settings-theme-light")}</option>
+          </select>
+        </label>
+        <label className="check" title={t("settings-viewer-verso-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.viewerShowVerso ?? true}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setViewerShowVerso(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-viewer-verso")}</span>
+        </label>
+        <label className="check" title={t("settings-gallery-group-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.galleryGroupByDate ?? true}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setGalleryGroupByDate(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-gallery-group")}</span>
+        </label>
+        <label className="check" title={t("settings-gallery-undated-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.galleryUndatedCollapsed ?? false}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setGalleryUndatedCollapsed(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-gallery-undated")}</span>
+        </label>
+        <label className="check" title={t("settings-gallery-favorite-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.galleryShowFavorite ?? true}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setGalleryShowFavorite(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-gallery-favorite")}</span>
+        </label>
+        <label className="check" title={t("settings-clock-24h-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.clock24h ?? true}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setClock24h(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-clock-24h")}</span>
+        </label>
+        <label className="field" title={t("settings-picture-gap-tip")}>
+          <span>{t("settings-picture-gap")}</span>
+          <input
+            type="number"
+            min={0}
+            max={32}
+            step={1}
+            value={profile.pictureGap ?? 3}
+            disabled={busy}
+            onChange={(e) => {
+              const gap = Number(e.target.value);
+              if (!Number.isInteger(gap)) return;
+              void run(async () => {
+                await api.setPictureGap(profile.id, gap);
+                await onChanged();
+              });
+            }}
+          />
+        </label>
+        <label className="field" title={t("settings-people-list-group-tip")}>
+          <span>{t("settings-people-list-group")}</span>
+          <select
+            value={profile.peopleListGroup ?? "letter"}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setPeopleListGroup(
+                  profile.id,
+                  e.target.value as "letter" | "groups" | "none",
+                );
+                await onChanged();
+              })
+            }
+            disabled={busy}
+          >
+            <option value="letter">{t("settings-people-list-letter")}</option>
+            <option value="groups">{t("settings-people-list-groups")}</option>
+            <option value="none">{t("settings-people-list-none")}</option>
+          </select>
+        </label>
+        <label className="check" title={t("settings-people-show-deceased-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.peopleShowDeceased ?? false}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setPeopleShowDeceased(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-people-show-deceased")}</span>
+        </label>
+        <label className="field" title={t("settings-albums-list-group-tip")}>
+          <span>{t("settings-albums-list-group")}</span>
+          <select
+            value={profile.albumsListGroup ?? "year"}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setAlbumsListGroup(profile.id, e.target.value as "year" | "none");
+                await onChanged();
+              })
+            }
+            disabled={busy}
+          >
+            <option value="year">{t("settings-albums-list-year")}</option>
+            <option value="none">{t("settings-albums-list-none")}</option>
           </select>
         </label>
         <ErrorText error={error} />
@@ -729,6 +928,20 @@ function TreeSettings({
           />
           <span>{t("settings-tree-show-partner")}</span>
         </label>
+        <label className="check" title={t("settings-tree-show-kinship-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.treeShowKinship ?? false}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setTreeShowKinship(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-tree-show-kinship")}</span>
+        </label>
       </section>
       <ErrorText error={error} />
     </>
@@ -755,6 +968,7 @@ function ProfileList({
           <div className="row">
             <ProfileAvatar
               name={p.name}
+              personId={meByProfile[p.id]?.id ?? ""}
               avatar={meByProfile[p.id]?.avatar ?? null}
               thumbnailsDir={thumbnailsDir ?? ""}
               size={28}
@@ -821,6 +1035,7 @@ function MeSection({
           >
             <ProfileAvatar
               name={mePerson.displayName}
+              personId={mePerson.id}
               avatar={mePerson.avatar}
               thumbnailsDir={thumbs || thumbnailsDir || ""}
               size={40}
@@ -853,6 +1068,79 @@ function MeSection({
           onClose={() => setPicking(false)}
           onPick={(id) => saveMe(id)}
         />
+      )}
+    </div>
+  );
+}
+
+function ReorganizePanel({ disabled }: { disabled: boolean }) {
+  const t = useT();
+  const { refresh } = useImport();
+  const { run, busy, error } = useAction();
+  const [plan, setPlan] = useState<ReorganizePlan | null>(null);
+
+  return (
+    <div className="settings-me">
+      <h4>{t("settings-reorganize")}</h4>
+      <p className="muted">{t("settings-reorganize-hint")}</p>
+      <ErrorText error={error} />
+      <div className="row">
+        <button
+          type="button"
+          disabled={disabled || busy}
+          onClick={() =>
+            void run(async () => {
+              setPlan(await api.planReorganize());
+            })
+          }
+        >
+          {t("settings-reorganize-scan")}
+        </button>
+        {plan && plan.moves.length > 0 && (
+          <button
+            type="button"
+            className="primary"
+            disabled={disabled || busy || plan.conflicts.length > 0}
+            onClick={() =>
+              void run(async () => {
+                await api.applyReorganize(plan);
+                setPlan(null);
+                refresh();
+              })
+            }
+          >
+            {t("settings-reorganize-apply", { count: plan.moves.length })}
+          </button>
+        )}
+        {plan && (
+          <button type="button" disabled={busy} onClick={() => setPlan(null)}>
+            {t("settings-reorganize-deny")}
+          </button>
+        )}
+      </div>
+      {plan && (
+        <div className="muted">
+          <p>{t("settings-reorganize-summary", { count: plan.moves.length })}</p>
+          {plan.conflicts.length > 0 && (
+            <ul>
+              {plan.conflicts.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          )}
+          {plan.moves.length > 0 && (
+            <ul className="reorganize-list">
+              {plan.moves.slice(0, 40).map((item) => (
+                <li key={`${item.fromPath}->${item.toPath}`}>
+                  {item.fromPath} → {item.toPath}
+                </li>
+              ))}
+              {plan.moves.length > 40 && (
+                <li>{t("settings-reorganize-more", { count: plan.moves.length - 40 })}</li>
+              )}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );

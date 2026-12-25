@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -52,6 +51,8 @@ interface ImportState {
   error: CommandError | null;
   /** Increments whenever library content may have changed, so views can reload. */
   libraryVersion: number;
+  /** True while an import review is still open. */
+  reviewPending: boolean;
   start: (sources: string[]) => Promise<void>;
   cancel: () => Promise<void>;
   dismiss: () => void;
@@ -72,7 +73,7 @@ interface FaceScanState {
   /** Matches faces already found to people who have been tagged. */
   startMatch: () => Promise<void>;
   /** Runs that match after a tag, and once more if another tag lands while it is running. */
-  matchAfterTag: () => Promise<void>;
+  matchAfterTag: (pictureId: string) => Promise<void>;
   cancel: () => Promise<void>;
 }
 
@@ -104,7 +105,18 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
   const [libraryVersion, setLibraryVersion] = useState(0);
+  const [reviewPending, setReviewPending] = useState(false);
   const refresh = useCallback(() => setLibraryVersion((v) => v + 1), []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.importReview().then((value) => {
+      if (!cancelled) setReviewPending(value.review !== null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryVersion]);
   const rescan = useRescan(refresh);
   const faces = useFaceScan(refresh);
   const writes = useFileWrites();
@@ -163,6 +175,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         summary,
         error,
         libraryVersion,
+        reviewPending,
         start,
         cancel,
         dismiss,
@@ -243,8 +256,6 @@ function useRescan(onFinished: () => void): RescanState {
 function useFaceScan(onFinished: () => void): FaceScanState {
   const [progress, setProgress] = useState<FaceScanProgress | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
-  const pendingMatch = useRef(0);
-
   useEffect(() => {
     void api.getFaceScanProgress().then((current) => {
       if (current) setProgress(current);
@@ -252,37 +263,31 @@ function useFaceScan(onFinished: () => void): FaceScanState {
   }, []);
 
   const handleProgress = useCallback((next: FaceScanProgress) => setProgress(next), []);
-  const beginMatch = useCallback(async (): Promise<"started" | "busy" | "failed"> => {
-    setError(null);
-    setProgress((current) => current ?? { kind: "match", total: 0, processed: 0 });
-    try {
-      await api.startFaceMatch();
-      return "started";
-    } catch (e) {
-      const commandError = asCommandError(e);
-      if (commandError.kind === "faceScanRunning") return "busy";
-      setError(commandError);
-      setProgress(null);
-      return "failed";
-    }
-  }, []);
-
-  const settleMatch = useCallback((ticket: number, result: "started" | "busy" | "failed") => {
-    if (result === "failed" || (result === "started" && pendingMatch.current === ticket)) {
-      pendingMatch.current = 0;
-    }
-  }, []);
+  const beginMatch = useCallback(
+    async (pictureId?: string | null): Promise<"started" | "busy" | "failed"> => {
+      setError(null);
+      setProgress((current) => current ?? { kind: "match", total: 0, processed: 0 });
+      try {
+        await api.startFaceMatch(pictureId);
+        return "started";
+      } catch (e) {
+        const commandError = asCommandError(e);
+        if (commandError.kind === "faceScanRunning") return "busy";
+        setError(commandError);
+        setProgress(null);
+        return "failed";
+      }
+    },
+    [],
+  );
 
   const handleFinished = useCallback(
     (result: FaceScanFinished) => {
       setProgress(null);
       onFinished();
       if ("Err" in result) setError(result.Err);
-      if (pendingMatch.current === 0) return;
-      const ticket = pendingMatch.current;
-      void beginMatch().then((next) => settleMatch(ticket, next));
     },
-    [onFinished, beginMatch, settleMatch],
+    [onFinished],
   );
   useTauriEvent(FACE_SCAN_PROGRESS_EVENT, handleProgress);
   useTauriEvent(FACE_SCAN_FINISHED_EVENT, handleFinished);
@@ -305,13 +310,15 @@ function useFaceScan(onFinished: () => void): FaceScanState {
   }, [start]);
 
   const startMatch = useCallback(async () => {
-    await beginMatch();
+    await beginMatch(null);
   }, [beginMatch]);
 
-  const matchAfterTag = useCallback(async () => {
-    const ticket = ++pendingMatch.current;
-    settleMatch(ticket, await beginMatch());
-  }, [beginMatch, settleMatch]);
+  const matchAfterTag = useCallback(
+    async (pictureId: string) => {
+      await beginMatch(pictureId);
+    },
+    [beginMatch],
+  );
 
   const cancel = useCallback(async () => {
     await api.cancelFaceScan();

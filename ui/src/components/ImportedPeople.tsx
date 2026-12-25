@@ -2,18 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api, type ImportedName, type PersonSummary } from "../api";
 import { useT } from "../i18n";
-import { BackButton } from "../previewSize";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
+import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
 
 interface Props {
   batchId: string;
   onBack: () => void;
   onContinue: () => void;
+  onGo: (phase: ImportPhase) => void;
+  lastStep?: boolean;
 }
 
 /** Names already stored in the imported files, added or merged one person at a time. */
-export function ImportedPeople({ batchId, onBack, onContinue }: Props) {
+export function ImportedPeople({ batchId, onBack, onContinue, onGo, lastStep = false }: Props) {
   const t = useT();
   const [names, setNames] = useState<ImportedName[] | null>(null);
   const [people, setPeople] = useState<PersonSummary[]>([]);
@@ -36,27 +38,29 @@ export function ImportedPeople({ batchId, onBack, onContinue }: Props) {
   }, [names, onContinue]);
 
   return (
-    <div>
-      <h3>{t("import-people")}</h3>
-      <p className="muted">{t("import-people-hint")}</p>
-      {names === null && <p className="muted">{t("loading")}</p>}
-      {names?.map((item) => (
-        <NameCard
-          key={item.id}
-          item={item}
-          people={people}
-          onSaved={() => void run(async () => load())}
-        />
-      ))}
-      <ErrorText error={error} />
-      <div className="row">
-        <BackButton onClick={onBack} />
-        {names && names.length > 0 && (
-          <button type="button" className="primary" onClick={onContinue}>
-            {t("import-continue")}
-          </button>
-        )}
+    <div className="import-step">
+      <div className="import-step-body">
+        <h3>{t("import-people")}</h3>
+        <p className="muted">{t("import-people-hint")}</p>
+        {names === null && <p className="muted">{t("loading")}</p>}
+        {names?.map((item) => (
+          <NameCard
+            key={item.id}
+            item={item}
+            people={people}
+            onSaved={() => void run(async () => load())}
+          />
+        ))}
+        <ErrorText error={error} />
       </div>
+      <ImportStepBar
+        onBack={onBack}
+        actionLabel={t(lastStep ? "import-tag-done" : "import-continue")}
+        onAction={onContinue}
+        actionDisabled={names === null}
+        current="people"
+        onGo={onGo}
+      />
     </div>
   );
 }

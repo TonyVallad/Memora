@@ -11,11 +11,12 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - [docs/SPEC.md](docs/SPEC.md): what the app does and how it should behave.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): decisions, code layout, technology choices, data model.
 - [docs/ROADMAP.md](docs/ROADMAP.md): milestones, current progress, and ideas still to do. Work on the current milestone unless asked otherwise. When the user asks for something later, add it to the roadmap (the milestone it belongs to, or "Later / ideas") instead of leaving it only in the chat.
+- [docs/RELEASE.md](docs/RELEASE.md): how to make a release build, where the artifacts are, and how to check size and speed.
 - [CHANGELOG.md](CHANGELOG.md): what has already shipped. Add an entry under Unreleased while a change is only local. When that change is committed and pushed, move those entries under a `YYYY-MM-DD` heading in the same commit and leave Unreleased empty. Never push with shipped changes still listed under Unreleased.
 
 ## Rules that must never be broken
 
-- **Never modify image pixel data.** Metadata writes must not re-encode images.
+- **Never modify image pixel data**, except when the user explicitly rotates a picture (pixels are rewritten; metadata is rewritten afterward). Other metadata writes must not re-encode images.
 - **Never move, change or delete files outside the library folder** (import sources are read-only).
 - **Picture metadata belongs in the files** (date, GPS, description, keywords, people tags); the database is an index of it. Genealogy, profiles, embeddings and albums live in the database.
 - **Nothing Windows-only.** Platform-neutral paths, file names valid on Windows and Linux, no Windows-specific APIs without a Linux equivalent.
@@ -29,6 +30,7 @@ Memora is a desktop family photo gallery: image versions with side-by-side compa
 - Only modify files directly relevant to the request.
 - For changes that affect multiple files or system behavior, summarize the plan and ask for confirmation before implementing.
 - When unsure of intent, ask a brief clarifying question.
+- Do not start the app to check a change. The user tests the UI.
 - Before adding a dependency (crate or npm package), justify it and ask for approval.
 - When a task from the roadmap is completed, tick it in `docs/ROADMAP.md` and add it to `CHANGELOG.md` under Unreleased. Move that entry under the day's date in the commit that pushes it, and leave Unreleased empty.
 - Keep a todo list of future work in `docs/ROADMAP.md`. An idea that is not part of the current milestone goes under the milestone it belongs to, or under "Later / ideas", still unchecked.
@@ -73,7 +75,7 @@ Run from the repository root. Prerequisites: Rust (stable, 1.94+), Node 24+, pnp
 | --- | --- |
 | Install UI dependencies | `pnpm install` |
 | Run the app (dev, hot reload) | `pnpm dev` |
-| Build the installer | `pnpm build` |
+| Build the installer (see [docs/RELEASE.md](docs/RELEASE.md)) | `pnpm build` |
 | Rust tests | `cargo test --workspace` |
 | Rust lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | Rust format | `cargo fmt --all` |

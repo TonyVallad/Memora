@@ -17,10 +17,6 @@ export interface AlignFrame {
   imageH: number;
 }
 
-export interface AlignmentDraft extends Placement {
-  versionId: string;
-}
-
 const STATUS_RANK: Record<string, number> = { confirmed: 3, suggested: 2, unknown: 1 };
 
 /** Pixel size of the picture as it is shown, after EXIF orientation. */
@@ -36,6 +32,7 @@ export function referenceVersion(versions: VersionInfo[]): VersionInfo | null {
 
 /** Stored placement. The original is the origin. Unaligned versions return null. */
 export function placementOf(version: VersionInfo, reference: VersionInfo): Placement | null {
+  if (version.kind === "verso") return null;
   if (version.id === reference.id) return { x: 0, y: 0, scale: 1 };
   if (version.alignScale > 0) {
     return { x: version.alignX, y: version.alignY, scale: version.alignScale };
@@ -43,15 +40,11 @@ export function placementOf(version: VersionInfo, reference: VersionInfo): Place
   return null;
 }
 
-export function frameFor(
-  version: VersionInfo,
-  reference: VersionInfo,
-  draft: AlignmentDraft | null,
-): AlignFrame | null {
+export function frameFor(version: VersionInfo, reference: VersionInfo): AlignFrame | null {
   const canvas = orientedSize(reference);
   const image = orientedSize(version);
   if (!canvas || !image) return null;
-  const place = draft?.versionId === version.id ? draft : placementOf(version, reference);
+  const place = placementOf(version, reference);
   if (!place) return null;
   return {
     canvasW: canvas.w,
@@ -121,12 +114,44 @@ function iou(a: Box, b: Box): number {
   return area <= 0 ? 0 : overlap / area;
 }
 
+/** Moves one stored box onto `target`. Null when the version is a verso or cannot be placed. */
+export function boxOnVersion(
+  box: { versionId: string; x: number; y: number; width: number; height: number },
+  versions: VersionInfo[],
+  target: VersionInfo,
+): { x: number; y: number; width: number; height: number } | null {
+  if (target.kind === "verso") return null;
+  const reference = referenceVersion(versions);
+  const source = versions.find((version) => version.id === box.versionId);
+  const sourceSize = source ? orientedSize(source) : null;
+  const targetSize = orientedSize(target);
+  const sourcePlace = source && reference ? placementOf(source, reference) : null;
+  const targetPlace = reference ? placementOf(target, reference) : null;
+  if (!source || !sourceSize || !targetSize || !sourcePlace || !targetPlace) {
+    return box.versionId === target.id
+      ? { x: box.x, y: box.y, width: box.width, height: box.height }
+      : null;
+  }
+  const projected = projectBox(
+    [box.x, box.y, box.width, box.height],
+    sourcePlace,
+    sourceSize.w,
+    sourceSize.h,
+    targetPlace,
+    targetSize.w,
+    targetSize.h,
+  );
+  if (unitOverlap(projected) < 0.35) return null;
+  return { x: projected[0], y: projected[1], width: projected[2], height: projected[3] };
+}
+
 /** Faces of the picture, moved onto `target` and collapsed when they are the same face. */
 export function facesOnVersion(
   faces: FaceView[],
   versions: VersionInfo[],
   target: VersionInfo,
 ): FaceView[] {
+  if (target.kind === "verso") return [];
   const reference = referenceVersion(versions);
   const targetSize = orientedSize(target);
   const targetPlace = reference ? placementOf(target, reference) : null;

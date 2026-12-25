@@ -32,6 +32,9 @@ impl Library {
 
         let lock = LibraryLock::acquire(&memora_dir, owner)?;
         let conn = db::open(&memora_dir.join(DB_FILE))?;
+        crate::faces::adopt_faces_onto_originals(&conn)?;
+        crate::album_people::refresh(&conn)?;
+        crate::display_crops::ensure(root, &conn)?;
         tracing::info!(root = %root.display(), "library opened");
 
         Ok(Self {
@@ -51,6 +54,14 @@ impl Library {
 
     pub fn thumbnails_dir(&self) -> PathBuf {
         self.root.join(MEMORA_DIR).join(thumbnails::THUMBNAILS_DIR)
+    }
+
+    pub fn covers_dir(&self) -> PathBuf {
+        crate::display_crops::covers_dir(&self.root)
+    }
+
+    pub fn profiles_dir(&self) -> PathBuf {
+        crate::display_crops::profiles_dir(&self.root)
     }
 
     /// Opens an extra database connection, for background jobs that must not block the
@@ -82,9 +93,14 @@ impl Drop for Library {
     }
 }
 
+/// Database file of the library at `root`.
+pub fn database_path(root: &Path) -> PathBuf {
+    root.join(MEMORA_DIR).join(DB_FILE)
+}
+
 /// Whether `root` already contains a Memora library.
 pub fn is_library(root: &Path) -> bool {
-    root.join(MEMORA_DIR).join(DB_FILE).is_file()
+    database_path(root).is_file()
 }
 
 #[cfg(test)]

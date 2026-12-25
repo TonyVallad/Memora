@@ -3,15 +3,7 @@ import type { ReactNode } from "react";
 /** Stroke icons for the left sidebar navigation. */
 
 type NavId =
-  | "import"
-  | "home"
-  | "gallery"
-  | "events"
-  | "albums"
-  | "map"
-  | "people"
-  | "tree"
-  | "settings";
+  "import" | "home" | "gallery" | "events" | "albums" | "map" | "people" | "tree" | "settings";
 
 export function NavIcon({ id }: { id: NavId }) {
   return (

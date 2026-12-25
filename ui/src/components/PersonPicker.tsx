@@ -5,7 +5,7 @@ import { useT } from "../i18n";
 import { personMatchesAnyName } from "../personLabel";
 import { BackButton } from "../previewSize";
 import { AddPersonIcon } from "./AddPersonIcon";
-import { FaceCrop } from "./FaceCrop";
+import { cropThumb, FaceCrop } from "./FaceCrop";
 import { PersonCreateForm } from "./PersonCreateForm";
 import { PersonName } from "./PersonName";
 import { Portrait } from "./Portrait";
@@ -18,6 +18,7 @@ export function PersonPicker({
   onPick,
   label,
   excludeIds = [],
+  preferIds = [],
 }: {
   people: PersonSummary[];
   thumbnailsDir: string;
@@ -26,6 +27,8 @@ export function PersonPicker({
   /** Dialog label; defaults to Search people. */
   label?: string;
   excludeIds?: string[];
+  /** People already tagged nearby (same album or import batch), listed first. */
+  preferIds?: string[];
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
@@ -34,6 +37,13 @@ export function PersonPicker({
   const matches = people.filter(
     (person) => !excluded.has(person.id) && personMatchesAnyName(person, query),
   );
+  const preferred = new Set(preferIds);
+  const ordered = [
+    ...preferIds
+      .map((id) => matches.find((person) => person.id === id))
+      .filter((person): person is PersonSummary => person != null),
+    ...matches.filter((person) => !preferred.has(person.id)),
+  ];
   const title = label ?? t("people-search");
 
   return (
@@ -81,18 +91,10 @@ export function PersonPicker({
             </button>
           </div>
           <div className="tree-picker-grid">
-            {matches.map((person) => (
+            {ordered.map((person) => (
               <button key={person.id} type="button" onClick={() => onPick(person.id)}>
                 {person.avatar ? (
-                  <FaceCrop
-                    pictureId={person.avatar.pictureId}
-                    thumbnailsDir={thumbnailsDir}
-                    x={person.avatar.x}
-                    y={person.avatar.y}
-                    width={person.avatar.width}
-                    height={person.avatar.height}
-                    alt=""
-                  />
+                  <FaceCrop {...cropThumb(person.avatar)} thumbnailsDir={thumbnailsDir} alt="" />
                 ) : (
                   <Portrait gender={person.gender} />
                 )}

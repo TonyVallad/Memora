@@ -10,6 +10,7 @@ nav-map = Map
 nav-people = People
 nav-tree = Family Tree
 nav-import = Import
+nav-import-continue = Continue import
 nav-settings = Settings
 section-not-available = This section is not available yet.
 
@@ -48,6 +49,58 @@ settings-personal = Personal settings
 settings-personal-hint = These settings only apply to your profile.
 settings-language = Language
 settings-language-system = System language
+settings-viewer-verso = Open the verso beside the picture
+settings-viewer-verso-tip = When a picture has a verso (back of a photo), open the favorite on the left and the verso on the right. Gallery thumbnails still show the favorite.
+settings-gallery-group = Group gallery pictures by date
+settings-gallery-group-tip = Show day headings in album, event, search, and person galleries.
+settings-gallery-undated = Start with Undated collapsed
+settings-gallery-undated-tip = Undated pictures stay in a group at the top of the gallery. When this is on, that group starts closed.
+settings-gallery-favorite = Show favorite version in the gallery
+settings-gallery-favorite-tip = When a picture has several versions, gallery grids show the favorite (primary). Turn off to keep showing the original in grids; the viewer still opens on the favorite.
+settings-clock-24h = Use 24-hour time
+settings-clock-24h-tip = Show times on a 24-hour clock. Turn off for a 12-hour clock.
+settings-picture-gap = Gap between pictures
+settings-picture-gap-tip = Space between pictures in grids, in pixels. Zero puts them edge to edge.
+settings-people-list-group = People list grouping
+settings-people-list-group-tip = How the People tab groups the list by default. You can still change it on the People page.
+settings-people-list-letter = First letter
+settings-people-list-groups = Saved groups
+settings-people-list-none = No grouping
+settings-people-show-deceased = Show deceased people in the People list
+settings-people-show-deceased-tip = When off, people with a death date or place are hidden until you search or turn this on. Searching always includes everyone.
+settings-albums-list-group = Albums list grouping
+settings-albums-list-group-tip = How the Albums tab groups the list by default. You can still change it on the Albums page.
+settings-albums-list-year = By year and month
+settings-albums-list-none = No grouping
+gallery-layout-grid = Grid view
+gallery-group-albums = Group by album
+gallery-group-dates = Group by date
+gallery-layout-list = List view
+gallery-sort = Sort pictures
+gallery-sort-date-newest = Date, newest first
+gallery-sort-date-oldest = Date, oldest first
+gallery-sort-name-az = File name, A to Z
+gallery-sort-name-za = File name, Z to A
+gallery-undated = Undated
+gallery-has-verso = Has a verso
+gallery-needs-alignment = Needs alignment
+gallery-all-pictures = All pictures
+gallery-no-subalbum = Pictures without a subalbum
+gallery-subalbums-collapse = Hide subalbums
+gallery-subalbums-expand = Show subalbums
+settings-reorganize = Library folders
+settings-reorganize-hint = Compare each picture's folder with the album layout Memora expects. Accepting moves files inside the library only.
+settings-reorganize-scan = Check folder layout
+settings-reorganize-apply = Apply { $count ->
+    [one] 1 move
+   *[other] { $count } moves
+}
+settings-reorganize-deny = Not now
+settings-reorganize-summary = { $count ->
+    [one] 1 file would move
+   *[other] { $count } files would move
+}
+settings-reorganize-more = …and { $count } more
 settings-theme = Theme
 settings-tree-zoom = Tree zoom
 settings-tree-zoom-cursor = Toward the cursor
@@ -61,6 +114,8 @@ settings-tree-depth-hint = How far the genealogy tree on a person's page reaches
 settings-family-tree-depth-hint = How far the Family tree page reaches when it opens. Everyone follows the family as far as it is connected.
 settings-tree-show-partners = Show family members' partners by default
 settings-tree-show-partner = Show partner's family by default
+settings-tree-show-kinship = Show relationship to me on the tree
+settings-tree-show-kinship-tip = Labels such as "Your first cousin" under each person on the family tree.
 settings-sibling-order = Sibling order
 settings-sibling-oldest = Oldest first
 settings-sibling-youngest = Youngest first
@@ -103,7 +158,35 @@ gallery-empty = No pictures yet.
 
 ## Import
 
-import-intro = Memora copies the pictures into your library folder and organizes them by date and event. Your original files are not changed.
+import-tab-import = Import
+import-tab-history = History
+import-history-hint = Past imports stay here so you can undo one. People you added are kept; picture tags on deleted files go away with those files.
+import-history-empty = No finished imports yet.
+import-history-pictures = { $count ->
+    [one] 1 picture
+   *[other] { $count } pictures
+}
+import-history-in-albums = { $count ->
+    [one] 1 in an album
+   *[other] { $count } in albums
+}
+import-history-loose = { $count ->
+    [one] 1 not in an album
+   *[other] { $count } not in albums
+}
+import-history-albums = Albums: { $names }
+import-history-active = Still open for review
+import-history-delete = Delete this import
+import-history-delete-title = Delete this import?
+import-history-delete-body = This removes { $pictures ->
+    [one] 1 picture
+   *[other] { $pictures } pictures
+} and { $albums ->
+    [one] 1 album
+   *[other] { $albums } albums
+} created by this import. People stay in the library.
+import-history-delete-confirm = Delete import
+import-intro = Memora copies the pictures into your library folder and organizes them by date and album. Your original files are not changed.
 import-folder = Import folders…
 import-files = Import files…
 import-file-filter = Pictures
@@ -137,16 +220,58 @@ import-failure-unsupportedFormat = Not a supported picture format
 import-failure-copyFailed = Could not be copied to the library
 import-failure-copyMismatch = The copy didn't match the original
 import-failure-database = Could not be saved in the library
-import-organize = Albums and events
+import-organize = Albums
+import-phases = Import steps
+import-phase-versions = Versions
+import-phase-organize = Albums
+import-phase-dates = Dates
+import-phase-suggest = Faces
+import-phase-tag = Review
+import-phase-people = People
+import-phase-recap = Recap
+import-versions-title = Versions and versos
+import-versions-body = Link a verso or other versions from this import. Empty versos are fine — continue when you are ready.
+import-versions-show-all = Show all pictures
+import-versions-none-suggested = No version suggestions left. Turn on Show all pictures to link versos or versions by hand.
+import-versions-empty = No pictures left in this import to link.
+import-versions-add-verso = Link a verso
+import-versions-add-version = Add a version
+import-versions-pick-verso = Choose a verso
+import-versions-pick-version = Choose a version
+import-versions-picker-empty = No pictures left to link.
+import-versions-picker-original = Original
+import-versions-picker-current = Current picture
+import-versions-suffix = File suffix
+import-versions-suffix-hint = Optional custom name (e.g. HD)
+import-versions-suffix-edit = Edit file suffix
+import-versions-suffix-save = Save suffix
+import-versions-suffix-clear = Leave empty to use the version type name.
+import-versions-link = Link
+import-versions-recommend = Suggested match
+import-versions-dismiss-suggest = Dismiss suggestion
+import-versions-unlink = Unlink version
+import-versions-unlink-yes = Unlink
+import-versions-unlink-body = Unlink the { $kind } version so it becomes its own picture again?
 import-role-root = Folder you imported
 import-role-sub = Subfolder
 import-as-album = Album
-import-as-event = Event
+import-as-event = Event (optional)
 import-name = Name
 import-date-year = Year
 import-date-month = Month
 import-date-day = Day
 import-date-suggested = Suggested date: { $date }
+import-album-date-mode = Album dates
+import-album-date-manual = Set start date
+import-album-date-from-pictures = From first and last picture
+import-album-date-unknown = Unknown
+import-album-start-year = Start year
+import-album-start-month = Start month
+import-album-start-day = Start day
+import-album-review = Album { $index } of { $total }: { $name }
+import-album-prev = Previous album
+import-album-next = Next album
+import-album-untitled = Album
 import-target-new = Create new
 import-target-existing = Add to an existing one
 import-album-target = Album
@@ -155,9 +280,28 @@ import-link-event = Link this album to the main event
 import-link-waiting = Create the main folder's event first to link this album to it.
 import-validate = Create
 import-skip = Skip
-import-loose = Not in an album or event
-import-loose-empty = Every picture from this import is in an album or a named event.
+import-loose = Not in an album
+import-loose-empty = Every picture from this import is in an album.
 import-continue = Continue
+import-album-new = New album
+import-album-existing = Add to an existing album
+import-album-remove = Remove from album
+import-album-adding = Adding pictures to this album
+import-album-parent = Parent album
+import-album-no-parent = No parent
+import-album-move = Move
+import-album-location-set = A location is set for this album.
+import-dates = Dates
+import-dates-match = The picture dates match the folder date.
+import-dates-differ = The picture dates do not match the folder date.
+import-dates-folder = Folder: { $date }
+import-dates-pictures = Pictures: { $date }
+import-dates-existing = Pictures are added to this album. Its dates stay as they are.
+import-dates-start = Start
+import-dates-end = End
+import-dates-start-time = Start time
+import-dates-end-time = End time
+import-album-date-force = Set start and end
 import-back = Back
 back = Back
 unsaved-title = Save changes?
@@ -166,6 +310,7 @@ unsaved-save = Save
 unsaved-discard = Leave without saving
 size-preview = Preview size
 size-pictures = Picture size
+size-faces = Face size
 import-tag = Suggested names
 import-people = People in these files
 import-people-hint = These names were already in the pictures. Add each one, or join them to someone you already have. Where a name differs, choose which value to keep.
@@ -186,13 +331,25 @@ import-people-save = Save this person
 import-people-skip = Skip
 import-people-capitalize = Capitalize the first letter
 import-tag-title = Tag the people in these pictures
-import-tag-hint = Confirm or reject a suggestion. Anyone missed can be tagged on the next page.
+import-tag-hint = Suggestions are grouped by person. Unselect a face that is wrong, then confirm or reject the ones still selected. Anyone missed can be tagged on the next page.
+import-tag-confirm-batch = Confirm batch
+import-tag-select = Include this face
+import-tag-unselect = Leave this face out
+import-tag-group-count = { $count ->
+    [one] 1 suggestion
+   *[other] { $count } suggestions
+}
 import-tag-manual = Tag someone yourself
 import-tag-manual-hint = Open a picture and tag the people in it.
 import-tag-back = Back to albums and events
 import-tag-done = Done
 import-tag-empty = No suggested names yet.
-import-tag-scanning = Looking for faces…
+import-tag-none = Nothing to confirm
+import-tag-match = Match known faces
+import-section-expand = Show this section
+import-section-collapse = Hide this section
+import-untagged = Untagged faces
+import-untagged-hint = Similar faces are grouped. Confirm the suggested match, tag the group yourself, or continue without tagging everyone.
 import-recap-title = Recap
 import-recap-pictures = { $count ->
     [one] 1 picture in this import
@@ -305,6 +462,12 @@ rescan-failed = { $count ->
 }
 home-changes = Pictures in the library folder were changed outside Memora ({ $changed } changed, { $added } new, { $missing } missing).
 home-changes-rescan = Update now
+home-reorganize = { $count ->
+    [one] 1 picture is not in the expected album folder.
+   *[other] { $count } pictures are not in the expected album folders.
+}
+home-reorganize-apply = Reorganize
+home-reorganize-deny = Keep as is
 
 ## Viewer and versions
 
@@ -321,13 +484,20 @@ viewer-mode-toggle = Toggle
 viewer-zoom-linked = Zoom linked
 viewer-zoom-independent = Zoom independent
 viewer-magnifier = Magnifier
+viewer-rotate-cw = Rotate right
+viewer-rotate-ccw = Rotate left
 viewer-details = Details
 viewer-people = People
+viewer-people-resize = Resize people panel
 viewer-align = Align versions
 viewer-align-adjust = Adjust alignment
-viewer-align-hint = Drag to move this version. Scroll to scale it.
-viewer-align-save = Save alignment
-viewer-align-reset = Reset
+viewer-align-points = Alignment points
+viewer-align-point = Point { $n }
+viewer-align-set-point = Set point
+viewer-align-edit-point = Edit
+viewer-align-original-point = On the original
+viewer-align-verso = A verso is not aligned.
+viewer-align-pick = Click the picture to set this point. Drag to move, and use the wheel to zoom.
 viewer-people-empty = No one is tagged in this picture yet.
 viewer-people-rescan = Find faces again
 viewer-people-detect = Detection sensitivity
@@ -341,6 +511,7 @@ version-kind-colorized = Colorized
 version-kind-upscaled = Upscaled
 version-kind-cropped = Cropped
 version-kind-edited = Edited
+version-kind-verso = Verso
 version-kind-other = Other
 version-primary = Shown in the gallery
 version-make-primary = Show in gallery
@@ -363,6 +534,11 @@ near-name = File suffix
 near-name-placeholder = HD
 near-link = Link as version
 near-dismiss = Keep separate
+near-reject-all = Reject all
+near-reject-all-title = Reject all suggestions?
+near-reject-all-body = These pictures stay separate. You can still link versions later.
+near-show-all = Show all ({ $count })
+near-show-fewer = Show fewer
 error-cannot-remove-original = The original version stays in the library.
 error-picture-has-several-versions = This picture already has several versions, so it can't be linked as one version of another picture.
 error-image-already-in-library = This picture is already in the library.
@@ -373,6 +549,10 @@ error-person-not-found = That person is no longer in the library.
 error-face-not-found = That face is no longer in the picture.
 error-invalid-person-name = Enter a name of at most 80 characters.
 error-invalid-face-box = Draw the box inside the picture.
+error-version-not-aligned = Align this version with the original before drawing a face on it.
+error-invalid-alignment-point = Place the alignment point inside the picture.
+error-alignment-points-too-close = Choose two alignment points that are farther apart.
+error-verso-not-aligned = A verso is not aligned with the original.
 people-empty = No one is in the library yet. Named faces show up here.
 people-review = Suggestions
 people-review-empty = No suggestions to check.
@@ -384,13 +564,39 @@ people-pictures = { $count ->
     [one] { $count } picture
    *[other] { $count } pictures
 }
+people-album-share = { $tagged } / { $total }
+people-album-all = Show every picture in this album
+people-day-all = Show every picture from this day
+people-album-profile = Back to the profile
+people-album-open = Open album { $name }
 people-new = New person
+people-search = Search people
+people-search-clear = Clear search
+people-search-empty = No one matches that search.
+people-show-deceased = Show deceased
+people-show-deceased-tip = When off, people with a death date or place stay hidden. Searching always shows them.
+people-group-mode = People list grouping
+people-group-letter = Group by first letter
+people-group-saved = Group by saved groups
+people-group-none = No grouping
+people-section-favorites = Favorites
+people-section-family = Family
+people-section-ungrouped = Ungrouped
+people-pin = Pin to Favorites
+people-unpin = Remove from Favorites
+people-me-badge = Me
 people-back = All people
 people-close = Close
 people-tab-gallery = Gallery
+people-unorganized = Unorganized
+people-albums-empty = No pictures of this person yet.
 people-tab-information = Information
 people-tab-tree = Genealogy tree
 viewer-people-untagged = Not tagged yet
+collection-face-count = { $count ->
+    [one] 1 face
+   *[other] { $count } faces
+}
 people-tab-people = People
 people-together-empty = Not in any pictures with someone else yet.
 people-save = Save
@@ -475,6 +681,36 @@ settings-faces-margin-range = 1–3. Default 1.6.
 settings-faces-detect = Smallest face score to keep
 settings-faces-detect-hint = Lower finds more faces.
 settings-faces-detect-range = 0.3–0.95. Default 0.8.
+settings-faces-import-match = Tags on Import Faces before matching again
+settings-faces-import-match-tip = After suggested names are gone, naming this many leftover faces matches unnamed faces against people already tagged. You can also start that match from the Faces step.
+settings-faces-import-match-range = 1–999. Default 25.
+settings-faces-age-years = Show the age in years only after
+settings-faces-age-years-tip = Older than this many years, a face on a picture shows only the years.
+settings-faces-age-years-range = 0–20. Default 5.
+settings-faces-age-months = Show years and months after
+settings-faces-age-months-tip = Older than this many months, and not yet past the years setting, a face shows years and months. A younger face shows weeks and days.
+settings-faces-age-months-range = 0–60. Default 1.
+picture-age-years =
+    { $years ->
+        [one] { $years } year
+       *[other] { $years } years
+    }
+picture-age-months =
+    { $months ->
+        [one] { $months } month
+       *[other] { $months } months
+    }
+picture-age-weeks =
+    { $weeks ->
+        [one] { $weeks } week
+       *[other] { $weeks } weeks
+    }
+picture-age-days =
+    { $days ->
+        [one] { $days } day
+       *[other] { $days } days
+    }
+picture-age-weeks-days = { $weeks }, { $days }
 settings-reset = Reset
 settings-open-tab-tip = The first tab shown when an album or an event opens.
 settings-profile-tab-tip = The first tab shown when a person's profile opens.
@@ -548,18 +784,45 @@ search-decade = { $year }s
 search-status-untaggedFaces = Untagged faces
 search-status-noLocation = No location
 search-status-noDate = No date
-timeline-zoom-decade = Decades
-timeline-zoom-year = Years
-timeline-zoom-month = Months
-timeline-zoom-day = Days
 timeline-year = Year
 timeline-month = Month
 timeline-clear-range = Clear dates
 timeline-undated = Undated ({ $count })
 timeline-undated-hint = Drag a picture onto a date to set it.
 timeline-person = Person
+timeline-album-start = Album start
+timeline-album-end = Album end
+timeline-event-start = Event start
+timeline-event-end = Event end
+timeline-born = Born
+timeline-died = Died
+timeline-today = Today
+timeline-range-start = Start
+timeline-range-end = End
+timeline-bound = { $label } - { $date }
+timeline-show-all = Show all pictures
+timeline-lifespan = Full lifespan
+timeline-lifespan-tip = Show the timeline from birth to death, or to today. Off shows the first picture through the last.
 album-name = Album name
 album-create = Create album
+album-search = Search albums
+album-search-clear = Clear search
+album-search-empty = No albums match that search.
+album-group-mode = Albums list grouping
+album-group-year = Group by year and month
+album-group-none = No grouping
+album-child-name = Child album name
+album-child-create = Create child album
+album-children = { $count ->
+    [one] 1 nested album
+   *[other] { $count } nested albums
+}
+album-date-mode = Album dates
+album-dates-from-album = This date is the album start date.
+album-not-on-timeline = Not on timeline
+album-not-on-timeline-tip = This album is left off timelines. Its pictures still appear there.
+album-date-start = Start
+album-date-end = End
 album-empty = No albums yet.
 album-rename = Rename
 album-delete = Delete album
@@ -574,15 +837,49 @@ event-settings = Event settings
 collection-description = Description
 collection-select = Select pictures
 collection-selected = { $count } selected
+gallery-select-group = Select all in this group
+gallery-deselect-group = Clear selection in this group
+bulk-date-action = Set date…
+bulk-date-title = Edit dates
+bulk-date-count = { $count ->
+    [one] { $count } picture selected
+   *[other] { $count } pictures selected
+}
+bulk-date-set = Set the same date on all
+bulk-date-clear = Clear date and time (unknown)
+bulk-date-clear-tip = Pictures move to Undated when they have no other date to follow.
+bulk-date-time = Time of day
+bulk-date-time-keep = Keep each picture's existing time
+bulk-date-time-clear = Clear time on all
+bulk-date-apply = Continue
+bulk-date-confirm-set-title = Confirm date change
+bulk-date-confirm-set-body = Set this date on { $count ->
+    [one] { $count } picture?
+   *[other] { $count } pictures?
+}
+bulk-date-confirm-set = Set date
+bulk-date-confirm-clear-title = Confirm clear dates
+bulk-date-confirm-clear-body = Clear the date and time on { $count ->
+    [one] { $count } picture?
+   *[other] { $count } pictures?
+}
+bulk-date-confirm-clear = Clear dates
 collection-cover = Use as cover
+collection-cover-edit = Change cover
+collection-cover-pick = Choose a cover
+collection-cover-empty = No pictures to choose from.
 collection-cover-latest = Use the latest picture
 collection-remove-event = Remove from event
 collection-delete = Delete from library
 collection-move = Move to event
 collection-move-choose = Choose an event
-collection-add = Add to album
 collection-add-choose = Choose an album
 collection-new-album = New album name
+album-move = Move to album
+album-move-existing = Move to an existing album
+album-move-new = Create a new album
+album-move-sub = Create a subalbum
+album-move-parent = Parent album
 collection-people-empty = No one is tagged in these pictures.
 collection-person-tags = { $count ->
     [one] { $count } time
@@ -645,6 +942,7 @@ home-featured = Featured people
 home-recent-people = Newly tagged people
 home-recent-versions = New versions
 error-invalid-name = Enter a name of at most 80 characters.
+error-album-folder-reserved = That album name is reserved at the library root. Choose another name.
 error-import-choice = That import choice is no longer available.
 
 ## Genealogy
@@ -907,3 +1205,4 @@ settings-me-clear = Clear who I am
 error-relationship-cycle = That would make someone their own ancestor.
 error-relationship-exists = That relationship is already recorded.
 error-relationship-invalid = Those people cannot be linked that way.
+error-reorganize-blocked = Library folders cannot be updated right now ({ $message }).

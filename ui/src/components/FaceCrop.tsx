@@ -1,7 +1,11 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { api, type FaceView, type VersionInfo } from "../api";
+import { boxOnVersion, facesOnVersion } from "../alignment";
 import { faceWindow } from "../faceWindow";
+import { useT } from "../i18n";
+import { pictureAgeLabel, picturePersonLabel } from "../personLabel";
 import { thumbnailUrl } from "../thumbnails";
 
 const PREVIEW_EVENT = "memora-dismiss-preview";
@@ -17,6 +21,28 @@ function useDismissPreview(setAnchor: (value: DOMRect | null) => void): void {
     window.addEventListener(PREVIEW_EVENT, close);
     return () => window.removeEventListener(PREVIEW_EVENT, close);
   }, [setAnchor]);
+}
+
+/** Crop coordinates for the thumbnail that shows the favorite, or the original when it is not aligned. */
+export function cropThumb(face: {
+  pictureId: string;
+  cropThumbId?: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  cropX?: number;
+  cropY?: number;
+  cropWidth?: number;
+  cropHeight?: number;
+}): { pictureId: string; x: number; y: number; width: number; height: number } {
+  return {
+    pictureId: face.cropThumbId || face.pictureId,
+    x: face.cropX ?? face.x,
+    y: face.cropY ?? face.y,
+    width: face.cropWidth ?? face.width,
+    height: face.cropHeight ?? face.height,
+  };
 }
 
 /** Shows the face by cropping the picture's thumbnail. The picture file is not changed. */
@@ -63,15 +89,12 @@ export function FaceCrop({
     >
       {preview && anchor && preview !== "crop" && (
         <FacePreview
-          pictureId={pictureId}
+          thumbId={pictureId}
+          fallbackId={pictureId}
           thumbnailsDir={thumbnailsDir}
-          x={x}
-          y={y}
-          width={width}
-          height={height}
+          faces={[{ x, y, width, height, name: null, highlight: true }]}
+          showNames={false}
           anchor={anchor}
-          mark
-          names={[]}
         />
       )}
       {preview === "crop" && anchor && frame && (
@@ -108,94 +131,244 @@ export function FaceCrop({
   );
 }
 
-/** The whole picture, larger, with one face marked, while the pointer is over `children`. */
+export interface HoverFace {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  name: string | null;
+  age?: string | null;
+  highlight?: boolean;
+}
+
+/** The whole picture, larger, while the pointer is over `children`. */
 export function PictureHover({
   pictureId,
+  thumbId,
+  /** When the preferred thumb file is missing. Defaults to `pictureId`. */
+  fallbackId,
   thumbnailsDir,
   x,
   y,
   width,
   height,
+  versionId,
   mark = true,
-  names = [],
+  showNames = false,
+  /** When set, used instead of a single mark box (e.g. after loading faces). */
+  faces,
   children,
 }: {
   pictureId: string;
+  /** Thumbnail file id (picture id or original version id). Defaults to pictureId. */
+  thumbId?: string;
+  fallbackId?: string;
   thumbnailsDir: string;
   x: number;
   y: number;
   width: number;
   height: number;
-  /** Draw the face box. Album and event galleries leave this off. */
+  /** Version the mark box was stored on. Defaults to the original. */
+  versionId?: string;
+  /** Draw the highlight face box (profile galleries). */
   mark?: boolean;
-  /** Confirmed names drawn under the picture when the names toggle is on. */
-  names?: string[];
+  /** Load tagged faces and put names under each (boxes only when highlighted). */
+  showNames?: boolean;
+  faces?: HoverFace[];
   children: ReactNode;
 }) {
+  const t = useT();
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [loaded, setLoaded] = useState<HoverFace[] | null>(null);
+  const [versions, setVersions] = useState<VersionInfo[] | null>(null);
   useDismissPreview(setAnchor);
+  const previewThumb = thumbId || pictureId;
+  const previewFallback = fallbackId || pictureId;
+
+  useEffect(() => {
+    if (!anchor || (!showNames && !mark)) return;
+    let cancelled = false;
+    void Promise.all([
+      api.getPictureDetails(pictureId),
+      showNames ? api.pictureFaces(pictureId) : Promise.resolve([] as FaceView[]),
+    ])
+      .then(([details, list]) => {
+        if (cancelled) return;
+        setVersions(details.versions);
+        const target = previewVersion(details.versions, pictureId, previewThumb);
+        if (!showNames || !target) {
+          setLoaded([]);
+          return;
+        }
+        setLoaded(
+          facesOnVersion(list, details.versions, target)
+            .filter((face) => face.status === "confirmed" && face.personId && face.personName)
+            .map((face) => ({
+              x: face.x,
+              y: face.y,
+              width: face.width,
+              height: face.height,
+              name: picturePersonLabel(face),
+              age: pictureAgeLabel(face.pictureAge, t),
+              highlight: false,
+            })),
+        );
+      })
+      .catch((error: unknown) => console.error("[faces]", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [anchor, showNames, mark, pictureId, previewThumb, t]);
+
+  const target = versions ? previewVersion(versions, pictureId, previewThumb) : null;
+  const placedMark =
+    mark && width > 0 && height > 0 && versions && target
+      ? boxOnVersion(
+          {
+            versionId:
+              versionId ?? versions.find((version) => version.kind === "original")?.id ?? "",
+            x,
+            y,
+            width,
+            height,
+          },
+          versions,
+          target,
+        )
+      : null;
+  const markFace: HoverFace | null = placedMark
+    ? { ...placedMark, name: null, highlight: true }
+    : null;
+
+  let previewFaces: HoverFace[] = [];
+  if (faces && faces.length > 0) {
+    previewFaces = faces;
+  } else if (showNames && loaded) {
+    previewFaces = loaded;
+    if (markFace) {
+      const already = previewFaces.some(
+        (face) => Math.abs(face.x - markFace.x) < 0.02 && Math.abs(face.y - markFace.y) < 0.02,
+      );
+      if (!already) previewFaces = [...previewFaces, markFace];
+      else {
+        previewFaces = previewFaces.map((face) =>
+          Math.abs(face.x - markFace.x) < 0.02 && Math.abs(face.y - markFace.y) < 0.02
+            ? { ...face, highlight: true }
+            : face,
+        );
+      }
+    }
+  } else if (markFace) {
+    previewFaces = [markFace];
+  }
+
   return (
     <span
       className="picture-hover"
       onMouseEnter={(event) => setAnchor(event.currentTarget.getBoundingClientRect())}
-      onMouseLeave={() => setAnchor(null)}
+      onMouseLeave={() => {
+        setAnchor(null);
+        setLoaded(null);
+        setVersions(null);
+      }}
     >
       {children}
       {anchor && (
         <FacePreview
-          pictureId={pictureId}
+          thumbId={previewThumb}
+          fallbackId={previewFallback}
           thumbnailsDir={thumbnailsDir}
-          x={x}
-          y={y}
-          width={width}
-          height={height}
+          faces={previewFaces}
+          showNames={showNames}
           anchor={anchor}
-          mark={mark}
-          names={names}
         />
       )}
     </span>
   );
 }
 
+/** Version whose thumbnail is on screen. The picture id means the favorite. */
+function previewVersion(
+  versions: VersionInfo[],
+  pictureId: string,
+  thumbId: string,
+): VersionInfo | null {
+  if (thumbId !== pictureId) {
+    return versions.find((version) => version.id === thumbId) ?? null;
+  }
+  return (
+    versions.find((version) => version.isPrimary) ??
+    versions.find((version) => version.kind === "original") ??
+    versions[0] ??
+    null
+  );
+}
+
 function FacePreview({
-  pictureId,
+  thumbId,
+  fallbackId,
   thumbnailsDir,
-  x,
-  y,
-  width,
-  height,
+  faces,
+  showNames,
   anchor,
-  mark,
-  names,
 }: {
-  pictureId: string;
+  thumbId: string;
+  /** Used when the preferred version thumb file is missing (common for older libraries). */
+  fallbackId: string;
   thumbnailsDir: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
+  faces: HoverFace[];
+  showNames: boolean;
   anchor: DOMRect;
-  mark: boolean;
-  names: string[];
 }) {
+  const [failedThumb, setFailedThumb] = useState<string | null>(null);
+  const srcId = failedThumb === thumbId ? fallbackId : thumbId;
+
   return createPortal(
     <div className="face-preview" style={previewStyle(anchor)}>
       <div className="face-preview-frame">
-        <img src={thumbnailUrl(thumbnailsDir, pictureId)} alt="" draggable={false} />
-        {mark && width > 0 && height > 0 && (
-          <span
-            className="face-preview-box"
-            style={{
-              left: `${x * 100}%`,
-              top: `${y * 100}%`,
-              width: `${width * 100}%`,
-              height: `${height * 100}%`,
-            }}
-          />
-        )}
+        <img
+          src={thumbnailUrl(thumbnailsDir, srcId)}
+          alt=""
+          draggable={false}
+          onError={() => {
+            if (srcId !== fallbackId) setFailedThumb(thumbId);
+          }}
+        />
+        {faces.map((face, index) => {
+          if (face.width <= 0 || face.height <= 0) return null;
+          const left = face.x * 100;
+          const top = face.y * 100;
+          const boxWidth = face.width * 100;
+          const boxHeight = face.height * 100;
+          return (
+            <span key={index} className="face-preview-layer">
+              {face.highlight && (
+                <span
+                  className="face-preview-box highlight"
+                  style={{
+                    left: `${left}%`,
+                    top: `${top}%`,
+                    width: `${boxWidth}%`,
+                    height: `${boxHeight}%`,
+                  }}
+                />
+              )}
+              {showNames && face.name && (
+                <span
+                  className="face-preview-label"
+                  style={{
+                    left: `${left + boxWidth / 2}%`,
+                    top: `${top + boxHeight}%`,
+                  }}
+                >
+                  <span className="face-preview-name">{face.name}</span>
+                  {face.age && <span className="face-label-age">{face.age}</span>}
+                </span>
+              )}
+            </span>
+          );
+        })}
       </div>
-      {names.length > 0 && <p className="face-preview-names">{names.join(", ")}</p>}
     </div>,
     document.body,
   );

@@ -118,6 +118,138 @@ impl PartialDate {
     }
 }
 
+/// Completed years from `birth` to `at`. A month or day is used only when both dates have it.
+pub fn completed_age(birth: PartialDate, at: PartialDate) -> Option<u32> {
+    let mut age = at.year() - birth.year();
+    if let (Some(birth_month), Some(at_month)) = (birth.month_value(), at.month_value()) {
+        if at_month < birth_month {
+            age -= 1;
+        } else if at_month == birth_month
+            && let (Some(birth_day), Some(at_day)) = (birth.day_value(), at.day_value())
+            && at_day < birth_day
+        {
+            age -= 1;
+        }
+    }
+    if !(0..=130).contains(&age) {
+        return None;
+    }
+    u32::try_from(age).ok()
+}
+
+/// How a picture label writes someone's age.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PictureAge {
+    Years { years: u32 },
+    YearsMonths { years: u32, months: u32 },
+    WeeksDays { weeks: u32, days: u32 },
+}
+
+/// Age on `at`, in the units the picture label should use.
+///
+/// Older than `years_only_after` completed years uses years alone. Older than
+/// `months_after` completed months uses years and months. A younger age uses
+/// weeks and days, which needs both dates to the day.
+pub fn picture_age(
+    birth: PartialDate,
+    at: PartialDate,
+    years_only_after: u32,
+    months_after: u32,
+) -> Option<PictureAge> {
+    let years = completed_age(birth, at)?;
+    if years > years_only_after {
+        return Some(PictureAge::Years { years });
+    }
+    if let Some(months) = completed_months(birth, at)
+        && months > months_after
+    {
+        return Some(PictureAge::YearsMonths {
+            years: months / 12,
+            months: months % 12,
+        });
+    }
+    if let Some(days) = completed_days(birth, at) {
+        return Some(PictureAge::WeeksDays {
+            weeks: days / 7,
+            days: days % 7,
+        });
+    }
+    if let Some(months) = completed_months(birth, at) {
+        return Some(PictureAge::YearsMonths {
+            years: months / 12,
+            months: months % 12,
+        });
+    }
+    Some(PictureAge::Years { years })
+}
+
+fn completed_months(birth: PartialDate, at: PartialDate) -> Option<u32> {
+    let birth_month = birth.month_value()?;
+    let at_month = at.month_value()?;
+    let mut months = (at.year() - birth.year()) * 12 + i32::from(at_month) - i32::from(birth_month);
+    if let (Some(birth_day), Some(at_day)) = (birth.day_value(), at.day_value())
+        && at_day < birth_day
+    {
+        months -= 1;
+    }
+    if !(0..=130 * 12).contains(&months) {
+        return None;
+    }
+    u32::try_from(months).ok()
+}
+
+fn completed_days(birth: PartialDate, at: PartialDate) -> Option<u32> {
+    let (
+        PartialDate::Day {
+            year: birth_year,
+            month: birth_month,
+            day: birth_day,
+        },
+        PartialDate::Day {
+            year: at_year,
+            month: at_month,
+            day: at_day,
+        },
+    ) = (birth, at)
+    else {
+        return None;
+    };
+    let days = days_from_civil(at_year, at_month, at_day)
+        - days_from_civil(birth_year, birth_month, birth_day);
+    if !(0..=130 * 366).contains(&days) {
+        return None;
+    }
+    u32::try_from(days).ok()
+}
+
+/// Days since 1970-01-01. Works for the years a person can have.
+fn days_from_civil(year: i32, month: u8, day: u8) -> i32 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = (year - era * 400) as u32;
+    let month_prime = if month > 2 { month - 3 } else { month + 9 };
+    let day_of_year = (153 * u32::from(month_prime) + 2) / 5 + u32::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era as i32 - 719_468
+}
+
+/// Finds a date token inside a file or folder name (`1950s`, `1950-02`, `2023-11-15`, …).
+pub fn parse_date_in_name(text: &str) -> Option<PartialDate> {
+    let stem = text.rsplit_once('.').map(|(s, _)| s).unwrap_or(text);
+    let chars: Vec<char> = stem.chars().collect();
+    for start in 0..chars.len() {
+        if !chars[start].is_ascii_digit() {
+            continue;
+        }
+        let slice: String = chars[start..].iter().collect();
+        if let Some((date, _)) = parse_date_prefix(&slice) {
+            return Some(date);
+        }
+    }
+    None
+}
+
 /// Parses a date at the start of `text` (`YYYY-MM-DD`, `YYYY-MM`, `YYYY`, `YYYYs`).
 /// Returns the date and the rest of the text with leading separators removed.
 pub fn parse_date_prefix(text: &str) -> Option<(PartialDate, &str)> {
@@ -150,6 +282,114 @@ pub fn parse_date_prefix(text: &str) -> Option<(PartialDate, &str)> {
         return None;
     }
     PartialDate::month(year, month).map(|d| (d, trim_separators(after_month)))
+}
+
+/// Dates and the leftover name read from a folder such as `2021-11-15 - 2021-11-16 Anniv`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderDates {
+    pub start: Option<PartialDate>,
+    pub end: Option<PartialDate>,
+    pub name: String,
+}
+
+/// Reads a start date, an optional end date, and the remaining album name from a folder name.
+pub fn parse_folder_dates(folder_name: &str) -> FolderDates {
+    let Some((start, rest)) = parse_date_prefix(folder_name) else {
+        return FolderDates {
+            start: None,
+            end: None,
+            name: folder_name.to_owned(),
+        };
+    };
+    if let Some((end, after_end)) = parse_date_prefix(rest) {
+        let name = if after_end.is_empty() {
+            folder_name.to_owned()
+        } else {
+            after_end.to_owned()
+        };
+        return FolderDates {
+            start: Some(start),
+            end: Some(end),
+            name,
+        };
+    }
+    let name = if rest.is_empty() {
+        folder_name.to_owned()
+    } else {
+        rest.to_owned()
+    };
+    FolderDates {
+        start: Some(start),
+        end: None,
+        name,
+    }
+}
+
+/// True when every dated picture overlaps the folder start, or the folder start–end range.
+/// Undated pictures are ignored. No dated pictures means the dates do not correspond.
+pub fn pictures_match_folder_dates(
+    folder_start: Option<PartialDate>,
+    folder_end: Option<PartialDate>,
+    picture_dates: &[Option<PartialDate>],
+) -> bool {
+    let Some(start) = folder_start else {
+        return false;
+    };
+    let end = folder_end.unwrap_or(start);
+    let mut saw_date = false;
+    for date in picture_dates.iter().flatten() {
+        saw_date = true;
+        if !periods_overlap(*date, start, end) {
+            return false;
+        }
+    }
+    saw_date
+}
+
+fn periods_overlap(picture: PartialDate, start: PartialDate, end: PartialDate) -> bool {
+    let (picture_start, picture_end) = period_bounds(picture);
+    let (folder_start, _) = period_bounds(start);
+    let (_, folder_end) = period_bounds(end);
+    picture_start <= folder_end && picture_end >= folder_start
+}
+
+fn period_bounds(date: PartialDate) -> (i32, i32) {
+    match date {
+        PartialDate::Day { year, month, day } => {
+            let day = days_from_civil(year, month, day);
+            (day, day)
+        }
+        PartialDate::Month { year, month } => (
+            days_from_civil(year, month, 1),
+            days_from_civil(year, month, last_day(year, month)),
+        ),
+        PartialDate::Year { year } => (days_from_civil(year, 1, 1), days_from_civil(year, 12, 31)),
+        PartialDate::Decade { decade } => (
+            days_from_civil(decade, 1, 1),
+            days_from_civil(decade + 9, 12, 31),
+        ),
+    }
+}
+
+fn last_day(year: i32, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => 1,
+    }
+}
+
+impl TimeOfDay {
+    /// `HH:MM:SS`.
+    pub fn format(self) -> String {
+        format!("{:02}:{:02}:{:02}", self.hour, self.minute, self.second)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        parse_time(text)
+    }
 }
 
 /// Parses an XMP/ISO date: `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, optionally followed by `Thh:mm[:ss]...`.
@@ -269,7 +509,65 @@ mod tests {
     }
 
     #[test]
+    fn folder_names_can_hold_a_date_range() {
+        let parsed = parse_folder_dates("2021-11-15 - 2021-11-16 Anniv Anthony");
+        assert_eq!(parsed.start, Some(day(2021, 11, 15)));
+        assert_eq!(parsed.end, Some(day(2021, 11, 16)));
+        assert_eq!(parsed.name, "Anniv Anthony");
+        let single = parse_folder_dates("2023-11 Tony's Birthday");
+        assert_eq!(
+            single.start,
+            Some(PartialDate::Month {
+                year: 2023,
+                month: 11
+            })
+        );
+        assert_eq!(single.end, None);
+        assert_eq!(single.name, "Tony's Birthday");
+    }
+
+    #[test]
+    fn picture_dates_correspond_when_they_stay_inside_the_folder_dates() {
+        let start = day(2021, 11, 15);
+        let end = day(2021, 11, 16);
+        assert!(pictures_match_folder_dates(
+            Some(start),
+            Some(end),
+            &[Some(day(2021, 11, 15)), Some(day(2021, 11, 16)), None]
+        ));
+        assert!(!pictures_match_folder_dates(
+            Some(start),
+            Some(end),
+            &[Some(day(2021, 11, 17))]
+        ));
+        assert!(!pictures_match_folder_dates(
+            Some(start),
+            Some(end),
+            &[None]
+        ));
+        assert!(pictures_match_folder_dates(
+            Some(PartialDate::Month {
+                year: 2021,
+                month: 11
+            }),
+            None,
+            &[Some(day(2021, 11, 2))]
+        ));
+    }
+
+    #[test]
     fn rejects_non_dates() {
+        assert_eq!(
+            parse_date_in_name("scan_1950-02_back.jpg"),
+            Some(PartialDate::Month {
+                year: 1950,
+                month: 2
+            })
+        );
+        assert_eq!(
+            parse_date_in_name("IMG_1950s_001.jpg"),
+            Some(PartialDate::Decade { decade: 1950 })
+        );
         assert_eq!(parse_date_prefix("DCIM"), None);
         assert_eq!(parse_date_prefix("20231115"), None);
         assert_eq!(parse_date_prefix("2023-13-01 x"), None);
@@ -349,6 +647,58 @@ mod tests {
             second: 0,
         };
         assert_eq!(day(2023, 8, 3).sort_key(Some(time)), "2023-08-03T09:05:00");
+    }
+
+    #[test]
+    fn age_uses_the_month_and_day_when_both_dates_have_them() {
+        let birth = day(1980, 6, 15);
+        assert_eq!(completed_age(birth, day(1990, 6, 14)), Some(9));
+        assert_eq!(completed_age(birth, day(1990, 6, 15)), Some(10));
+        assert_eq!(
+            completed_age(PartialDate::Year { year: 1980 }, day(1990, 1, 1)),
+            Some(10)
+        );
+        assert_eq!(completed_age(birth, day(1979, 1, 1)), None);
+    }
+
+    #[test]
+    fn picture_age_uses_finer_units_for_younger_people() {
+        let birth = day(2020, 1, 1);
+        assert_eq!(
+            picture_age(birth, day(2032, 1, 1), 5, 1),
+            Some(PictureAge::Years { years: 12 })
+        );
+        assert_eq!(
+            picture_age(birth, day(2025, 1, 1), 5, 1),
+            Some(PictureAge::YearsMonths {
+                years: 5,
+                months: 0
+            })
+        );
+        assert_eq!(
+            picture_age(birth, day(2022, 5, 1), 5, 1),
+            Some(PictureAge::YearsMonths {
+                years: 2,
+                months: 4
+            })
+        );
+        assert_eq!(
+            picture_age(birth, day(2020, 2, 1), 5, 1),
+            Some(PictureAge::WeeksDays { weeks: 4, days: 3 })
+        );
+        assert_eq!(
+            picture_age(birth, day(2020, 1, 12), 5, 1),
+            Some(PictureAge::WeeksDays { weeks: 1, days: 4 })
+        );
+        assert_eq!(
+            picture_age(
+                PartialDate::Year { year: 2020 },
+                PartialDate::Year { year: 2022 },
+                5,
+                1
+            ),
+            Some(PictureAge::Years { years: 2 })
+        );
     }
 
     #[test]

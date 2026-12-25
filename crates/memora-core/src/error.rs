@@ -89,6 +89,18 @@ pub enum CoreError {
     #[error("that face box is outside the picture")]
     InvalidFaceBox,
 
+    #[error("align this version with the original before drawing a face on it")]
+    VersionNotAligned,
+
+    #[error("that alignment point is outside the picture")]
+    InvalidAlignmentPoint,
+
+    #[error("the two alignment points are too close together")]
+    AlignmentPointsTooClose,
+
+    #[error("a verso is not aligned with the original")]
+    VersoNotAligned,
+
     #[error("that point cannot be saved as a location")]
     InvalidLocation,
 
@@ -101,6 +113,9 @@ pub enum CoreError {
     #[error("invalid name")]
     InvalidName,
 
+    #[error("that album name cannot be a folder at the library root")]
+    AlbumFolderReserved,
+
     #[error("that import choice is not valid")]
     ImportChoice,
 
@@ -112,6 +127,9 @@ pub enum CoreError {
 
     #[error("those people cannot be linked that way")]
     RelationshipInvalid,
+
+    #[error("library reorganize cannot run: {0}")]
+    ReorganizeBlocked(String),
 }
 
 impl CoreError {

@@ -13,6 +13,19 @@ use crate::people::{self, FaceBox, PersonSummary};
 
 const SUGGESTION_LIMIT: usize = 8;
 
+/// Which pictures of an album to include (home `picture.album_id`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AlbumScope {
+    /// Open album and every descendant.
+    #[default]
+    All,
+    /// Only pictures whose home is the open album (no subalbum).
+    Direct,
+    /// Only pictures whose home is this child album.
+    Child,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PictureQuery {
@@ -26,11 +39,19 @@ pub struct PictureQuery {
     /// Description, keyword, or place text.
     pub text: Option<String>,
     pub album_id: Option<Uuid>,
+    /// With `album_id`: all / direct / one child. Ignored without an album.
+    pub album_scope: AlbumScope,
+    /// Required when `album_scope` is `Child`.
+    pub album_child_id: Option<Uuid>,
     pub event_id: Option<Uuid>,
     pub version_kind: Option<String>,
     pub untagged_faces: bool,
     pub no_location: bool,
     pub no_date: bool,
+    /// Pictures whose home album is empty.
+    pub no_album: bool,
+    /// Pictures dated on this exact day. Other precisions are left out.
+    pub day: Option<PartialDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -43,6 +64,20 @@ pub struct SearchHit {
     pub event_date: Option<PartialDate>,
     pub event_end: Option<PartialDate>,
     pub date: Option<PartialDate>,
+    /// Exact time of day when known (EXIF); used for chronological sort within a day.
+    pub time: Option<dates::TimeOfDay>,
+    /// Primary version path inside the library (for name sort and list view).
+    pub path: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// Primary (favorite) version id.
+    pub primary_version_id: Option<Uuid>,
+    /// Original version id (for gallery thumbs when not showing the favorite).
+    pub original_version_id: Option<Uuid>,
+    /// Verso version id when this picture has a verso.
+    pub verso_version_id: Option<Uuid>,
+    /// True when a version other than the original or a verso is missing an alignment point.
+    pub needs_alignment: bool,
     /// Confirmed people, so a timeline can draw one lane per person.
     pub people: Vec<Uuid>,
 }
@@ -92,7 +127,7 @@ pub struct HomeBoard {
 
 pub fn search(conn: &Connection, query: &PictureQuery) -> Result<Vec<SearchHit>> {
     let started = std::time::Instant::now();
-    let (sql, args) = statement(query);
+    let (sql, args) = statement(conn, query)?;
     let mut prepared = conn.prepare(&sql)?;
     let rows = prepared
         .query_map(params_from_iter(args.iter()), read_hit)?
@@ -208,21 +243,20 @@ pub fn home_board(conn: &Connection) -> Result<HomeBoard> {
         |row| row.get(0),
     )?;
     let mut versions = conn.prepare(
-        "SELECT p.id, p.has_thumbnail FROM version v
+        "SELECT p.id FROM version v
          JOIN picture p ON p.id = v.picture_id
          WHERE v.kind != 'original'
          ORDER BY v.created_at DESC LIMIT 12",
     )?;
-    let recent_versions = versions
-        .query_map([], |row| {
-            Ok(PictureThumb {
-                id: parse_id(row.get(0)?)?,
-                has_thumbnail: row.get::<_, i64>(1)? != 0,
-                width: None,
-                height: None,
-            })
-        })?
+    let recent_ids = versions
+        .query_map([], |row| row.get::<_, String>(0))?
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut recent_versions = Vec::new();
+    for id in recent_ids {
+        if let Some(thumb) = catalog::picture_thumb(conn, parse_id(id)?)? {
+            recent_versions.push(thumb);
+        }
+    }
     let featured = featured(conn, 8)?;
     let recently_tagged = recently_tagged(conn, 8)?;
     Ok(HomeBoard {
@@ -269,14 +303,39 @@ fn recently_tagged(conn: &Connection, limit: usize) -> Result<Vec<PersonSummary>
         .collect())
 }
 
-fn statement(query: &PictureQuery) -> (String, Vec<Value>) {
+fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Value>)> {
     let mut sql = String::from(
         "SELECT p.id, p.has_thumbnail, p.event_id, e.label,
                 p.date_precision, p.date_year, p.date_month, p.date_day,
                 e.date_precision, e.date_year, e.date_month, e.date_day,
                 e.end_precision, e.end_year, e.end_month, e.end_day,
                 (SELECT group_concat(DISTINCT f.person_id) FROM face f
-                  WHERE f.picture_id = p.id AND f.status = 'confirmed')
+                  WHERE f.picture_id = p.id AND f.status = 'confirmed'),
+                (SELECT v.path FROM version v WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1),
+                (SELECT v.width FROM version v WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1),
+                (SELECT v.height FROM version v WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1),
+                (SELECT v.id FROM version v WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1),
+                (SELECT v.id FROM version v WHERE v.picture_id = p.id AND v.kind = 'original' LIMIT 1),
+                p.taken_time,
+                (SELECT v.id FROM version v WHERE v.picture_id = p.id AND v.kind = 'verso' LIMIT 1),
+                EXISTS (
+                  SELECT 1 FROM version v
+                   WHERE v.picture_id = p.id
+                     AND v.kind != 'original'
+                     AND v.kind != 'verso'
+                ) AND (
+                  EXISTS (
+                    SELECT 1 FROM version o
+                     WHERE o.picture_id = p.id AND o.kind = 'original'
+                       AND (o.align_p1_x IS NULL OR o.align_p2_x IS NULL)
+                  ) OR EXISTS (
+                    SELECT 1 FROM version v
+                     WHERE v.picture_id = p.id
+                       AND v.kind != 'original'
+                       AND v.kind != 'verso'
+                       AND (v.align_p1_x IS NULL OR v.align_p2_x IS NULL)
+                  )
+                )
          FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1",
     );
     let mut args = Vec::new();
@@ -332,12 +391,7 @@ fn statement(query: &PictureQuery) -> (String, Vec<Value>) {
         }
     }
     if let Some(album) = query.album_id {
-        sql.push_str(
-            " AND (EXISTS (SELECT 1 FROM album_picture ap WHERE ap.album_id = ? AND ap.picture_id = p.id)
-               OR EXISTS (SELECT 1 FROM album_event ae WHERE ae.album_id = ? AND ae.event_id = p.event_id))",
-        );
-        args.push(Value::Text(album.to_string()));
-        args.push(Value::Text(album.to_string()));
+        push_album_filter(&mut sql, &mut args, conn, album, query)?;
     }
     if let Some(event) = query.event_id {
         sql.push_str(" AND p.event_id = ?");
@@ -360,8 +414,74 @@ fn statement(query: &PictureQuery) -> (String, Vec<Value>) {
     if query.no_date {
         sql.push_str(" AND p.date_year IS NULL AND e.date_year IS NULL");
     }
+    if query.no_album {
+        sql.push_str(" AND p.album_id IS NULL");
+    }
+    if let Some(PartialDate::Day { year, month, day }) = query.day {
+        sql.push_str(
+            " AND p.date_precision = 'day' AND p.date_year = ? AND p.date_month = ? AND p.date_day = ?",
+        );
+        args.push(Value::Integer(i64::from(year)));
+        args.push(Value::Integer(i64::from(month)));
+        args.push(Value::Integer(i64::from(day)));
+    }
     sql.push_str(" ORDER BY COALESCE(p.sort_key, e.sort_key) IS NULL, COALESCE(p.sort_key, e.sort_key) DESC, p.id");
-    (sql, args)
+    Ok((sql, args))
+}
+
+fn push_album_filter(
+    sql: &mut String,
+    args: &mut Vec<Value>,
+    conn: &Connection,
+    album: Uuid,
+    query: &PictureQuery,
+) -> Result<()> {
+    match query.album_scope {
+        AlbumScope::Direct => {
+            sql.push_str(" AND p.album_id = ?");
+            args.push(Value::Text(album.to_string()));
+        }
+        AlbumScope::Child => {
+            let child = query.album_child_id.unwrap_or(album);
+            sql.push_str(" AND p.album_id = ?");
+            args.push(Value::Text(child.to_string()));
+        }
+        AlbumScope::All => {
+            let ids = album_subtree_ids(conn, album)?;
+            let marks = vec!["?"; ids.len()].join(", ");
+            sql.push_str(&format!(" AND p.album_id IN ({marks})"));
+            for id in ids {
+                args.push(Value::Text(id.to_string()));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn album_subtree_ids(conn: &Connection, root: Uuid) -> Result<Vec<Uuid>> {
+    let mut statement = conn.prepare("SELECT id, parent_id FROM album")?;
+    let rows = statement
+        .query_map([], |row| {
+            let parent: Option<String> = row.get(1)?;
+            Ok((parse_id(row.get(0)?)?, parent.map(parse_id).transpose()?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut ids = vec![root];
+    let mut guard = std::collections::HashSet::from([root]);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (id, parent) in &rows {
+            if let Some(parent) = parent
+                && guard.contains(parent)
+                && guard.insert(*id)
+            {
+                ids.push(*id);
+                grew = true;
+            }
+        }
+    }
+    Ok(ids)
 }
 
 fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
@@ -372,6 +492,7 @@ fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
         .filter(|part| !part.is_empty())
         .map(|part| parse_id(part.to_owned()))
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let taken_time: Option<String> = row.get(22)?;
     Ok(SearchHit {
         id: parse_id(row.get(0)?)?,
         has_thumbnail: row.get::<_, i64>(1)? != 0,
@@ -381,7 +502,37 @@ fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
         event_date: catalog::date_from_row(row, 8)?,
         event_end: catalog::date_from_row(row, 12)?,
         people,
+        path: row.get::<_, Option<String>>(17)?.unwrap_or_default(),
+        width: positive_u32(row.get(18)?),
+        height: positive_u32(row.get(19)?),
+        primary_version_id: row
+            .get::<_, Option<String>>(20)?
+            .map(parse_id)
+            .transpose()?,
+        original_version_id: row
+            .get::<_, Option<String>>(21)?
+            .map(parse_id)
+            .transpose()?,
+        time: taken_time.as_deref().and_then(parse_taken_time),
+        verso_version_id: row
+            .get::<_, Option<String>>(23)?
+            .map(parse_id)
+            .transpose()?,
+        needs_alignment: row.get::<_, i64>(24)? != 0,
     })
+}
+
+fn parse_taken_time(text: &str) -> Option<dates::TimeOfDay> {
+    let mut parts = text.split(':').map(|part| part.parse::<u8>().ok());
+    Some(dates::TimeOfDay {
+        hour: parts.next()??,
+        minute: parts.next()??,
+        second: parts.next()??,
+    })
+}
+
+fn positive_u32(value: Option<i64>) -> Option<u32> {
+    value.and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0)
 }
 
 fn push_dates(found: &mut Vec<Suggestion>, text: &str) {
@@ -521,6 +672,68 @@ mod tests {
         .unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, both);
+        assert!(!hits[0].needs_alignment);
+
+        catalog::insert_version(
+            &mut conn,
+            &NewVersion {
+                picture_id: both,
+                path: "1962/both-color.jpg",
+                format: Format::Jpeg,
+                image_hash: "both-color",
+                file_hash: "both-color",
+                file_size: 1,
+                dimensions: None,
+                orientation: None,
+                source_path: None,
+                file_modified: None,
+                kind: "colorized",
+                tool: None,
+                notes: None,
+                perceptual_hash: None,
+            },
+            false,
+        )
+        .unwrap();
+        let unaligned = search(&conn, &PictureQuery::default()).unwrap();
+        let both_hit = unaligned.iter().find(|hit| hit.id == both).unwrap();
+        assert!(both_hit.needs_alignment);
+        conn.execute(
+            "UPDATE version SET align_scale = 1 WHERE picture_id = ?1 AND kind = 'colorized'",
+            params![both.to_string()],
+        )
+        .unwrap();
+        let scaled = search(&conn, &PictureQuery::default()).unwrap();
+        let both_hit = scaled.iter().find(|hit| hit.id == both).unwrap();
+        assert!(both_hit.needs_alignment);
+        conn.execute(
+            "UPDATE version SET align_p1_x = 0.2, align_p1_y = 0.2, align_p2_x = 0.8, align_p2_y = 0.8
+             WHERE picture_id = ?1 AND kind != 'verso'",
+            params![both.to_string()],
+        )
+        .unwrap();
+        let aligned = search(&conn, &PictureQuery::default()).unwrap();
+        let both_hit = aligned.iter().find(|hit| hit.id == both).unwrap();
+        assert!(!both_hit.needs_alignment);
+
+        let day = insert(&mut conn, event, "day");
+        conn.execute(
+            "UPDATE picture SET date_precision = 'day', date_year = 1962, date_month = 7, date_day = 4 WHERE id = ?1",
+            params![day.to_string()],
+        )
+        .unwrap();
+        let on_day = search(
+            &conn,
+            &PictureQuery {
+                day: PartialDate::day(1962, 7, 4),
+                ..PictureQuery::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            on_day.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+            vec![day]
+        );
 
         let suggestions = suggest(&conn, "Ros").unwrap();
         assert!(

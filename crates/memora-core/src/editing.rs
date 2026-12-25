@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -104,6 +104,9 @@ pub fn edit_picture(
     let mode = settings::metadata_writing(conn)?.write_mode();
     progress::report(0, 1);
     apply_to_picture(root, conn, id, patch, mode)?;
+    if !matches!(patch.date, FieldChange::Keep) {
+        crate::album_people::refresh(conn)?;
+    }
     progress::report(1, 1);
     catalog::picture_details(conn, id)
 }
@@ -120,7 +123,87 @@ pub fn edit_event_pictures(
     let ids = catalog::event_picture_ids(conn, event_id)?;
     tracing::info!(%event_id, pictures = ids.len(), "bulk edit started");
     let summary = apply_to_pictures(root, conn, &ids, |_| Some(patch.clone()), mode);
+    if !matches!(patch.date, FieldChange::Keep) {
+        crate::album_people::refresh(conn)?;
+    }
     tracing::info!(?summary, "bulk edit finished");
+    Ok(summary)
+}
+
+/// How time is handled when setting a date on many pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BulkTimeMode {
+    /// Leave each picture's existing time.
+    Keep,
+    /// Clear time on every picture (date only, or with a new date).
+    Clear,
+}
+
+/// Set or clear the taken date on many pictures.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkDateEdit {
+    pub picture_ids: Vec<Uuid>,
+    /// `None` clears date and time. `Some` sets that date on every picture.
+    pub date: Option<PartialDate>,
+    /// Used only when `date` is `Some`.
+    #[serde(default = "default_keep_time")]
+    pub time: BulkTimeMode,
+}
+
+fn default_keep_time() -> BulkTimeMode {
+    BulkTimeMode::Keep
+}
+
+/// Applies a date (or clears it) to the given pictures. Failures are counted, not fatal.
+pub fn edit_pictures_date(
+    root: &Path,
+    conn: &mut Connection,
+    edit: &BulkDateEdit,
+) -> Result<BulkEditSummary> {
+    if edit.picture_ids.is_empty() {
+        return Ok(BulkEditSummary::default());
+    }
+    if let Some(date) = edit.date
+        && !is_valid_date(date)
+    {
+        return Err(CoreError::InvalidDate);
+    }
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    tracing::info!(
+        pictures = edit.picture_ids.len(),
+        clear = edit.date.is_none(),
+        ?edit.time,
+        "bulk date edit started"
+    );
+    let summary = apply_to_pictures(
+        root,
+        conn,
+        &edit.picture_ids,
+        |details| {
+            let patch = match edit.date {
+                None => MetadataPatch {
+                    date: FieldChange::Clear,
+                    ..MetadataPatch::default()
+                },
+                Some(date) => {
+                    let time = match edit.time {
+                        BulkTimeMode::Keep => details.time,
+                        BulkTimeMode::Clear => None,
+                    };
+                    MetadataPatch {
+                        date: FieldChange::Set(DateTaken { date, time }),
+                        ..MetadataPatch::default()
+                    }
+                }
+            };
+            Some(patch)
+        },
+        mode,
+    );
+    crate::album_people::refresh(conn)?;
+    tracing::info!(?summary, "bulk date edit finished");
     Ok(summary)
 }
 
@@ -154,6 +237,9 @@ pub fn edit_event(
         redate_pictures(root, conn, &event, key.date)?
     };
     move_event(root, conn, &event, &key, &folder)?;
+    if key.date != event.date {
+        crate::album_people::refresh(conn)?;
+    }
     tracing::info!(%event_id, from = %event.folder, to = %folder, ?pictures, "event edited");
     Ok(EventEditResult { pictures, folder })
 }
@@ -395,8 +481,55 @@ fn apply_to_picture(
     catalog::update_picture_fields(&tx, id, &updated)?;
     store_precision(&tx, id, patch)?;
     tx.commit()?;
+    if !matches!(patch.date, FieldChange::Keep)
+        && should_auto_reorganize(conn, id)?
+        && let Err(error) = crate::reorganize::reorganize_pictures(root, conn, &[id])
+    {
+        tracing::warn!(picture = %id, error = %error, "picture reorganize after date edit failed");
+    }
     tracing::debug!(picture = %id, files = written.len(), "picture edited");
     Ok(Outcome::Edited)
+}
+
+/// Home-album pictures, and loose year/Undated files, follow album layout on date edits.
+/// Pictures that still live in a labeled event folder are left for event rename/move.
+fn should_auto_reorganize(conn: &Connection, picture_id: Uuid) -> Result<bool> {
+    let album_id: Option<String> = conn
+        .query_row(
+            "SELECT album_id FROM picture WHERE id = ?1",
+            params![picture_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if album_id.is_some() {
+        return Ok(true);
+    }
+    let path = catalog::versions(conn, picture_id)?
+        .into_iter()
+        .find(|version| version.is_primary)
+        .map(|version| version.path)
+        .or_else(|| {
+            catalog::versions(conn, picture_id)
+                .ok()
+                .and_then(|versions| versions.into_iter().next().map(|version| version.path))
+        });
+    Ok(path.as_deref().is_some_and(is_loose_library_path))
+}
+
+fn is_loose_library_path(relative: &str) -> bool {
+    let mut parts = relative.split('/');
+    let Some(folder) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_none() || parts.next().is_some() {
+        return false;
+    }
+    folder == layout::UNDATED_FOLDER
+        || (folder.len() == 4 && folder.chars().all(|c| c.is_ascii_digit()))
+        || (folder.len() == 5
+            && folder.ends_with('s')
+            && folder[..4].chars().all(|c| c.is_ascii_digit()))
 }
 
 /// Writes location precision when `gps` is set or cleared. Returns whether the stored value changed.
@@ -624,6 +757,7 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::import::{LibraryPaths, run_import};
+    use crate::rescan;
     use crate::settings::{MetadataWriting, set_metadata_writing};
 
     struct Fixture {
@@ -658,6 +792,32 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
+        Fixture {
+            _dir: dir,
+            library,
+            conn,
+        }
+    }
+
+    /// Files already laid out as event folders inside the library (rescan, not import).
+    fn library_fixture(files: &[(&str, u8)]) -> Fixture {
+        let dir = tempfile::tempdir().unwrap();
+        let library = dir.path().join("library");
+        std::fs::create_dir_all(&library).unwrap();
+        for (path, shade) in files {
+            let path = layout::library_path(&library, path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            RgbImage::from_pixel(16, 8, Rgb([*shade, 0, 0]))
+                .save(&path)
+                .unwrap();
+        }
+        let mut conn = db::open(&dir.path().join("test.db")).unwrap();
+        let thumbnails = library.join(".memora").join("thumbnails");
+        let paths = LibraryPaths {
+            root: &library,
+            thumbnails_dir: &thumbnails,
+        };
+        rescan::rescan(&paths, &mut conn, &AtomicBool::new(false), &mut |_| {}).unwrap();
         Fixture {
             _dir: dir,
             library,
@@ -777,7 +937,10 @@ mod tests {
 
     #[test]
     fn bulk_edit_applies_to_every_picture_of_the_event() {
-        let mut f = fixture(&[("2020-05-01 Trip/a.png", 1), ("2020-05-01 Trip/b.png", 2)]);
+        let mut f = library_fixture(&[
+            ("2020/2020-05-01 Trip/a.png", 1),
+            ("2020/2020-05-01 Trip/b.png", 2),
+        ]);
         let event = only_event(&f);
         let patch = MetadataPatch {
             keywords: KeywordChange::Change {
@@ -796,7 +959,7 @@ mod tests {
 
     #[test]
     fn editing_an_event_renames_its_folder_and_redates_pictures() {
-        let mut f = fixture(&[("2020-05-01 Trip/a.png", 1)]);
+        let mut f = library_fixture(&[("2020/2020-05-01 Trip/a.png", 1)]);
         let event = only_event(&f);
         let change = EventChange {
             label: Some("Lake trip".into()),
@@ -823,7 +986,7 @@ mod tests {
 
     #[test]
     fn dating_the_undated_folder_keeps_nested_events_in_place() {
-        let mut f = fixture(&[("loose.png", 1), ("2020-05-01 Trip/x.png", 2)]);
+        let mut f = library_fixture(&[("Undated/loose.png", 1), ("2020/2020-05-01 Trip/x.png", 2)]);
         let gallery = catalog::gallery(&f.conn).unwrap();
         let trip = gallery.iter().find(|e| e.label.is_some()).unwrap().id;
         let plain = gallery.iter().find(|e| e.label.is_none()).unwrap().id;
@@ -857,7 +1020,10 @@ mod tests {
 
     #[test]
     fn refuses_to_merge_into_an_existing_event_folder() {
-        let mut f = fixture(&[("2020-05-01 A/a.png", 1), ("2020-05-01 B/b.png", 2)]);
+        let mut f = library_fixture(&[
+            ("2020/2020-05-01 A/a.png", 1),
+            ("2020/2020-05-01 B/b.png", 2),
+        ]);
         let gallery = catalog::gallery(&f.conn).unwrap();
         let change = EventChange {
             label: Some("B".into()),

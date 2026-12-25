@@ -170,6 +170,7 @@ pub fn rescan(
         cancelled = summary.cancelled,
         "rescan finished"
     );
+    crate::album_people::refresh(conn)?;
     Ok(summary)
 }
 
@@ -337,6 +338,9 @@ fn reindex(
             &analyzed.metadata,
             folder_of(&file.relative),
             version.picture_id,
+            Path::new(&file.relative)
+                .file_name()
+                .and_then(|name| name.to_str()),
         );
         catalog::update_picture_fields(&tx, version.picture_id, &fields)?;
         catalog::update_camera(
@@ -364,7 +368,12 @@ fn reindex(
 
 /// The picture's indexed fields: its file metadata, with the folder's date when the file
 /// has none (like on import).
-fn fields_from_file(metadata: &ImageMetadata, folder: &str, picture_id: Uuid) -> WritableMetadata {
+fn fields_from_file(
+    metadata: &ImageMetadata,
+    folder: &str,
+    picture_id: Uuid,
+    file_name: Option<&str>,
+) -> WritableMetadata {
     let key = event_for_folder(folder);
     let hint = key.date.map(|date| FolderHint {
         date,
@@ -372,7 +381,7 @@ fn fields_from_file(metadata: &ImageMetadata, folder: &str, picture_id: Uuid) ->
     });
     WritableMetadata {
         picture_id: Some(picture_id),
-        date: layout::picture_date(metadata.date, hint.as_ref()),
+        date: layout::picture_date(metadata.date, hint.as_ref(), file_name),
         ..WritableMetadata::from_metadata(metadata)
     }
     .normalized()
@@ -438,7 +447,14 @@ fn add_picture(
     let picture_id = analyzed.metadata.picture_id.unwrap_or_else(Uuid::new_v4);
     let kind = crate::versions::kind_from_metadata(&analyzed.metadata)
         .unwrap_or(crate::versions::VersionKind::Original);
-    let fields = fields_from_file(&analyzed.metadata, folder, picture_id);
+    let fields = fields_from_file(
+        &analyzed.metadata,
+        folder,
+        picture_id,
+        Path::new(&file.relative)
+            .file_name()
+            .and_then(|name| name.to_str()),
+    );
     let has_thumbnail = analyzed.thumbnail.as_ref().is_some_and(|thumb| {
         let path = thumbnails::thumbnail_path(library.thumbnails_dir, picture_id);
         thumbnails::save(thumb, &path)

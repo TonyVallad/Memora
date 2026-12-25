@@ -1,3 +1,6 @@
+import type { PictureAge } from "./api";
+import type { Translate } from "./i18n";
+
 /** The name parts used when showing or searching for a person. */
 export interface NamedPerson {
   displayName: string;
@@ -33,6 +36,38 @@ export function findNamedPerson<T extends NamedPerson>(
     if (sameParts) return true;
     return joined.length > 0 && person.displayName.trim().toLocaleLowerCase() === joined;
   });
+}
+
+/** Name shown under a face on a picture: nickname and family name. */
+export function picturePersonLabel(face: {
+  personName?: string | null;
+  givenName?: string | null;
+  familyName?: string | null;
+  nickname?: string | null;
+}): string {
+  const nickname = face.nickname?.trim() ?? "";
+  const given = face.givenName?.trim() ?? "";
+  const family = face.familyName?.trim() ?? "";
+  const first = nickname || given;
+  const name = [first, family].filter((part) => part.length > 0).join(" ");
+  return name || (face.personName ?? "").trim();
+}
+
+/** Age line under a picture name. */
+export function pictureAgeLabel(age: PictureAge | null | undefined, t: Translate): string | null {
+  if (!age) return null;
+  if (age.kind === "years") return t("picture-age-years", { years: age.years });
+  if (age.kind === "yearsMonths") {
+    const years = age.years > 0 ? t("picture-age-years", { years: age.years }) : "";
+    const months =
+      age.months > 0 || age.years === 0 ? t("picture-age-months", { months: age.months }) : "";
+    if (years && months) return `${years} ${months}`;
+    return years || months;
+  }
+  const weeks = age.weeks > 0 ? t("picture-age-weeks", { weeks: age.weeks }) : "";
+  const days = age.days > 0 || age.weeks === 0 ? t("picture-age-days", { days: age.days }) : "";
+  if (weeks && days) return t("picture-age-weeks-days", { weeks, days });
+  return weeks || days;
 }
 
 /** The first nickname, used wherever a person is shown. */

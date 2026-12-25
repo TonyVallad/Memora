@@ -8,17 +8,19 @@ import {
   type SearchSuggestion,
   type ViewMode,
 } from "../api";
-import { thumbnailUrl } from "../thumbnails";
+import { AlbumCover } from "./AlbumCover";
+import { ProfileCrop } from "./ProfileCrop";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { FaceCrop } from "./FaceCrop";
+import { GalleryBatchBar } from "./GalleryBatchBar";
+import { toggleGroupSelection } from "./gallerySelection";
 import { MapView } from "./MapSection";
-import { Thumbnail } from "./Thumbnail";
+import { PictureGallery } from "./PictureGallery";
 import { TimelineView } from "./TimelineView";
 import { Viewer } from "./Viewer";
-import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
+import { SizeSlider } from "../previewSize";
 import { rememberView, ViewModeBar } from "./ViewModeBar";
 
 export type SearchChip =
@@ -243,9 +245,12 @@ export function SearchSection({
   const [result, setResult] = useState<{ dir: string; hits: SearchHit[] } | null>(null);
   const [names, setNames] = useState<Record<string, string>>({});
   const [open, setOpen] = useState<number | null>(null);
+  const [viewerHits, setViewerHits] = useState<SearchHit[]>([]);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const { run, error } = useAction();
-  const { pictures } = usePreviewSizes();
   const query = queryFromChips(chips, range);
+  const chosen = new Set(selected);
 
   useEffect(() => {
     const next = queryFromChips(chips, range);
@@ -273,17 +278,35 @@ export function SearchSection({
       <div className="page-tools">
         <ViewModeBar mode={mode} onChange={changeMode} />
         {(mode === "grid" || mode === "timeline") && <SizeSlider kind="pictures" />}
+        {mode === "grid" && (
+          <GalleryBatchBar
+            selecting={selecting}
+            selected={selected}
+            onSelectingChange={setSelecting}
+            onSelectedChange={setSelected}
+          />
+        )}
       </div>
       <ErrorText error={error} />
       {result && <p className="muted">{t("picture-count", { count: result.hits.length })}</p>}
       {result && mode === "grid" && (
-        <div className="recent-grid sized" style={thumbStyle(pictures)}>
-          {result.hits.map((hit, index) => (
-            <button key={hit.id} type="button" className="tile" onClick={() => setOpen(index)}>
-              <Thumbnail picture={hit} thumbnailsDir={result.dir} />
-            </button>
-          ))}
-        </div>
+        <PictureGallery
+          profileId={profileId}
+          hits={result.hits}
+          thumbnailsDir={result.dir}
+          selecting={selecting}
+          selected={chosen}
+          onToggle={(id) =>
+            setSelected((current) =>
+              current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+            )
+          }
+          onToggleGroup={(ids) => setSelected((current) => toggleGroupSelection(current, ids))}
+          onOpen={(index, sortedHits) => {
+            setViewerHits(sortedHits);
+            setOpen(index);
+          }}
+        />
       )}
       {result && mode === "timeline" && (
         <TimelineView
@@ -291,7 +314,11 @@ export function SearchSection({
           thumbnailsDir={result.dir}
           names={names}
           lanes={query.people.length > 1}
-          onOpen={(id) => setOpen(result.hits.findIndex((hit) => hit.id === id))}
+          place="search"
+          onOpen={(id, shown) => {
+            setViewerHits(shown);
+            setOpen(shown.findIndex((hit) => hit.id === id));
+          }}
           onRange={(from, to) => setRange(from === null || to === null ? null : { from, to })}
         />
       )}
@@ -321,9 +348,9 @@ export function SearchSection({
           forcedVersion={query.versionKind}
         />
       )}
-      {result && open !== null && result.hits[open] && (
+      {result && open !== null && viewerHits[open] && (
         <Viewer
-          pictures={result.hits}
+          pictures={viewerHits}
           startIndex={open}
           thumbnailsDir={result.dir}
           libraryPath={libraryPath}
@@ -345,25 +372,22 @@ function SuggestionThumb({
 }) {
   if (!thumbnailsDir) return null;
   if (suggestion.kind === "person" && suggestion.avatar) {
-    const face = suggestion.avatar;
     return (
-      <FaceCrop
-        pictureId={face.pictureId}
+      <ProfileCrop
+        personId={suggestion.id}
+        avatar={suggestion.avatar}
         thumbnailsDir={thumbnailsDir}
-        x={face.x}
-        y={face.y}
-        width={face.width}
-        height={face.height}
-        alt=""
+        className="suggest-cover"
       />
     );
   }
   if (suggestion.kind === "album" && suggestion.cover?.hasThumbnail) {
     return (
-      <img
+      <AlbumCover
+        albumId={suggestion.id}
+        picture={suggestion.cover}
+        thumbnailsDir={thumbnailsDir}
         className="suggest-cover"
-        alt=""
-        src={thumbnailUrl(thumbnailsDir, suggestion.cover.id)}
       />
     );
   }

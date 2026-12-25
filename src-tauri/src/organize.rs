@@ -7,6 +7,7 @@ use memora_core::organize::{
     self, AlbumDetails, AlbumSummary, DeletePreview, KeywordCount, PeopleGroup,
 };
 use memora_core::search::{self, HomeBoard, PictureQuery, SearchHit, Suggestion};
+use memora_core::timeline::{self, TimelineBoard, TimelinePlace};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
@@ -153,13 +154,17 @@ pub fn set_event_end(
 #[tauri::command]
 pub fn list_albums(state: State<'_, AppState>) -> CommandResult<Vec<AlbumSummary>> {
     let inner = state.lock();
-    Ok(organize::list_albums(inner.library()?.conn())?)
+    let library = inner.library()?;
+    memora_core::display_crops::ensure(library.root(), library.conn())?;
+    Ok(organize::list_albums(library.conn())?)
 }
 
 #[tauri::command]
 pub fn get_album(state: State<'_, AppState>, id: Uuid) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
-    Ok(organize::album(inner.library()?.conn(), id)?)
+    let library = inner.library()?;
+    memora_core::display_crops::ensure(library.root(), library.conn())?;
+    Ok(organize::album(library.conn(), id)?)
 }
 
 #[tauri::command]
@@ -169,13 +174,85 @@ pub fn create_album(state: State<'_, AppState>, name: String) -> CommandResult<A
 }
 
 #[tauri::command]
+pub fn create_child_album(
+    state: State<'_, AppState>,
+    name: String,
+    parent_id: Option<Uuid>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    Ok(organize::create_child_album(
+        inner.library()?.conn(),
+        &name,
+        parent_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_album_parent(
+    state: State<'_, AppState>,
+    id: Uuid,
+    parent_id: Option<Uuid>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(organize::set_album_parent(
+        library.root(),
+        library.conn(),
+        id,
+        parent_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_album_on_timeline(
+    state: State<'_, AppState>,
+    id: Uuid,
+    on_timeline: bool,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(organize::set_album_on_timeline(
+        library.root(),
+        library.conn(),
+        id,
+        on_timeline,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_album_dates(
+    state: State<'_, AppState>,
+    id: Uuid,
+    mode: String,
+    start: Option<memora_core::dates::PartialDate>,
+    end: Option<memora_core::dates::PartialDate>,
+) -> CommandResult<AlbumDetails> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(organize::set_album_dates(
+        library.root(),
+        library.conn(),
+        id,
+        &mode,
+        start,
+        end,
+    )?)
+}
+
+#[tauri::command]
 pub fn rename_album(
     state: State<'_, AppState>,
     id: Uuid,
     name: String,
 ) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
-    Ok(organize::rename_album(inner.library()?.conn(), id, &name)?)
+    let library = inner.library()?;
+    Ok(organize::rename_album(
+        library.root(),
+        library.conn(),
+        id,
+        &name,
+    )?)
 }
 
 #[tauri::command]
@@ -199,8 +276,10 @@ pub fn set_album_pictures(
     pictures: Vec<Uuid>,
 ) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
+    let library = inner.library()?;
     Ok(organize::set_album_pictures(
-        inner.library()?.conn(),
+        library.root(),
+        library.conn(),
         id,
         &pictures,
     )?)
@@ -227,8 +306,10 @@ pub fn add_album_pictures(
     pictures: Vec<Uuid>,
 ) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
+    let library = inner.library()?;
     Ok(organize::add_album_pictures(
-        inner.library()?.conn(),
+        library.root(),
+        library.conn(),
         id,
         &pictures,
     )?)
@@ -241,8 +322,10 @@ pub fn remove_album_pictures(
     pictures: Vec<Uuid>,
 ) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
+    let library = inner.library()?;
     Ok(organize::remove_album_pictures(
-        inner.library()?.conn(),
+        library.root(),
+        library.conn(),
         id,
         &pictures,
     )?)
@@ -269,11 +352,10 @@ pub fn set_album_cover(
     picture_id: Option<Uuid>,
 ) -> CommandResult<AlbumDetails> {
     let inner = state.lock();
-    Ok(organize::set_album_cover(
-        inner.library()?.conn(),
-        id,
-        picture_id,
-    )?)
+    let library = inner.library()?;
+    let details = organize::set_album_cover(library.conn(), id, picture_id)?;
+    memora_core::display_crops::ensure(library.root(), library.conn())?;
+    Ok(details)
 }
 
 #[tauri::command]
@@ -441,6 +523,32 @@ pub async fn remove_keyword(
 }
 
 #[tauri::command]
+pub fn timeline_board(
+    state: State<'_, AppState>,
+    picture_ids: Vec<Uuid>,
+    place: TimelinePlace,
+    album_id: Option<Uuid>,
+    event_id: Option<Uuid>,
+    person_id: Option<Uuid>,
+    today: PartialDate,
+) -> CommandResult<TimelineBoard> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    memora_core::display_crops::ensure(library.root(), library.conn())?;
+    Ok(timeline::board(
+        library.conn(),
+        &timeline::TimelineQuery {
+            picture_ids,
+            place,
+            album_id,
+            event_id,
+            person_id,
+            today,
+        },
+    )?)
+}
+
+#[tauri::command]
 pub fn search_pictures(
     state: State<'_, AppState>,
     query: PictureQuery,
@@ -467,6 +575,7 @@ pub fn suggest_search(
 ) -> CommandResult<SearchSuggestions> {
     let inner = state.lock();
     let library = inner.library()?;
+    memora_core::display_crops::ensure(library.root(), library.conn())?;
     Ok(SearchSuggestions {
         thumbnails_dir: library.thumbnails_dir().display().to_string(),
         items: search::suggest(library.conn(), &text)?,

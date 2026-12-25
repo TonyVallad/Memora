@@ -55,6 +55,44 @@ pub struct PictureThumb {
     /// Primary version size, so a gallery can keep a fixed height and the real width.
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Favorite (primary) version id — gallery thumbs can load this file.
+    pub primary_version_id: Option<Uuid>,
+    /// Original version id — used when the gallery is set to show originals.
+    pub original_version_id: Option<Uuid>,
+}
+
+/// Loads a picture thumb with primary/original version ids for gallery display.
+pub fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<PictureThumb>> {
+    conn.query_row(
+        "SELECT p.has_thumbnail,
+                (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
+         FROM picture p WHERE p.id = ?1",
+        params![id.to_string()],
+        |row| {
+            Ok(PictureThumb {
+                id,
+                has_thumbnail: row.get::<_, i64>(0)? != 0,
+                width: positive_u32(row.get(1)?),
+                height: positive_u32(row.get(2)?),
+                primary_version_id: row
+                    .get::<_, Option<String>>(3)?
+                    .as_deref()
+                    .map(parse_uuid)
+                    .transpose()?,
+                original_version_id: row
+                    .get::<_, Option<String>>(4)?
+                    .as_deref()
+                    .map(parse_uuid)
+                    .transpose()?,
+            })
+        },
+    )
+    .optional()?
+    .map(Ok)
+    .transpose()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -121,6 +159,47 @@ pub fn image_hashes(conn: &Connection) -> Result<HashSet<String>> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<HashSet<String>>>()?;
     Ok(hashes)
+}
+
+/// Inserts a picture row and its keywords, without a version (used when splitting one off).
+pub fn insert_picture_row(conn: &Connection, picture: &NewPicture<'_>) -> Result<()> {
+    let now = now_unix();
+    let date = picture.date;
+    conn.execute(
+        "INSERT INTO picture (id, event_id, date_precision, date_year, date_month, date_day, taken_time,
+                              sort_key, description, latitude, longitude, altitude, camera_make, camera_model,
+                              has_thumbnail, imported_at, place_location, place_city, place_region, place_country)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)",
+        params![
+            picture.id.to_string(),
+            picture.event_id.to_string(),
+            date.map(|d| d.precision()),
+            date.map(|d| d.year()),
+            date.and_then(|d| d.month_value()),
+            date.and_then(|d| d.day_value()),
+            picture.time.map(time_text),
+            date.map(|d| d.sort_key(picture.time)),
+            picture.description,
+            picture.gps.map(|g| g.latitude),
+            picture.gps.map(|g| g.longitude),
+            picture.gps.and_then(|g| g.altitude),
+            picture.camera_make,
+            picture.camera_model,
+            picture.has_thumbnail,
+            now,
+            picture.place.location,
+            picture.place.city,
+            picture.place.region,
+            picture.place.country,
+        ],
+    )?;
+    for keyword in picture.keywords {
+        conn.execute(
+            "INSERT OR IGNORE INTO picture_keyword (picture_id, keyword) VALUES (?1, ?2)",
+            params![picture.id.to_string(), keyword],
+        )?;
+    }
+    Ok(())
 }
 
 /// Inserts a picture with its original version and keywords, in one transaction.
@@ -204,7 +283,9 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
                 e.end_precision, e.end_year, e.end_month, e.end_day,
                 p.id, p.has_thumbnail,
                 (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1),
-                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1)
+                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
          FROM event e
          LEFT JOIN picture p ON p.event_id = e.id
          WHERE p.id IS NOT NULL
@@ -228,6 +309,16 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
                     has_thumbnail: row.get::<_, Option<i64>>(13)?.unwrap_or(0) != 0,
                     width: positive_u32(row.get(14)?),
                     height: positive_u32(row.get(15)?),
+                    primary_version_id: row
+                        .get::<_, Option<String>>(16)?
+                        .as_deref()
+                        .map(parse_uuid)
+                        .transpose()?,
+                    original_version_id: row
+                        .get::<_, Option<String>>(17)?
+                        .as_deref()
+                        .map(parse_uuid)
+                        .transpose()?,
                 })
             })
             .transpose()?;
@@ -257,32 +348,34 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
 /// Most recently imported pictures, newest first.
 pub fn recent_pictures(conn: &Connection, limit: u32) -> Result<Vec<PictureThumb>> {
     let mut stmt = conn.prepare(
-        "SELECT id, has_thumbnail,
-                (SELECT width FROM version WHERE picture_id = picture.id AND is_primary = 1),
-                (SELECT height FROM version WHERE picture_id = picture.id AND is_primary = 1)
-         FROM picture ORDER BY imported_at DESC, sort_key DESC LIMIT ?1",
+        "SELECT p.id, p.has_thumbnail,
+                (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1),
+                (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
+         FROM picture p ORDER BY p.imported_at DESC, p.sort_key DESC LIMIT ?1",
     )?;
     let pictures = stmt
         .query_map(params![limit], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, bool>(1)?,
-                positive_u32(row.get(2)?),
-                positive_u32(row.get(3)?),
-            ))
+            Ok(PictureThumb {
+                id: parse_uuid(&row.get::<_, String>(0)?)?,
+                has_thumbnail: row.get(1)?,
+                width: positive_u32(row.get(2)?),
+                height: positive_u32(row.get(3)?),
+                primary_version_id: row
+                    .get::<_, Option<String>>(4)?
+                    .as_deref()
+                    .map(parse_uuid)
+                    .transpose()?,
+                original_version_id: row
+                    .get::<_, Option<String>>(5)?
+                    .as_deref()
+                    .map(parse_uuid)
+                    .transpose()?,
+            })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    pictures
-        .into_iter()
-        .map(|(id, has_thumbnail, width, height)| {
-            Ok(PictureThumb {
-                id: parse_uuid(&id)?,
-                has_thumbnail,
-                width,
-                height,
-            })
-        })
-        .collect()
+    Ok(pictures)
 }
 
 fn positive_u32(value: Option<i64>) -> Option<u32> {
@@ -316,6 +409,18 @@ pub struct VersionInfo {
     pub align_scale: f64,
     /// EXIF orientation, so a rotated picture can be placed using the size it is shown at.
     pub orientation: Option<u8>,
+    /// First alignment point, normalized to the oriented picture. Absent until it is set.
+    pub align_point1: Option<AlignPoint>,
+    /// Second alignment point, normalized to the oriented picture. Absent until it is set.
+    pub align_point2: Option<AlignPoint>,
+}
+
+/// A point used to align a version with the original.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlignPoint {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -411,7 +516,8 @@ fn keywords(conn: &Connection, picture_id: Uuid) -> Result<Vec<String>> {
 pub fn versions(conn: &Connection, picture_id: Uuid) -> Result<Vec<VersionInfo>> {
     let mut stmt = conn.prepare(
         "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes,
-                align_x, align_y, align_scale, orientation
+                align_x, align_y, align_scale, orientation,
+                align_p1_x, align_p1_y, align_p2_x, align_p2_y
          FROM version WHERE picture_id = ?1 ORDER BY is_primary DESC, created_at",
     )?;
     let versions = stmt
@@ -845,6 +951,17 @@ fn version_from_row(row: &Row<'_>) -> rusqlite::Result<VersionInfo> {
         orientation: row
             .get::<_, Option<i64>>(13)?
             .and_then(|value| u8::try_from(value).ok()),
+        align_point1: catalog_point(row, 14)?,
+        align_point2: catalog_point(row, 16)?,
+    })
+}
+
+fn catalog_point(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<AlignPoint>> {
+    let x: Option<f64> = row.get(index)?;
+    let y: Option<f64> = row.get(index + 1)?;
+    Ok(match (x, y) {
+        (Some(x), Some(y)) => Some(AlignPoint { x, y }),
+        _ => None,
     })
 }
 
@@ -852,12 +969,13 @@ fn version_from_row(row: &Row<'_>) -> rusqlite::Result<VersionInfo> {
 pub fn find_version(conn: &Connection, id: Uuid) -> Result<(Uuid, VersionInfo)> {
     conn.query_row(
         "SELECT id, path, kind, is_primary, format, file_size, width, height, tool, notes,
-                align_x, align_y, align_scale, orientation, picture_id
+                align_x, align_y, align_scale, orientation,
+                align_p1_x, align_p1_y, align_p2_x, align_p2_y, picture_id
          FROM version WHERE id = ?1",
         params![id.to_string()],
         |row| {
             let info = version_from_row(row)?;
-            let picture_id = parse_uuid(&row.get::<_, String>(14)?)?;
+            let picture_id = parse_uuid(&row.get::<_, String>(18)?)?;
             Ok((picture_id, info))
         },
     )
@@ -941,6 +1059,42 @@ pub fn update_version_kind(
         "UPDATE version SET kind = ?2, tool = ?3, notes = ?4 WHERE id = ?1",
         params![version_id.to_string(), kind, tool, notes],
     )?;
+    Ok(())
+}
+
+/// File identity and size after pixels were rewritten (rotate). Clears EXIF orientation.
+pub struct VersionPixelUpdate<'a> {
+    pub file_hash: &'a str,
+    pub image_hash: &'a str,
+    pub file_size: u64,
+    pub file_modified: Option<i64>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Records a version after its pixels were rewritten (rotate). Clears EXIF orientation.
+pub fn update_version_pixels(
+    conn: &Connection,
+    version_id: Uuid,
+    update: &VersionPixelUpdate<'_>,
+) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE version SET file_hash = ?2, image_hash = ?3, file_size = ?4,
+                file_modified = ?5, width = ?6, height = ?7, orientation = NULL
+         WHERE id = ?1",
+        params![
+            version_id.to_string(),
+            update.file_hash,
+            update.image_hash,
+            update.file_size as i64,
+            update.file_modified,
+            update.width as i64,
+            update.height as i64
+        ],
+    )?;
+    if changed == 0 {
+        return Err(CoreError::VersionNotFound(version_id));
+    }
     Ok(())
 }
 
@@ -1054,6 +1208,42 @@ pub fn dismiss_near_duplicate(conn: &Connection, picture_id: Uuid, other_id: Uui
         params![picture_id.to_string(), other_id.to_string()],
     )?;
     Ok(())
+}
+
+/// Drops every near-duplicate suggestion. The pictures themselves stay.
+pub fn dismiss_all_near_duplicates(conn: &Connection) -> Result<u32> {
+    let removed = conn.execute("DELETE FROM near_duplicate", [])?;
+    tracing::info!(removed, "near-duplicate suggestions dismissed");
+    Ok(removed as u32)
+}
+
+/// Drops suggestions that involve any of these pictures.
+pub fn dismiss_near_duplicates_among(conn: &Connection, picture_ids: &[Uuid]) -> Result<u32> {
+    if picture_ids.is_empty() {
+        return Ok(0);
+    }
+    let marks = picture_ids
+        .iter()
+        .map(|_| "?")
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut values = Vec::with_capacity(picture_ids.len() * 2);
+    for id in picture_ids {
+        values.push(id.to_string());
+    }
+    values.extend(values.clone());
+    let removed = conn.execute(
+        &format!(
+            "DELETE FROM near_duplicate WHERE picture_id IN ({marks}) OR other_id IN ({marks})"
+        ),
+        rusqlite::params_from_iter(values.iter()),
+    )?;
+    tracing::info!(
+        removed,
+        pictures = picture_ids.len(),
+        "near-duplicate suggestions dismissed"
+    );
+    Ok(removed as u32)
 }
 
 /// Points a version at another picture (used when linking a near-duplicate), then removes

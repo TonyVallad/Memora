@@ -135,7 +135,6 @@ function EventPage({
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [dir, setDir] = useState(thumbnailsDir);
   const [names, setNames] = useState<Record<string, string>>({});
-  const [albums, setAlbums] = useState<Awaited<ReturnType<typeof api.listAlbums>>>([]);
   const [mode, setMode] = useState<EventPanelMode>("event");
   const [preview, setPreview] = useState<DeletePreview | null>(null);
   const { run, error, busy } = useAction();
@@ -143,16 +142,14 @@ function EventPage({
   useEffect(() => {
     let cancelled = false;
     void run(async () => {
-      const [found, people, listed] = await Promise.all([
+      const [found, people] = await Promise.all([
         api.searchPictures({ people: [], matchAllPeople: false, eventId: event.id }),
         api.listPeople(),
-        api.listAlbums(),
       ]);
       if (cancelled) return;
       setHits(found.hits);
       setDir(found.thumbnailsDir);
       setNames(Object.fromEntries(people.items.map((person) => [person.id, person.displayName])));
-      setAlbums(listed);
     });
     return () => {
       cancelled = true;
@@ -181,7 +178,6 @@ function EventPage({
         registerVersionDrop={registerVersionDrop}
         onOpenPerson={onOpenPerson}
         onBack={onBack}
-        albums={albums}
         events={events
           .filter((item) => item.id !== event.id)
           .map((item) => ({ id: item.id, title: eventTitle(item, language, t) }))}

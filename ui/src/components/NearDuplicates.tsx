@@ -5,7 +5,10 @@ import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
+
+const PREVIEW_COUNT = 3;
 
 /** Pictures an import found that look like versions of pictures already in the library. */
 export function NearDuplicates({
@@ -19,6 +22,9 @@ export function NearDuplicates({
   const t = useT();
   const { libraryVersion, refresh } = useImport();
   const [view, setView] = useState<NearDuplicateView | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [confirmReject, setConfirmReject] = useState(false);
+  const { run, busy } = useAction();
   const limited = pictureIds !== undefined;
   const filterKey = pictureIds?.join("\0") ?? "";
 
@@ -44,13 +50,27 @@ export function NearDuplicates({
   const allowed = pictureIds ? new Set(pictureIds) : null;
   const items = (view?.items ?? []).filter((item) => !allowed || allowed.has(item.pictureId));
   if (!view || items.length === 0) return null;
+  const hidden = Math.max(0, items.length - PREVIEW_COUNT);
+  const visible = showAll || hidden === 0 ? items : items.slice(0, PREVIEW_COUNT);
+
+  const rejectAll = () =>
+    run(async () => {
+      await api.dismissAllNearDuplicates();
+      setConfirmReject(false);
+      refresh();
+    });
 
   return (
     <div className="panel">
-      <h3>{t("near-title")}</h3>
+      <div className="near-head">
+        <h3>{t("near-title")}</h3>
+        <button type="button" disabled={busy} onClick={() => setConfirmReject(true)}>
+          {t("near-reject-all")}
+        </button>
+      </div>
       <p className="muted">{t("near-body")}</p>
       <ul className="near-list">
-        {items.map((item) => (
+        {visible.map((item) => (
           <NearRow
             key={`${item.pictureId}:${item.otherId}`}
             item={item}
@@ -59,6 +79,21 @@ export function NearDuplicates({
           />
         ))}
       </ul>
+      {hidden > 0 && (
+        <button type="button" className="near-more" onClick={() => setShowAll((value) => !value)}>
+          {showAll ? t("near-show-fewer") : t("near-show-all", { count: items.length })}
+        </button>
+      )}
+      {confirmReject && (
+        <ConfirmDialog
+          title={t("near-reject-all-title")}
+          body={t("near-reject-all-body")}
+          confirmLabel={t("near-reject-all")}
+          busy={busy}
+          onConfirm={() => void rejectAll()}
+          onCancel={() => setConfirmReject(false)}
+        />
+      )}
     </div>
   );
 }

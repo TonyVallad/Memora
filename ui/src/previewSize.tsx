@@ -3,15 +3,17 @@ import { createContext, useContext, useState, type CSSProperties, type ReactNode
 import { api } from "./api";
 import { useT } from "./i18n";
 
-export type PreviewKind = "cards" | "people" | "pictures";
+export type PreviewKind = "cards" | "people" | "pictures" | "faces";
 
 export const CARD_SIZE = { min: 96, max: 280 };
 export const PICTURE_SIZE = { min: 96, max: 320 };
+export const FACE_REVIEW_SIZE = { min: 48, max: 120 };
 
 interface Sizes {
   cards: number;
   people: number;
   pictures: number;
+  faces: number;
 }
 
 interface PreviewSizes extends Sizes {
@@ -53,7 +55,10 @@ export function usePreviewSizes(): PreviewSizes {
 export function SizeSlider({ kind }: { kind: PreviewKind }) {
   const t = useT();
   const sizes = usePreviewSizes();
-  const limits = kind === "pictures" ? PICTURE_SIZE : CARD_SIZE;
+  const limits =
+    kind === "pictures" ? PICTURE_SIZE : kind === "faces" ? FACE_REVIEW_SIZE : CARD_SIZE;
+  const label =
+    kind === "pictures" ? "size-pictures" : kind === "faces" ? "size-faces" : "size-preview";
   return (
     <input
       className="size-slider"
@@ -61,7 +66,7 @@ export function SizeSlider({ kind }: { kind: PreviewKind }) {
       min={limits.min}
       max={limits.max}
       value={sizes[kind]}
-      aria-label={t(kind === "pictures" ? "size-pictures" : "size-preview")}
+      aria-label={t(label)}
       onChange={(event) => sizes.setSize(kind, Number(event.target.value), false)}
       onPointerUp={(event) => sizes.setSize(kind, Number(event.currentTarget.value), true)}
       onKeyUp={(event) => sizes.setSize(kind, Number(event.currentTarget.value), true)}
@@ -89,4 +94,8 @@ export function thumbStyle(size: number): CSSProperties {
 
 export function cardStyle(size: number): CSSProperties {
   return { "--card": `${size}px` } as CSSProperties;
+}
+
+export function faceReviewStyle(size: number): CSSProperties {
+  return { "--face-review": `${size}px` } as CSSProperties;
 }

@@ -4,31 +4,42 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   PICTURE_EXTENSIONS,
+  type ImportBatchSummary,
   type ImportProgress,
   type ImportReview as Review,
   type ImportSummary,
 } from "../api";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { ImportReview } from "./ImportReview";
 
 interface Props {
+  profileId: string;
   libraryPath: string;
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string) => void;
 }
+
+type ImportTab = "import" | "history";
 
 function asPaths(selected: string | string[] | null): string[] {
   if (selected === null) return [];
   return Array.isArray(selected) ? selected : [selected];
 }
 
-export function ImportSection({ libraryPath, registerVersionDrop, onOpenPerson }: Props) {
+export function ImportSection({
+  profileId,
+  libraryPath,
+  registerVersionDrop,
+  onOpenPerson,
+}: Props) {
   const t = useT();
   const { progress, summary, error, start, cancel, dismiss, libraryVersion, refresh } = useImport();
   const { run, error: reviewError } = useAction();
+  const [tab, setTab] = useState<ImportTab>("import");
   const [review, setReview] = useState<Review | null>(null);
   const [thumbs, setThumbs] = useState("");
   const [loaded, setLoaded] = useState(false);
@@ -65,41 +76,186 @@ export function ImportSection({ libraryPath, registerVersionDrop, onOpenPerson }
     );
   }
 
-  if (!running && review) {
-    return (
-      <ImportReview
-        review={review}
-        thumbnailsDir={thumbs}
-        summary={summary}
-        libraryPath={libraryPath}
-        registerVersionDrop={registerVersionDrop}
-        onOpenPerson={onOpenPerson}
-        onChanged={refresh}
-        onFinished={() => {
-          dismiss();
-          refresh();
-        }}
-      />
-    );
-  }
-
   return (
     <div className="import">
-      <p className="muted">{t("import-intro")}</p>
-      <div className="row">
-        <button className="primary" onClick={importFolders} disabled={running}>
-          {t("import-folder")}
-        </button>
-        <button onClick={importFiles} disabled={running}>
-          {t("import-files")}
-        </button>
+      <div className="page-tools">
+        <div className="tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            className={`tab${tab === "import" ? " active" : ""}`}
+            aria-selected={tab === "import"}
+            onClick={() => setTab("import")}
+          >
+            {t("import-tab-import")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`tab${tab === "history" ? " active" : ""}`}
+            aria-selected={tab === "history"}
+            onClick={() => setTab("history")}
+          >
+            {t("import-tab-history")}
+          </button>
+        </div>
       </div>
-      <p className="muted hint">{t("import-drop-hint")}</p>
 
-      {progress && <ProgressPanel progress={progress} onCancel={cancel} />}
-      {summary && !review && <SummaryPanel summary={summary} onDismiss={dismiss} />}
-      <ErrorText error={error ?? reviewError} />
+      {tab === "history" ? (
+        <ImportHistory libraryVersion={libraryVersion} onChanged={refresh} />
+      ) : !running && review ? (
+        <ImportReview
+          review={review}
+          thumbnailsDir={thumbs}
+          profileId={profileId}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onOpenPerson={onOpenPerson}
+          onChanged={refresh}
+          onFinished={() => {
+            dismiss();
+            refresh();
+          }}
+        />
+      ) : (
+        <>
+          <p className="muted">{t("import-intro")}</p>
+          <div className="row">
+            <button className="primary" onClick={importFolders} disabled={running}>
+              {t("import-folder")}
+            </button>
+            <button onClick={importFiles} disabled={running}>
+              {t("import-files")}
+            </button>
+          </div>
+          <p className="muted hint">{t("import-drop-hint")}</p>
+
+          {progress && <ProgressPanel progress={progress} onCancel={cancel} />}
+          {summary && !review && <SummaryPanel summary={summary} onDismiss={dismiss} />}
+          <ErrorText error={error ?? reviewError} />
+        </>
+      )}
     </div>
+  );
+}
+
+function ImportHistory({
+  libraryVersion,
+  onChanged,
+}: {
+  libraryVersion: number;
+  onChanged: () => void;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const { run, error, busy } = useAction();
+  const [batches, setBatches] = useState<ImportBatchSummary[]>([]);
+  const [pending, setPending] = useState<ImportBatchSummary | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void run(async () => {
+      const listed = await api.listImportBatches();
+      if (!cancelled) setBatches(listed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryVersion, run]);
+
+  const formatWhen = (unix: number): string => {
+    try {
+      return new Intl.DateTimeFormat(language, {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(unix * 1000));
+    } catch {
+      return String(unix);
+    }
+  };
+
+  return (
+    <div>
+      <p className="muted">{t("import-history-hint")}</p>
+      <ErrorText error={error} />
+      {batches.length === 0 ? (
+        <p className="muted">{t("import-history-empty")}</p>
+      ) : (
+        <ul className="import-history-list">
+          {batches.map((batch) => (
+            <li key={batch.id} className="import-history-row">
+              <div className="grow">
+                <div className="import-history-when">{formatWhen(batch.createdAt)}</div>
+                <div className="muted">
+                  {t("import-history-pictures", { count: batch.pictureCount })}
+                  {" · "}
+                  {t("import-history-in-albums", { count: batch.inAlbumCount })}
+                  {batch.looseCount > 0 && (
+                    <>
+                      {" · "}
+                      {t("import-history-loose", { count: batch.looseCount })}
+                    </>
+                  )}
+                </div>
+                {batch.albums.length > 0 && (
+                  <div className="muted">
+                    {t("import-history-albums", { names: batch.albums.join(", ") })}
+                  </div>
+                )}
+                {batch.status === "active" && (
+                  <div className="muted">{t("import-history-active")}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="icon-bin"
+                aria-label={t("import-history-delete")}
+                title={t("import-history-delete")}
+                disabled={busy}
+                onClick={() => setPending(batch)}
+              >
+                <BinIcon />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {pending && (
+        <ConfirmDialog
+          title={t("import-history-delete-title")}
+          confirmLabel={t("import-history-delete-confirm")}
+          busy={busy}
+          onCancel={() => setPending(null)}
+          onConfirm={() =>
+            void run(async () => {
+              await api.deleteImportBatch(pending.id);
+              setPending(null);
+              setBatches(await api.listImportBatches());
+              onChanged();
+            })
+          }
+          body={
+            <p>
+              {t("import-history-delete-body", {
+                pictures: pending.pictureCount,
+                albums: pending.albums.length,
+              })}
+            </p>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function BinIcon() {
+  return (
+    <svg className="mark-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 7h16" />
+      <path d="M9 7V5h6v2" />
+      <path d="M6 7l1 14h10l1-14" />
+      <path d="M10 11v6M14 11v6" />
+    </svg>
   );
 }
 

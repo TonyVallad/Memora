@@ -28,6 +28,7 @@ export function PictureDetailsPanel({ pictureId, thumbnailsDir, onClose }: Props
   const { libraryVersion } = useImport();
   const [details, setDetails] = useState<PictureDetails | null>(null);
   const [editing, setEditing] = useState(false);
+  const [hour24, setHour24] = useState(true);
   const { run, error } = useAction();
 
   useEffect(() => {
@@ -36,6 +37,18 @@ export function PictureDetailsPanel({ pictureId, thumbnailsDir, onClose }: Props
       setEditing(false);
     });
   }, [run, pictureId, libraryVersion]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStatus().then((status) => {
+      if (cancelled) return;
+      const profile = status.profiles.find((item) => item.id === status.activeProfileId);
+      setHour24(profile?.clock24h ?? true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [libraryVersion]);
 
   return (
     <aside className="side-panel">
@@ -53,7 +66,7 @@ export function PictureDetailsPanel({ pictureId, thumbnailsDir, onClose }: Props
           {editing ? (
             <PictureEditor details={details} onDone={() => setEditing(false)} />
           ) : (
-            <PictureInfo details={details} onEdit={() => setEditing(true)} />
+            <PictureInfo details={details} hour24={hour24} onEdit={() => setEditing(true)} />
           )}
         </>
       )}
@@ -61,7 +74,15 @@ export function PictureDetailsPanel({ pictureId, thumbnailsDir, onClose }: Props
   );
 }
 
-function PictureInfo({ details, onEdit }: { details: PictureDetails; onEdit: () => void }) {
+function PictureInfo({
+  details,
+  hour24,
+  onEdit,
+}: {
+  details: PictureDetails;
+  hour24: boolean;
+  onEdit: () => void;
+}) {
   const t = useT();
   const language = useLanguage();
   const place = [
@@ -75,7 +96,7 @@ function PictureInfo({ details, onEdit }: { details: PictureDetails; onEdit: () 
   const camera = [details.cameraMake, details.cameraModel].filter(Boolean).join(" ");
   const dateText = details.date
     ? formatPartialDate(details.date, language, t) +
-      (details.time ? ` · ${formatTime(details.time)}` : "")
+      (details.time ? ` · ${formatTime(details.time, hour24)}` : "")
     : null;
 
   return (

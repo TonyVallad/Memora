@@ -1,0 +1,440 @@
+//! Compare on-disk paths to the album-owned layout and apply moves the user accepts.
+//! Also used after date / album / import changes so files land in the right folder immediately.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::catalog;
+use crate::dates::PartialDate;
+use crate::error::{CoreError, Result};
+use crate::layout::{self, AlbumDateMode};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReorganizeMove {
+    pub picture_id: Uuid,
+    pub from_path: String,
+    pub to_path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReorganizePlan {
+    pub moves: Vec<ReorganizeMove>,
+    pub conflicts: Vec<String>,
+}
+
+struct AlbumRow {
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    name: String,
+    date_mode: AlbumDateMode,
+    start: Option<PartialDate>,
+    on_timeline: bool,
+}
+
+/// Builds the list of file moves needed so every version sits in its home album folder
+/// (or the year / Undated folder when there is no album).
+pub fn plan_reorganize(root: &Path, conn: &Connection) -> Result<ReorganizePlan> {
+    plan_for_pictures(root, conn, None)
+}
+
+/// Moves only the given pictures (and their versions) to the expected folders.
+pub fn reorganize_pictures(root: &Path, conn: &Connection, picture_ids: &[Uuid]) -> Result<u32> {
+    if picture_ids.is_empty() {
+        return Ok(0);
+    }
+    let plan = plan_for_pictures(root, conn, Some(picture_ids))?;
+    if !plan.conflicts.is_empty() {
+        tracing::warn!(
+            conflicts = plan.conflicts.len(),
+            "reorganize skipped due to conflicts"
+        );
+        return Err(CoreError::ReorganizeBlocked(plan.conflicts.join("; ")));
+    }
+    apply_reorganize(root, conn, &plan)
+}
+
+/// All pictures whose home album is `album_id` or a descendant of it.
+pub fn reorganize_album_tree(root: &Path, conn: &Connection, album_id: Uuid) -> Result<u32> {
+    let ids = pictures_in_album_tree(conn, album_id)?;
+    reorganize_pictures(root, conn, &ids)
+}
+
+fn plan_for_pictures(
+    root: &Path,
+    conn: &Connection,
+    only: Option<&[Uuid]>,
+) -> Result<ReorganizePlan> {
+    let _ = root;
+    let albums = load_albums(conn)?;
+    let album_by_id: HashMap<Uuid, &AlbumRow> = albums.iter().map(|a| (a.id, a)).collect();
+    let first_dates = first_picture_dates(conn)?;
+    let mut moves = Vec::new();
+    let mut conflicts = Vec::new();
+    let filter: Option<HashSet<Uuid>> = only.map(|ids| ids.iter().copied().collect());
+
+    let mut statement = conn.prepare(
+        "SELECT p.id, p.album_id, p.date_precision, p.date_year, p.date_month, p.date_day,
+                v.path
+           FROM picture p
+           JOIN version v ON v.picture_id = p.id
+          ORDER BY p.id, v.is_primary DESC, v.created_at",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let album: Option<String> = row.get(1)?;
+            Ok((
+                parse_uuid(row.get(0)?)?,
+                album
+                    .map(|text| {
+                        Uuid::parse_str(&text).map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                1,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        })
+                    })
+                    .transpose()?,
+                catalog::date_from_row(row, 2)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut seen_targets: HashMap<String, Uuid> = HashMap::new();
+    for (picture_id, album_id, picture_date, path) in rows {
+        if let Some(filter) = &filter
+            && !filter.contains(&picture_id)
+        {
+            continue;
+        }
+        let folder = expected_folder(
+            album_id,
+            picture_date,
+            &album_by_id,
+            &first_dates,
+            &mut conflicts,
+        );
+        let file_name = path.rsplit('/').next().unwrap_or(&path);
+        let to_path = if folder.is_empty() {
+            file_name.to_owned()
+        } else {
+            format!("{folder}/{file_name}")
+        };
+        if to_path == path {
+            continue;
+        }
+        if let Some(other) = seen_targets.get(&to_path) {
+            conflicts.push(format!(
+                "two versions would land on {to_path} ({picture_id} and {other})"
+            ));
+            continue;
+        }
+        seen_targets.insert(to_path.clone(), picture_id);
+        let reason = match album_id {
+            Some(_) => "home album folder".to_owned(),
+            None => "year folder (no album)".to_owned(),
+        };
+        moves.push(ReorganizeMove {
+            picture_id,
+            from_path: path,
+            to_path,
+            reason,
+        });
+    }
+
+    Ok(ReorganizePlan { moves, conflicts })
+}
+
+/// Applies an accepted plan: moves files under the library and updates version paths.
+/// Afterwards removes every empty folder under the library (including leftovers from
+/// earlier moves that were not sources of this plan).
+pub fn apply_reorganize(root: &Path, conn: &Connection, plan: &ReorganizePlan) -> Result<u32> {
+    if !plan.conflicts.is_empty() {
+        return Err(CoreError::ReorganizeBlocked(plan.conflicts.join("; ")));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let mut applied = 0u32;
+    for item in &plan.moves {
+        let from = layout::library_path(root, &item.from_path);
+        let mut to = layout::library_path(root, &item.to_path);
+        let mut to_path = item.to_path.clone();
+        if !from.is_file() {
+            tracing::warn!(from = %item.from_path, "reorganize skipped missing file");
+            continue;
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|source| CoreError::Io {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        if to.exists() && to != from {
+            let parent = to.parent().unwrap_or(root);
+            let name = to.file_name().and_then(|n| n.to_str()).unwrap_or("picture");
+            let unique =
+                layout::unique_file_name(name, |candidate| parent.join(candidate).exists());
+            to = parent.join(&unique);
+            let folder = item
+                .to_path
+                .rsplit_once('/')
+                .map(|(folder, _)| folder)
+                .unwrap_or("");
+            to_path = if folder.is_empty() {
+                unique
+            } else {
+                format!("{folder}/{unique}")
+            };
+        }
+        if to != from {
+            fs::rename(&from, &to).map_err(|source| CoreError::Io {
+                path: from.clone(),
+                source,
+            })?;
+            move_sidecar(&from, &to)?;
+        }
+        tx.execute(
+            "UPDATE version SET path = ?1 WHERE path = ?2",
+            params![to_path, item.from_path],
+        )?;
+        applied += 1;
+    }
+    tx.commit()?;
+    prune_empty_library_folders(root);
+    tracing::info!(applied, "library reorganized");
+    Ok(applied)
+}
+
+fn expected_folder(
+    album_id: Option<Uuid>,
+    picture_date: Option<PartialDate>,
+    albums: &HashMap<Uuid, &AlbumRow>,
+    first_dates: &HashMap<Uuid, Option<PartialDate>>,
+    conflicts: &mut Vec<String>,
+) -> String {
+    let Some(album_id) = album_id else {
+        return layout::loose_picture_folder(picture_date);
+    };
+    let Some(album) = albums.get(&album_id) else {
+        conflicts.push(format!("picture album {album_id} is missing"));
+        return layout::loose_picture_folder(picture_date);
+    };
+    let mut chain = Vec::new();
+    let mut walk = Some(album_id);
+    let mut guard = HashSet::new();
+    while let Some(id) = walk {
+        if !guard.insert(id) {
+            conflicts.push(format!("album cycle involving {id}"));
+            return layout::loose_picture_folder(picture_date);
+        }
+        let Some(row) = albums.get(&id) else {
+            break;
+        };
+        chain.push(*row);
+        walk = row.parent_id;
+    }
+    chain.reverse();
+    let leaf = chain.last().copied().unwrap_or(*album);
+    let name_only = chain.first().is_some_and(|root| !root.on_timeline);
+    let ancestors: Vec<(String, Option<PartialDate>)> = chain
+        .iter()
+        .take(chain.len().saturating_sub(1))
+        .map(|row| {
+            let first = first_dates.get(&row.id).copied().flatten();
+            (
+                row.name.clone(),
+                layout::album_effective_start(row.date_mode, row.start, first),
+            )
+        })
+        .collect();
+    let first = first_dates.get(&leaf.id).copied().flatten();
+    let start = layout::album_effective_start(leaf.date_mode, leaf.start, first);
+    layout::album_folder(&ancestors, &leaf.name, start, name_only)
+}
+
+fn pictures_in_album_tree(conn: &Connection, album_id: Uuid) -> Result<Vec<Uuid>> {
+    let albums = load_albums(conn)?;
+    let mut subtree = HashSet::new();
+    subtree.insert(album_id);
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for row in &albums {
+            if let Some(parent) = row.parent_id
+                && subtree.contains(&parent)
+                && subtree.insert(row.id)
+            {
+                grew = true;
+            }
+        }
+    }
+    let mut statement =
+        conn.prepare("SELECT id, album_id FROM picture WHERE album_id IS NOT NULL")?;
+    let rows = statement.query_map([], |row| {
+        let album: String = row.get(1)?;
+        Ok((parse_uuid(row.get(0)?)?, parse_uuid(album)?))
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let (picture_id, home) = row?;
+        if subtree.contains(&home) {
+            ids.push(picture_id);
+        }
+    }
+    Ok(ids)
+}
+
+fn load_albums(conn: &Connection) -> Result<Vec<AlbumRow>> {
+    let mut statement = conn.prepare(
+        "SELECT id, parent_id, name, date_mode,
+                start_precision, start_year, start_month, start_day, on_timeline
+           FROM album",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            let mode: String = row.get(3)?;
+            let parent: Option<String> = row.get(1)?;
+            Ok(AlbumRow {
+                id: parse_uuid(row.get(0)?)?,
+                parent_id: parent
+                    .map(|text| {
+                        Uuid::parse_str(&text).map_err(|error| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                1,
+                                rusqlite::types::Type::Text,
+                                Box::new(error),
+                            )
+                        })
+                    })
+                    .transpose()?,
+                name: row.get(2)?,
+                date_mode: AlbumDateMode::parse(&mode).unwrap_or(AlbumDateMode::Unknown),
+                start: catalog::date_from_row(row, 4)?,
+                on_timeline: row.get::<_, i64>(8)? != 0,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
+fn first_picture_dates(conn: &Connection) -> Result<HashMap<Uuid, Option<PartialDate>>> {
+    let mut statement = conn.prepare(
+        "SELECT album_id, date_precision, date_year, date_month, date_day
+           FROM picture
+          WHERE album_id IS NOT NULL
+          ORDER BY album_id, sort_key",
+    )?;
+    let mut map = HashMap::new();
+    let rows = statement.query_map([], |row| {
+        Ok((parse_uuid(row.get(0)?)?, catalog::date_from_row(row, 1)?))
+    })?;
+    for row in rows {
+        let (album_id, date) = row?;
+        map.entry(album_id).or_insert(date);
+    }
+    Ok(map)
+}
+
+fn move_sidecar(from: &Path, to: &Path) -> Result<()> {
+    let from_side = sidecar_path(from);
+    if !from_side.is_file() {
+        return Ok(());
+    }
+    let to_side = sidecar_path(to);
+    if let Some(parent) = to_side.parent() {
+        fs::create_dir_all(parent).map_err(|source| CoreError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    fs::rename(&from_side, &to_side).map_err(|source| CoreError::Io {
+        path: from_side,
+        source,
+    })?;
+    Ok(())
+}
+
+fn sidecar_path(file: &Path) -> PathBuf {
+    let mut name = file.file_name().map(|n| n.to_owned()).unwrap_or_default();
+    name.push(".xmp");
+    file.with_file_name(name)
+}
+
+pub fn remove_empty_folders(root: &Path, folder: &Path) {
+    let mut current = Some(folder);
+    while let Some(dir) = current.filter(|dir| *dir != root && dir.starts_with(root)) {
+        if !dir.exists() {
+            current = dir.parent();
+            continue;
+        }
+        let empty = fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+        if !empty || fs::remove_dir(dir).is_err() {
+            return;
+        }
+        tracing::debug!(path = %dir.display(), "empty folder removed");
+        current = dir.parent();
+    }
+}
+
+/// Depth-first removal of every empty directory under the library root.
+pub fn prune_empty_library_folders(root: &Path) {
+    fn walk(root: &Path, dir: &Path) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let children: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        for child in &children {
+            if child.is_dir() {
+                walk(root, child);
+            }
+        }
+        if dir == root {
+            return;
+        }
+        let empty = fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none());
+        if empty && fs::remove_dir(dir).is_ok() {
+            tracing::debug!(path = %dir.display(), "empty folder removed");
+        }
+    }
+    if root.is_dir() {
+        walk(root, root);
+    }
+}
+
+fn parse_uuid(text: String) -> rusqlite::Result<Uuid> {
+    Uuid::parse_str(&text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prune_removes_nested_empty_folders_and_keeps_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let keep = root.join("2023").join("keep");
+        fs::create_dir_all(&keep).unwrap();
+        fs::write(keep.join("a.jpg"), b"x").unwrap();
+        let empty_nested = root.join("2019").join("2019-06 Trip").join("rolls");
+        fs::create_dir_all(&empty_nested).unwrap();
+        fs::create_dir_all(root.join("Undated").join("orphan")).unwrap();
+
+        prune_empty_library_folders(root);
+
+        assert!(keep.join("a.jpg").is_file());
+        assert!(root.join("2023").is_dir());
+        assert!(!root.join("2019").exists());
+        assert!(!root.join("Undated").exists());
+    }
+}

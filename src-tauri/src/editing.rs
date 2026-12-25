@@ -64,6 +64,25 @@ pub async fn edit_event_pictures(
 }
 
 #[tauri::command]
+pub async fn edit_pictures_date(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    writes: State<'_, FileJobs>,
+    edit: editing::BulkDateEdit,
+) -> CommandResult<BulkEditSummary> {
+    let access = prepare(&state, &imports, &rescans)?;
+    let writes = writes.inner().clone();
+    run_blocking(access, move |a| {
+        file_job::run(&app, &writes, "metadata", || {
+            editing::edit_pictures_date(&a.root, &mut a.conn, &edit)
+        })
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn edit_event(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -202,6 +221,56 @@ pub async fn remove_version(
     .await
 }
 
+#[tauri::command]
+pub async fn unlink_version(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    version_id: Uuid,
+) -> CommandResult<Uuid> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        versions::unlink_version(&a.root, &a.thumbnails_dir, &mut a.conn, version_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn set_version_suffix(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    version_id: Uuid,
+    name: Option<String>,
+) -> CommandResult<memora_core::catalog::VersionInfo> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        versions::set_version_suffix(&a.root, &mut a.conn, version_id, name.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn rotate_version(
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    version_id: Uuid,
+    direction: versions::RotateDirection,
+) -> CommandResult<memora_core::catalog::VersionInfo> {
+    let access = prepare(&state, &imports, &rescans)?;
+    run_blocking(access, move |a| {
+        versions::rotate_version(
+            &a.root,
+            &a.thumbnails_dir,
+            &mut a.conn,
+            version_id,
+            direction,
+        )
+    })
+    .await
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct NearDuplicateView {
@@ -230,6 +299,26 @@ pub fn dismiss_near_duplicate(
         inner.library()?.conn(),
         picture_id,
         other_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn dismiss_all_near_duplicates(state: State<'_, AppState>) -> CommandResult<u32> {
+    let inner = state.lock();
+    Ok(catalog::dismiss_all_near_duplicates(
+        inner.library()?.conn(),
+    )?)
+}
+
+#[tauri::command]
+pub fn dismiss_near_duplicates_among(
+    state: State<'_, AppState>,
+    picture_ids: Vec<Uuid>,
+) -> CommandResult<u32> {
+    let inner = state.lock();
+    Ok(catalog::dismiss_near_duplicates_among(
+        inner.library()?.conn(),
+        &picture_ids,
     )?)
 }
 

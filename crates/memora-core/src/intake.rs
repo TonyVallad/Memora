@@ -11,11 +11,12 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::catalog::{self, PictureThumb};
+use crate::catalog::{self, PictureThumb, VersionInfo};
 use crate::dates::PartialDate;
 use crate::error::{CoreError, Result};
+use crate::geo::{self, PlaceRequest};
 use crate::layout::{self, EventKey};
-use crate::metadata;
+use crate::metadata::{self, LocationPrecision};
 use crate::organize::{self, AlbumSummary};
 use crate::people::{self, FaceView};
 
@@ -35,9 +36,24 @@ pub struct ImportReview {
     pub phase: String,
     pub suggestions: Vec<SuggestionView>,
     pub loose: Vec<Uuid>,
-    pub pictures: Vec<PictureThumb>,
+    pub pictures: Vec<ImportPicture>,
     pub albums: Vec<AlbumSummary>,
     pub events: Vec<EventOption>,
+}
+
+/// Batch picture still standing on its own (not absorbed as another picture's version).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPicture {
+    pub id: Uuid,
+    pub has_thumbnail: bool,
+    /// Library-relative path of the original file (for filename sort and labels).
+    pub path: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub primary_version_id: Option<Uuid>,
+    pub original_version_id: Option<Uuid>,
+    pub versions: Vec<VersionInfo>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -69,6 +85,24 @@ pub struct AssignRequest {
     pub album: Option<GroupTarget>,
     pub event: Option<EventTarget>,
     pub link_event_id: Option<Uuid>,
+    /// `manual`, `from_pictures`, or `unknown`. Applied when a new album is created.
+    #[serde(default)]
+    pub album_date_mode: Option<String>,
+    #[serde(default)]
+    pub album_start: Option<PartialDate>,
+    #[serde(default)]
+    pub album_end: Option<PartialDate>,
+    /// Nest under this album when creating a new one. Subfolder suggestions infer a parent
+    /// when this is omitted.
+    #[serde(default)]
+    pub album_parent_id: Option<Uuid>,
+    #[serde(default)]
+    pub album_latitude: Option<f64>,
+    #[serde(default)]
+    pub album_longitude: Option<f64>,
+    /// `exact`, `city`, `region`, or `country`.
+    #[serde(default)]
+    pub album_precision: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -94,6 +128,7 @@ struct Item {
     picture_id: Uuid,
     source_id: String,
     folder: String,
+    #[allow(dead_code)]
     has_thumbnail: bool,
 }
 
@@ -114,7 +149,7 @@ pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Opt
     let batch_id = Uuid::new_v4();
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO import_batch (id, created_at, phase) VALUES (?1, ?2, 'versions')",
+        "INSERT INTO import_batch (id, created_at, phase, status) VALUES (?1, ?2, 'versions', 'active')",
         params![batch_id.to_string(), now_unix()],
     )?;
 
@@ -191,22 +226,45 @@ pub fn review(conn: &Connection) -> Result<Option<ImportReview>> {
     let mains = main_events(conn, batch_id)?;
     drop_empty_suggestions(conn, &suggestions, &items)?;
 
-    let suggestions = suggestions
+    let mut suggestions = suggestions
         .into_iter()
         .filter_map(|row| {
             let picture_ids = pictures_for(&row, &items);
             if picture_ids.is_empty() {
                 return None;
             }
-            Some(SuggestionView {
-                id: row.id,
-                role: row.role,
-                name: row.name,
-                date: row.date,
-                main_event_id: mains.get(&row.source_id).copied().flatten(),
-                picture_ids,
-            })
+            let date = row
+                .date
+                .or_else(|| earliest_filename_date(conn, &picture_ids).ok().flatten());
+            let depth = if row.folder.is_empty() {
+                0
+            } else {
+                row.folder
+                    .split('/')
+                    .filter(|part| !part.is_empty())
+                    .count()
+            };
+            Some((
+                depth,
+                SuggestionView {
+                    id: row.id,
+                    role: row.role,
+                    name: row.name,
+                    date,
+                    main_event_id: mains.get(&row.source_id).copied().flatten(),
+                    picture_ids,
+                },
+            ))
         })
+        .collect::<Vec<_>>();
+    suggestions.sort_by(|(left_depth, left), (right_depth, right)| {
+        left_depth
+            .cmp(right_depth)
+            .then_with(|| left.name.to_lowercase().cmp(&right.name.to_lowercase()))
+    });
+    let suggestions = suggestions
+        .into_iter()
+        .map(|(_, suggestion)| suggestion)
         .collect::<Vec<_>>();
 
     let loose = loose_ids(conn, &items)?;
@@ -224,16 +282,40 @@ pub fn review(conn: &Connection) -> Result<Option<ImportReview>> {
         loose,
         pictures: items
             .into_iter()
-            .map(|item| PictureThumb {
-                id: item.picture_id,
-                has_thumbnail: item.has_thumbnail,
-                width: None,
-                height: None,
-            })
-            .collect(),
+            .map(|item| import_picture(conn, item.picture_id))
+            .collect::<Result<Vec<_>>>()?,
         albums: organize::list_albums(conn)?,
         events: event_options(conn)?,
     }))
+}
+
+fn import_picture(conn: &Connection, id: Uuid) -> Result<ImportPicture> {
+    let details = catalog::picture_details(conn, id)?;
+    let thumb = catalog::picture_thumb(conn, id)?.unwrap_or(PictureThumb {
+        id,
+        has_thumbnail: details.has_thumbnail,
+        width: None,
+        height: None,
+        primary_version_id: None,
+        original_version_id: None,
+    });
+    let path = details
+        .versions
+        .iter()
+        .find(|version| version.kind == "original")
+        .or_else(|| details.versions.first())
+        .map(|version| version.path.clone())
+        .unwrap_or_default();
+    Ok(ImportPicture {
+        id: thumb.id,
+        has_thumbnail: thumb.has_thumbnail,
+        path,
+        width: thumb.width,
+        height: thumb.height,
+        primary_version_id: thumb.primary_version_id,
+        original_version_id: thumb.original_version_id,
+        versions: details.versions,
+    })
 }
 
 /// Creates or extends the chosen album and event, then drops that suggestion.
@@ -274,14 +356,56 @@ pub fn assign(root: &Path, conn: &mut Connection, request: &AssignRequest) -> Re
     if let Some(album) = &request.album {
         let created = matches!(album, GroupTarget::New { .. });
         let album_id = match album {
-            GroupTarget::New { name } => organize::create_album(conn, name)?.id,
+            GroupTarget::New { name } => {
+                let parent = request
+                    .album_parent_id
+                    .or(infer_parent_album(conn, request)?);
+                organize::create_child_album(conn, name, parent)?.id
+            }
             GroupTarget::Existing { id } => {
-                add_pictures(conn, *id, &request.picture_ids)?;
+                add_pictures(root, conn, *id, &request.picture_ids)?;
                 *id
             }
         };
         if created {
-            organize::set_album_pictures(conn, album_id, &request.picture_ids)?;
+            remember_batch_album(conn, request.batch_id, album_id)?;
+            organize::set_album_pictures(root, conn, album_id, &request.picture_ids)?;
+            let mode =
+                request
+                    .album_date_mode
+                    .as_deref()
+                    .unwrap_or(if request.album_start.is_some() {
+                        "manual"
+                    } else {
+                        "from_pictures"
+                    });
+            organize::set_album_dates(
+                root,
+                conn,
+                album_id,
+                mode,
+                request.album_start,
+                request.album_end,
+            )?;
+            if let (Some(latitude), Some(longitude)) =
+                (request.album_latitude, request.album_longitude)
+            {
+                let precision = request
+                    .album_precision
+                    .as_deref()
+                    .and_then(LocationPrecision::parse)
+                    .unwrap_or(LocationPrecision::City);
+                geo::place_album(
+                    conn,
+                    &PlaceRequest {
+                        id: album_id,
+                        latitude,
+                        longitude,
+                        precision,
+                        from_search: true,
+                    },
+                )?;
+            }
         }
         let link = request.link_event_id.or(event_id);
         link_album(conn, album_id, link)?;
@@ -316,10 +440,34 @@ pub fn skip(conn: &Connection, suggestion_id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Puts a picture back on the active import batch (e.g. after unlinking a version).
+pub fn reattach_to_active_batch(conn: &Connection, picture_id: Uuid) -> Result<()> {
+    let Some((batch_id, _)) = newest_batch(conn)? else {
+        return Ok(());
+    };
+    let status: Option<String> = conn
+        .query_row(
+            "SELECT status FROM import_batch WHERE id = ?1",
+            params![batch_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if status.as_deref() != Some("active") {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO import_item (batch_id, picture_id, source_id, folder)
+         VALUES (?1, ?2, '', '')",
+        params![batch_id.to_string(), picture_id.to_string()],
+    )?;
+    tracing::debug!(%batch_id, %picture_id, "picture reattached to import batch");
+    Ok(())
+}
+
 pub fn set_phase(conn: &Connection, batch_id: Uuid, phase: &str) -> Result<()> {
     if !matches!(
         phase,
-        "versions" | "organize" | "people" | "suggest" | "tag" | "recap"
+        "versions" | "organize" | "dates" | "people" | "suggest" | "tag" | "recap"
     ) {
         return Err(CoreError::ImportChoice);
     }
@@ -335,20 +483,153 @@ pub fn set_phase(conn: &Connection, batch_id: Uuid, phase: &str) -> Result<()> {
 }
 
 pub fn dismiss(conn: &Connection, batch_id: Uuid) -> Result<()> {
-    let removed = conn.execute(
-        "DELETE FROM import_batch WHERE id = ?1",
+    let updated = conn.execute(
+        "UPDATE import_batch SET status = 'done', phase = 'recap' WHERE id = ?1",
         params![batch_id.to_string()],
     )?;
-    if removed == 0 {
+    if updated == 0 {
         return Err(CoreError::ImportChoice);
     }
-    tracing::info!(%batch_id, "import review dismissed");
+    conn.execute(
+        "DELETE FROM import_suggestion WHERE batch_id = ?1",
+        params![batch_id.to_string()],
+    )?;
+    tracing::info!(%batch_id, "import review finished");
     Ok(())
 }
 
-/// Faces on the pictures of one import: suggestions to confirm, and how many are already tagged.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBatchSummary {
+    pub id: Uuid,
+    pub created_at: i64,
+    pub status: String,
+    pub picture_count: u32,
+    pub in_album_count: u32,
+    pub loose_count: u32,
+    pub albums: Vec<String>,
+}
+
+/// Finished (and any leftover active) batches for the Import History tab.
+pub fn list_batches(conn: &Connection) -> Result<Vec<ImportBatchSummary>> {
+    let mut statement = conn.prepare(
+        "SELECT id, created_at, status FROM import_batch
+          ORDER BY created_at DESC, id DESC",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                uuid_text(&row.get::<_, String>(0)?)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, created_at, status)| batch_summary(conn, id, created_at, status))
+        .collect()
+}
+
+fn batch_summary(
+    conn: &Connection,
+    id: Uuid,
+    created_at: i64,
+    status: String,
+) -> Result<ImportBatchSummary> {
+    let picture_count: u32 = conn.query_row(
+        "SELECT COUNT(*) FROM import_item WHERE batch_id = ?1",
+        params![id.to_string()],
+        |row| row.get(0),
+    )?;
+    let in_album_count: u32 = conn.query_row(
+        "SELECT COUNT(*) FROM import_item i
+          JOIN picture p ON p.id = i.picture_id
+         WHERE i.batch_id = ?1 AND p.album_id IS NOT NULL",
+        params![id.to_string()],
+        |row| row.get(0),
+    )?;
+    let mut album_stmt = conn.prepare(
+        "SELECT a.name FROM import_batch_album ba
+          JOIN album a ON a.id = ba.album_id
+         WHERE ba.batch_id = ?1
+         ORDER BY a.name COLLATE NOCASE",
+    )?;
+    let albums = album_stmt
+        .query_map(params![id.to_string()], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ImportBatchSummary {
+        id,
+        created_at,
+        status,
+        picture_count,
+        in_album_count,
+        loose_count: picture_count.saturating_sub(in_album_count),
+        albums,
+    })
+}
+
+/// Deletes the batch's picture files and albums created by it. People stay.
+pub fn delete_batch(
+    root: &Path,
+    thumbnails_dir: &Path,
+    conn: &mut Connection,
+    batch_id: Uuid,
+) -> Result<u32> {
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM import_batch WHERE id = ?1",
+            params![batch_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if exists.is_none() {
+        return Err(CoreError::ImportChoice);
+    }
+    let picture_ids: Vec<Uuid> = {
+        let mut stmt = conn.prepare("SELECT picture_id FROM import_item WHERE batch_id = ?1")?;
+        let rows = stmt.query_map(params![batch_id.to_string()], |row| {
+            uuid_text(&row.get::<_, String>(0)?)
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    let album_ids: Vec<Uuid> = {
+        let mut stmt =
+            conn.prepare("SELECT album_id FROM import_batch_album WHERE batch_id = ?1")?;
+        let rows = stmt.query_map(params![batch_id.to_string()], |row| {
+            uuid_text(&row.get::<_, String>(0)?)
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+
+    let removed = organize::delete_pictures(root, thumbnails_dir, conn, &picture_ids)?;
+    for album_id in album_ids {
+        if organize::album(conn, album_id).is_ok() {
+            organize::delete_album(root, thumbnails_dir, conn, album_id, false)?;
+        }
+    }
+    conn.execute(
+        "DELETE FROM import_batch WHERE id = ?1",
+        params![batch_id.to_string()],
+    )?;
+    crate::reorganize::remove_empty_folders(root, root);
+    // Walk top-level children that may now be empty year folders.
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                crate::reorganize::remove_empty_folders(root, &path);
+            }
+        }
+    }
+    tracing::info!(%batch_id, pictures = removed, "import batch deleted");
+    Ok(removed)
+}
+
+/// Faces on the pictures of one import: suggestions to confirm, leftover unknown faces
+/// grouped by resemblance, and how many are already tagged.
 pub struct BatchFaces {
     pub suggested: Vec<FaceView>,
+    pub untagged: Vec<Vec<FaceView>>,
     pub confirmed: usize,
 }
 
@@ -359,7 +640,9 @@ pub fn batch_faces(conn: &Connection, batch_id: Uuid) -> Result<BatchFaces> {
     }
     let mut suggested = Vec::new();
     let mut confirmed = 0;
+    let mut picture_ids = std::collections::HashSet::new();
     for item in items(conn, batch_id)? {
+        picture_ids.insert(item.picture_id);
         for face in people::faces_for_picture(conn, item.picture_id)? {
             if face.status == "suggested" {
                 suggested.push(face);
@@ -374,14 +657,17 @@ pub fn batch_faces(conn: &Connection, batch_id: Uuid) -> Result<BatchFaces> {
             .partial_cmp(&left.confidence)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
+    let untagged = people::unknown_groups_among(conn, &picture_ids)?;
     tracing::debug!(
         %batch_id,
         suggested = suggested.len(),
+        untagged = untagged.iter().map(Vec::len).sum::<usize>(),
         confirmed,
         "import faces loaded"
     );
     Ok(BatchFaces {
         suggested,
+        untagged,
         confirmed,
     })
 }
@@ -417,7 +703,9 @@ fn batch_exists(conn: &Connection, batch_id: Uuid) -> Result<bool> {
 
 fn newest_batch(conn: &Connection) -> Result<Option<(Uuid, String)>> {
     conn.query_row(
-        "SELECT id, phase FROM import_batch ORDER BY created_at DESC, id DESC LIMIT 1",
+        "SELECT id, phase FROM import_batch
+          WHERE status = 'active'
+          ORDER BY created_at DESC, id DESC LIMIT 1",
         [],
         |row| Ok((uuid_text(&row.get::<_, String>(0)?)?, row.get(1)?)),
     )
@@ -438,7 +726,7 @@ fn items(conn: &Connection, batch_id: Uuid) -> Result<Vec<Item>> {
             picture_id: uuid_text(&row.get::<_, String>(0)?)?,
             source_id: row.get(1)?,
             folder: row.get(2)?,
-            has_thumbnail: row.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0,
+            has_thumbnail: row.get::<_, Option<i64>>(3)?.unwrap_or(0) != 0, // kept for Item shape / SQL
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -593,14 +881,22 @@ fn create_event(conn: &Connection, name: &str, date: Option<PartialDate>) -> Res
     catalog::find_or_create_event(conn, &key, &folder)
 }
 
-fn add_pictures(conn: &Connection, album_id: Uuid, pictures: &[Uuid]) -> Result<()> {
+fn add_pictures(root: &Path, conn: &Connection, album_id: Uuid, pictures: &[Uuid]) -> Result<()> {
     let mut owned = organize::album(conn, album_id)?.pictures;
     for picture in pictures {
         if !owned.contains(picture) {
             owned.push(*picture);
         }
     }
-    organize::set_album_pictures(conn, album_id, &owned)?;
+    organize::set_album_pictures(root, conn, album_id, &owned)?;
+    Ok(())
+}
+
+fn remember_batch_album(conn: &Connection, batch_id: Uuid, album_id: Uuid) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO import_batch_album (batch_id, album_id) VALUES (?1, ?2)",
+        params![batch_id.to_string(), album_id.to_string()],
+    )?;
     Ok(())
 }
 
@@ -872,11 +1168,98 @@ fn source_name(source_id: &str) -> String {
 }
 
 fn title_and_date(folder_name: &str) -> (String, Option<PartialDate>) {
-    match crate::dates::parse_date_prefix(folder_name) {
-        Some((date, rest)) if !rest.is_empty() => (rest.to_owned(), Some(date)),
-        Some((date, _)) => (folder_name.to_owned(), Some(date)),
-        None => (folder_name.to_owned(), None),
+    let parsed = crate::dates::parse_folder_dates(folder_name);
+    (parsed.name, parsed.start)
+}
+
+fn parent_folder(folder: &str) -> Option<&str> {
+    folder
+        .rsplit_once('/')
+        .map(|(parent, _)| parent)
+        .or(if folder.is_empty() { None } else { Some("") })
+}
+
+/// Album already assigned to pictures in the parent folder of this suggestion (same import source).
+fn infer_parent_album(conn: &Connection, request: &AssignRequest) -> Result<Option<Uuid>> {
+    let Some(suggestion_id) = request.suggestion_id else {
+        return Ok(None);
+    };
+    let Some(row) = suggestions(conn, request.batch_id)?
+        .into_iter()
+        .find(|item| item.id == suggestion_id)
+    else {
+        return Ok(None);
+    };
+    if row.role != "sub" {
+        return Ok(None);
     }
+    let Some(parent) = parent_folder(&row.folder) else {
+        return Ok(None);
+    };
+    let batch_items = items(conn, request.batch_id)?;
+    let mut fallback = None;
+    for item in &batch_items {
+        if item.source_id != row.source_id {
+            continue;
+        }
+        let in_parent_folder = if parent.is_empty() {
+            item.folder.is_empty()
+        } else {
+            item.folder == parent
+        };
+        let album_id: Option<String> = conn
+            .query_row(
+                "SELECT album_id FROM picture WHERE id = ?1",
+                params![item.picture_id.to_string()],
+                |db_row| db_row.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(album_id) = album_id
+            .as_deref()
+            .map(|text| uuid_owned(text.to_owned()))
+            .transpose()?
+        else {
+            continue;
+        };
+        if in_parent_folder {
+            return Ok(Some(album_id));
+        }
+        if fallback.is_none() {
+            fallback = Some(album_id);
+        }
+    }
+    Ok(fallback)
+}
+
+fn earliest_filename_date(conn: &Connection, picture_ids: &[Uuid]) -> Result<Option<PartialDate>> {
+    let mut best: Option<PartialDate> = None;
+    for picture_id in picture_ids {
+        let path: Option<String> = conn
+            .query_row(
+                "SELECT v.path FROM picture p
+                 JOIN version v ON v.id = p.primary_version_id
+                 WHERE p.id = ?1",
+                params![picture_id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(path) = path else {
+            continue;
+        };
+        let Some(name) = Path::new(&path).file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let Some(date) = crate::dates::parse_date_in_name(name) else {
+            continue;
+        };
+        best = Some(match best {
+            None => date,
+            Some(current) if date.sort_key(None) < current.sort_key(None) => date,
+            Some(current) => current,
+        });
+    }
+    Ok(best)
 }
 
 fn now_unix() -> i64 {

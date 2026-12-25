@@ -164,6 +164,7 @@ function GalleryWithPanel({
   names,
   mode,
   onMode,
+  profileId,
   libraryPath,
   mapStyle,
   onMapStyle,
@@ -181,7 +182,20 @@ function GalleryWithPanel({
   onMode: (mode: ViewMode) => void;
 }) {
   const [selection, setSelection] = useState<Selection>(null);
+  const [showFavorite, setShowFavorite] = useState(true);
   const pictures = view.events.flatMap((event) => event.pictures);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStatus().then((status) => {
+      if (cancelled) return;
+      const found = status.profiles.find((item) => item.id === profileId);
+      if (found) setShowFavorite(found.galleryShowFavorite ?? true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
   const reopenIndex = reopenPictureId
     ? pictures.findIndex((picture) => picture.id === reopenPictureId)
     : -1;
@@ -210,6 +224,7 @@ function GalleryWithPanel({
               key={tile}
               tile={tile}
               view={view}
+              showFavorite={showFavorite}
               selectedPictureId={null}
               onSelectPicture={(id) =>
                 setViewerIndex(pictures.findIndex((picture) => picture.id === id))
@@ -229,6 +244,8 @@ function GalleryWithPanel({
               events={view.events}
               thumbnailsDir={view.thumbnailsDir}
               names={names}
+              showFavorite={showFavorite}
+              place="library"
               onOpen={(id) => setViewerIndex(pictures.findIndex((picture) => picture.id === id))}
               onRange={() => undefined}
             />
@@ -299,6 +316,7 @@ function GalleryWithPanel({
 interface GridProps {
   view: GalleryView;
   tile: number;
+  showFavorite: boolean;
   selectedPictureId: string | null;
   onSelectPicture: (id: string) => void;
   onEditEvent: (id: string) => void;
@@ -308,6 +326,7 @@ interface GridProps {
 function GalleryGrid({
   view,
   tile,
+  showFavorite,
   selectedPictureId,
   onSelectPicture,
   onEditEvent,
@@ -362,7 +381,11 @@ function GalleryGrid({
                         style={{ width: pictureSpan(p, tile), height: tile }}
                         onClick={() => onSelectPicture(p.id)}
                       >
-                        <Thumbnail picture={p} thumbnailsDir={view.thumbnailsDir} />
+                        <Thumbnail
+                          picture={p}
+                          thumbnailsDir={view.thumbnailsDir}
+                          showFavorite={showFavorite}
+                        />
                       </button>
                     ))}
                   </div>

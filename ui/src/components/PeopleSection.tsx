@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
   type FaceBox,
   type FaceView,
   type PartialDate,
+  type PeopleGroup,
+  type PeopleListGroup,
   type Person,
   type PersonDraft,
   type MapStyle,
@@ -19,16 +21,23 @@ import {
   type TreeView,
   type RelationshipView,
   type Residence,
+  type PersonAlbumBoard,
   type SearchHit,
   type SearchView,
+  type UserProfile,
 } from "../api";
-import { formatPartialDate } from "../dates";
+import { formatAlbumDateRange, formatPartialDate } from "../dates";
 import { kinshipLabel } from "../kinship";
-import { useLanguage, useT } from "../i18n";
+import { useLanguage, useT, type Translate } from "../i18n";
 import { useImport } from "../import/ImportProvider";
-import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
+import {
+  BackButton,
+  cardStyle,
+  faceReviewStyle,
+  SizeSlider,
+  usePreviewSizes,
+} from "../previewSize";
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
-import { thumbnailUrl } from "../thumbnails";
 import { useAction } from "../useAction";
 import { ConfirmDialog, UnsavedDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
@@ -37,17 +46,37 @@ import { GroupsSection } from "./GroupsSection";
 import { PartialDatePicker } from "./PartialDatePicker";
 import { TimelineView } from "./TimelineView";
 import { MapView } from "./MapSection";
-import { FaceCrop, PictureHover } from "./FaceCrop";
+import { cropThumb, FaceCrop } from "./FaceCrop";
+import { ProfileCrop } from "./ProfileCrop";
 import { Portrait } from "./Portrait";
-import { useFaceAttention } from "./FaceStatus";
 import { FaceActionRow } from "./FaceActionRow";
+import { GalleryBatchBar } from "./GalleryBatchBar";
+import { toggleGroupSelection } from "./gallerySelection";
+import { AlbumCover } from "./AlbumCover";
+import { PersonAlbums, PersonSubalbumCards } from "./PersonAlbums";
+import { GalleryGroupToggles } from "./GalleryGroupToggles";
+import { dayGroupKey, PictureGallery } from "./PictureGallery";
 import { UntaggedFaces, Viewer } from "./Viewer";
 import { AddPersonIcon } from "./AddPersonIcon";
 import { NameField, usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
-import { Thumbnail } from "./Thumbnail";
 
 type Screen = "list" | "review" | "clusters" | "alone" | "groups";
+
+interface ProfilePageCache {
+  person: Person;
+  pictures: FaceBox[];
+  together: PersonTogether[];
+  timeline: { dir: string; hits: SearchHit[] };
+  albumBoard: PersonAlbumBoard;
+  known: PersonSummary[];
+  names: Record<string, string>;
+  dir: string;
+  me: string | null;
+  pins: string[];
+}
+
+const profilePageCache = new Map<string, ProfilePageCache>();
 
 interface NameDraft {
   nickname: string;
@@ -79,7 +108,9 @@ interface Props {
   treeDepth: number;
   profileTreeMode: TreeView;
   siblingOrder: SiblingOrder;
+  showKinship: boolean;
   profileTab: ProfileTab;
+  onOpenAlbum: (albumId: string) => void;
 }
 
 export function PeopleSection({
@@ -100,12 +131,13 @@ export function PeopleSection({
   treeDepth,
   profileTreeMode,
   siblingOrder,
+  showKinship,
   profileTab,
+  onOpenAlbum,
 }: Props) {
   const t = useT();
   const [screen, setScreen] = useState<Screen>("list");
   const margin = useCropMargin();
-  const attention = useFaceAttention();
   if (focusId) {
     return (
       <PersonProfile
@@ -126,7 +158,9 @@ export function PeopleSection({
         treeDepth={treeDepth}
         profileTreeMode={profileTreeMode}
         siblingOrder={siblingOrder}
+        showKinship={showKinship}
         profileTab={profileTab}
+        onOpenAlbum={onOpenAlbum}
       />
     );
   }
@@ -147,10 +181,6 @@ export function PeopleSection({
             onClick={() => setScreen("review")}
           >
             {t("people-review")}
-            <AttentionMark
-              count={attention?.suggested ?? 0}
-              label={t("people-attention-suggested", { count: attention?.suggested ?? 0 })}
-            />
           </button>
           <button
             type="button"
@@ -158,10 +188,6 @@ export function PeopleSection({
             onClick={() => setScreen("clusters")}
           >
             {t("people-clusters")}
-            <AttentionMark
-              count={attention?.clusters ?? 0}
-              label={t("people-attention-clusters", { count: attention?.clusters ?? 0 })}
-            />
           </button>
           <button
             type="button"
@@ -169,10 +195,6 @@ export function PeopleSection({
             onClick={() => setScreen("alone")}
           >
             {t("people-alone")}
-            <AttentionMark
-              count={attention?.alone ?? 0}
-              label={t("people-attention-alone", { count: attention?.alone ?? 0 })}
-            />
           </button>
           <button
             type="button"
@@ -197,22 +219,12 @@ export function PeopleSection({
           </>
         )}
       </div>
-      {screen === "list" && <PeopleList onOpen={onOpen} margin={margin} />}
+      {screen === "list" && <PeopleList profileId={profileId} onOpen={onOpen} margin={margin} />}
       {screen === "review" && <Review onOpen={onOpen} margin={margin} />}
       {screen === "clusters" && <Clusters margin={margin} />}
       {screen === "alone" && <AloneFaces margin={margin} onOpen={onOpen} />}
       {screen === "groups" && <GroupsSection />}
     </div>
-  );
-}
-
-function AttentionMark({ count, label }: { count: number; label: string }) {
-  if (count <= 0) return null;
-  return (
-    <span className="attention-mark" title={label}>
-      <span className="attention-count">({count})</span>
-      <span className="attention-dot" />
-    </span>
   );
 }
 
@@ -233,50 +245,407 @@ function useCropMargin(): number {
   return margin;
 }
 
-function PeopleList({ onOpen, margin }: { onOpen: (id: string) => void; margin: number }) {
+function PeopleList({
+  profileId,
+  onOpen,
+  margin,
+}: {
+  profileId: string;
+  onOpen: (id: string) => void;
+  margin: number;
+}) {
   const t = useT();
   const { people: cardSize } = usePreviewSizes();
   const { libraryVersion } = useImport();
   const [people, setPeople] = useState<PersonSummary[] | null>(null);
+  const [groups, setGroups] = useState<PeopleGroup[]>([]);
+  const [pins, setPins] = useState<string[]>([]);
+  const [familyIds, setFamilyIds] = useState<Set<string>>(new Set());
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [mePersonId, setMePersonId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [dir, setDir] = useState("");
   const { run, error } = useAction();
 
   useEffect(() => {
     void run(async () => {
-      const view = await api.listPeople();
+      const status = await api.getStatus();
+      const found = status.profiles.find((item) => item.id === profileId) ?? null;
+      setProfile(found);
+      const [view, listedGroups, listedPins] = await Promise.all([
+        api.listPeople(),
+        api.listGroups(),
+        api.listPersonPins(profileId),
+      ]);
       setDir(view.thumbnailsDir);
       setPeople(view.items);
+      setGroups(listedGroups);
+      setPins(listedPins);
+
+      const me = await api.getMe(profileId);
+      setMePersonId(me);
+      if (!me || !found) {
+        setFamilyIds(new Set());
+        return;
+      }
+      const tree = await api.familyTree(me, "full", 0, {
+        showPartners: found.treeShowPartners ?? true,
+        partnerOfCenter: found.treeShowPartnerFamily ?? false,
+      });
+      setFamilyIds(new Set(tree.people.map((person) => person.id)));
     });
-  }, [run, libraryVersion]);
+  }, [run, libraryVersion, profileId]);
+
+  const groupMode: PeopleListGroup =
+    profile?.peopleListGroup === "groups" || profile?.peopleListGroup === "none"
+      ? profile.peopleListGroup
+      : "letter";
+  const showDeceased = profile?.peopleShowDeceased ?? false;
+  const searching = query.trim().length > 0;
+
+  const visible = useMemo(() => {
+    if (!people) return [];
+    return people.filter((person) => {
+      if (!personMatchesQuery(person, query)) return false;
+      if (!searching && !showDeceased && person.deceased) return false;
+      return true;
+    });
+  }, [people, query, searching, showDeceased]);
+
+  const sections = useMemo(
+    () => buildPeopleSections(visible, groupMode, pins, familyIds, groups, mePersonId),
+    [visible, groupMode, pins, familyIds, groups, mePersonId],
+  );
+
+  const setGroupMode = (next: PeopleListGroup) => {
+    void api.setPeopleListGroup(profileId, next).then(setProfile);
+  };
+
+  const setShowDeceased = (next: boolean) => {
+    void api.setPeopleShowDeceased(profileId, next).then(setProfile);
+  };
 
   if (error) return <ErrorText error={error} />;
   if (!people) return <p className="muted">{t("loading")}</p>;
   if (people.length === 0) return <p className="muted">{t("people-empty")}</p>;
+
   return (
-    <div className="card-grid" style={cardStyle(cardSize)}>
-      {people.map((person) => (
-        <button key={person.id} className="preview-card" onClick={() => onOpen(person.id)}>
-          <span className="preview-frame">
-            {person.avatar ? (
-              <FaceCrop
-                pictureId={person.avatar.pictureId}
-                thumbnailsDir={dir}
-                x={person.avatar.x}
-                y={person.avatar.y}
-                width={person.avatar.width}
-                height={person.avatar.height}
-                alt=""
-                margin={margin}
-              />
-            ) : (
-              <Portrait gender={person.gender} />
-            )}
-          </span>
-          <PersonName person={person} />
-          <span className="muted">{t("people-pictures", { count: person.pictureCount })}</span>
-        </button>
-      ))}
+    <div className="people-list">
+      <div className="people-list-tools">
+        <div className="people-search">
+          <input
+            type="search"
+            value={query}
+            placeholder={t("people-search")}
+            aria-label={t("people-search")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          {query && (
+            <button
+              type="button"
+              className="icon-button people-search-clear"
+              aria-label={t("people-search-clear")}
+              title={t("people-search-clear")}
+              onClick={() => setQuery("")}
+            >
+              <ClearIcon />
+            </button>
+          )}
+        </div>
+        <label className="check people-deceased-toggle" title={t("people-show-deceased-tip")}>
+          <input
+            type="checkbox"
+            checked={showDeceased}
+            onChange={(event) => setShowDeceased(event.target.checked)}
+          />
+          <span>{t("people-show-deceased")}</span>
+        </label>
+        <div className="people-group-modes" role="group" aria-label={t("people-group-mode")}>
+          <button
+            type="button"
+            className={groupMode === "letter" ? "icon-button primary" : "icon-button"}
+            aria-label={t("people-group-letter")}
+            title={t("people-group-letter")}
+            aria-pressed={groupMode === "letter"}
+            onClick={() => setGroupMode("letter")}
+          >
+            <LetterGroupIcon />
+          </button>
+          <button
+            type="button"
+            className={groupMode === "groups" ? "icon-button primary" : "icon-button"}
+            aria-label={t("people-group-saved")}
+            title={t("people-group-saved")}
+            aria-pressed={groupMode === "groups"}
+            onClick={() => setGroupMode("groups")}
+          >
+            <SavedGroupIcon />
+          </button>
+          <button
+            type="button"
+            className={groupMode === "none" ? "icon-button primary" : "icon-button"}
+            aria-label={t("people-group-none")}
+            title={t("people-group-none")}
+            aria-pressed={groupMode === "none"}
+            onClick={() => setGroupMode("none")}
+          >
+            <FlatGroupIcon />
+          </button>
+        </div>
+      </div>
+      {visible.length === 0 ? (
+        <p className="muted">{t("people-search-empty")}</p>
+      ) : (
+        sections.map((section) => {
+          const closed = collapsed[section.key] === true;
+          const title = peopleSectionTitle(section.title, t);
+          return (
+            <section key={section.key} className="people-section">
+              {title && (
+                <button
+                  type="button"
+                  className="people-section-head"
+                  aria-expanded={!closed}
+                  onClick={() =>
+                    setCollapsed((current) => ({ ...current, [section.key]: !closed }))
+                  }
+                >
+                  <span className={closed ? "gallery-chevron" : "gallery-chevron open"}>▸</span>
+                  <span>{title}</span>
+                  <span className="muted">{section.people.length}</span>
+                </button>
+              )}
+              {!closed && (
+                <div className="card-grid" style={cardStyle(cardSize)}>
+                  {section.people.map((person) => (
+                    <PersonCard
+                      key={`${section.key}:${person.id}`}
+                      person={person}
+                      dir={dir}
+                      margin={margin}
+                      pinned={pins.includes(person.id)}
+                      isMe={person.id === mePersonId}
+                      onOpen={onOpen}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })
+      )}
     </div>
+  );
+}
+
+function PersonCard({
+  person,
+  dir,
+  margin,
+  pinned,
+  isMe,
+  onOpen,
+}: {
+  person: PersonSummary;
+  dir: string;
+  margin: number;
+  pinned: boolean;
+  isMe: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const t = useT();
+  return (
+    <button type="button" className="preview-card" onClick={() => onOpen(person.id)}>
+      <span className="preview-frame">
+        {person.avatar ? (
+          <ProfileCrop
+            personId={person.id}
+            avatar={person.avatar}
+            thumbnailsDir={dir}
+            margin={margin}
+          />
+        ) : (
+          <Portrait gender={person.gender} />
+        )}
+        {isMe ? (
+          <span className="person-me-mark">{t("people-me-badge")}</span>
+        ) : (
+          pinned && (
+            <span className="person-pin-mark" aria-hidden="true">
+              ★
+            </span>
+          )
+        )}
+      </span>
+      <PersonName person={person} />
+      <span className="muted">{t("people-pictures", { count: person.pictureCount })}</span>
+    </button>
+  );
+}
+
+interface PeopleSectionGroup {
+  key: string;
+  title: string | null;
+  people: PersonSummary[];
+}
+
+function buildPeopleSections(
+  people: PersonSummary[],
+  mode: PeopleListGroup,
+  pins: string[],
+  familyIds: Set<string>,
+  groups: PeopleGroup[],
+  mePersonId: string | null,
+): PeopleSectionGroup[] {
+  const byId = new Map(people.map((person) => [person.id, person]));
+  const favorites = pins
+    .map((id) => byId.get(id))
+    .filter((person): person is PersonSummary => !!person && person.id !== mePersonId);
+
+  if (mode === "none") {
+    return [{ key: "all", title: null, people }];
+  }
+  if (mode === "letter") {
+    const sections: PeopleSectionGroup[] = [];
+    if (favorites.length > 0) {
+      sections.push({ key: "favorites", title: "favorites", people: favorites });
+    }
+    const buckets = new Map<string, PersonSummary[]>();
+    for (const person of people) {
+      const key = letterKey(person.displayName);
+      const list = buckets.get(key) ?? [];
+      list.push(person);
+      buckets.set(key, list);
+    }
+    for (const key of [...buckets.keys()].sort((a, b) => {
+      if (a === "#") return 1;
+      if (b === "#") return -1;
+      return a.localeCompare(b);
+    })) {
+      sections.push({
+        key: `letter:${key}`,
+        title: key,
+        people: buckets.get(key) ?? [],
+      });
+    }
+    return sections;
+  }
+
+  const used = new Set<string>();
+  const sections: PeopleSectionGroup[] = [];
+
+  if (favorites.length > 0) {
+    for (const person of favorites) used.add(person.id);
+    sections.push({ key: "favorites", title: "favorites", people: favorites });
+  }
+
+  const family = people.filter((person) => familyIds.has(person.id));
+  if (family.length > 0) {
+    for (const person of family) used.add(person.id);
+    sections.push({ key: "family", title: "family", people: family });
+  }
+
+  for (const group of groups) {
+    const members = group.members
+      .map((id) => byId.get(id))
+      .filter((person): person is PersonSummary => !!person);
+    if (members.length === 0) continue;
+    for (const person of members) used.add(person.id);
+    sections.push({ key: `group:${group.id}`, title: group.name, people: members });
+  }
+
+  const ungrouped = people.filter((person) => !used.has(person.id));
+  if (ungrouped.length > 0) {
+    sections.push({ key: "ungrouped", title: "ungrouped", people: ungrouped });
+  }
+  return sections;
+}
+
+function letterKey(name: string): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "#";
+  const ch = trimmed[0]!.toLocaleUpperCase();
+  if (ch >= "A" && ch <= "Z") return ch;
+  if (/^\p{L}/u.test(ch)) return ch;
+  return "#";
+}
+
+function personMatchesQuery(person: PersonSummary, query: string): boolean {
+  const needle = query.trim().toLocaleLowerCase();
+  if (!needle) return true;
+  const parts = [
+    person.displayName,
+    person.givenName ?? "",
+    person.familyName ?? "",
+    ...person.nicknames,
+  ];
+  return parts.join(" ").toLocaleLowerCase().includes(needle);
+}
+
+function peopleSectionTitle(title: string | null, t: Translate): string | null {
+  if (!title) return null;
+  if (title === "favorites") return t("people-section-favorites");
+  if (title === "family") return t("people-section-family");
+  if (title === "ungrouped") return t("people-section-ungrouped");
+  return title;
+}
+
+function ClearIcon() {
+  return (
+    <PeopleToolIcon>
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </PeopleToolIcon>
+  );
+}
+
+function LetterGroupIcon() {
+  return (
+    <svg className="gallery-tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <text x="12" y="17" textAnchor="middle" fontSize="14" fontWeight="700" fill="currentColor">
+        A
+      </text>
+    </svg>
+  );
+}
+
+function SavedGroupIcon() {
+  return (
+    <PeopleToolIcon>
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </PeopleToolIcon>
+  );
+}
+
+function FlatGroupIcon() {
+  return (
+    <PeopleToolIcon>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <rect x="14" y="14" width="7" height="7" rx="1" />
+    </PeopleToolIcon>
+  );
+}
+
+function PeopleToolIcon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      className="gallery-tool-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {children}
+    </svg>
   );
 }
 
@@ -306,6 +675,7 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
   }, [run, libraryVersion]);
 
   const { people, thumbnailsDir: peopleDir } = usePeople();
+  const { faces: faceSize } = usePreviewSizes();
   if (error) return <ErrorText error={error} />;
   if (!faces) return <p className="muted">{t("loading")}</p>;
   if (faces.length === 0) {
@@ -316,19 +686,24 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
     );
   }
   return (
-    <div className="review-list">
-      {faces.map((face) => (
-        <FaceActionRow
-          key={face.id}
-          face={face}
-          people={people}
-          faceDir={dir}
-          peopleDir={peopleDir}
-          margin={margin}
-          onOpen={onOpen}
-          onChanged={() => refresh()}
-        />
-      ))}
+    <div>
+      <div className="row" style={{ justifyContent: "flex-end" }}>
+        <SizeSlider kind="faces" />
+      </div>
+      <div className="review-list" style={faceReviewStyle(faceSize)}>
+        {faces.map((face) => (
+          <FaceActionRow
+            key={face.id}
+            face={face}
+            people={people}
+            faceDir={dir}
+            peopleDir={peopleDir}
+            margin={margin}
+            onOpen={onOpen}
+            onChanged={() => refresh()}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -431,12 +806,8 @@ function Clusters({ margin }: { margin: number }) {
                   }
                 >
                   <FaceCrop
-                    pictureId={face.pictureId}
+                    {...cropThumb(face)}
                     thumbnailsDir={dir}
-                    x={face.x}
-                    y={face.y}
-                    width={face.width}
-                    height={face.height}
                     alt=""
                     margin={margin}
                     preview
@@ -528,7 +899,9 @@ function PersonProfile({
   treeDepth,
   profileTreeMode,
   siblingOrder,
+  showKinship,
   profileTab,
+  onOpenAlbum,
 }: {
   profileId: string;
   personId: string;
@@ -547,21 +920,38 @@ function PersonProfile({
   treeDepth: number;
   profileTreeMode: TreeView;
   siblingOrder: SiblingOrder;
+  showKinship: boolean;
   profileTab: ProfileTab;
+  onOpenAlbum: (albumId: string) => void;
 }) {
   const t = useT();
-  const { refresh } = useImport();
+  const language = useLanguage();
+  const { refresh, libraryVersion } = useImport();
   const [person, setPerson] = useState<Person | null>(personId === "new" ? blankPerson() : null);
   const [known, setKnown] = useState<PersonSummary[]>([]);
   const [together, setTogether] = useState<PersonTogether[]>([]);
+  const [togetherReady, setTogetherReady] = useState(false);
+  const [knownReady, setKnownReady] = useState(false);
   const [me, setMe] = useState<string | null>(null);
+  const [pins, setPins] = useState<string[]>([]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [pictures, setPictures] = useState<FaceBox[]>([]);
   const [dir, setDir] = useState("");
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   const [tab, setTab] = useState<
     "gallery" | "map" | "timeline" | "information" | "tree" | "people"
   >(profileTab);
   const [timeline, setTimeline] = useState<{ dir: string; hits: SearchHit[] } | null>(null);
+  const [albumBoard, setAlbumBoard] = useState<PersonAlbumBoard | null>(null);
+  const [galleryScope, setGalleryScope] = useState<string | "unorganized" | null>(null);
+  const [galleryHits, setGalleryHits] = useState<SearchHit[] | null>(null);
+  const [showAlbumAll, setShowAlbumAll] = useState(false);
+  const [albumTotal, setAlbumTotal] = useState<number | null>(null);
+  const [dayExtras, setDayExtras] = useState<Record<string, SearchHit[]>>({});
+  const [galleryChromeHost, setGalleryChromeHost] = useState<HTMLDivElement | null>(null);
+  const [groupByAlbum, setGroupByAlbum] = useState(true);
+  const [groupByDate, setGroupByDate] = useState(true);
   const [names, setNames] = useState<Record<string, string>>({});
   const [choosingPhoto, setChoosingPhoto] = useState(false);
   const [withPerson, setWithPerson] = useState<string | null>(null);
@@ -575,44 +965,227 @@ function PersonProfile({
     personId === "new" ? editableSnapshot(blankPerson()) : null,
   );
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const profileRoot = useRef<HTMLDivElement | null>(null);
+  const albumListScroll = useRef(0);
+  const restoreAlbumListScroll = useRef(false);
+  const loadTicket = useRef(0);
+  const profileOpening = useRef(false);
   if (shownId !== personId) {
+    const cached = personId === "new" ? undefined : profilePageCache.get(personId);
     setShownId(personId);
     setTab(profileTab);
-    setTimeline(null);
+    setTimeline(cached?.timeline ?? null);
+    setAlbumBoard(cached?.albumBoard ?? null);
+    setGalleryScope(null);
+    setGalleryHits(null);
+    setGroupByAlbum(true);
     setChoosingPhoto(false);
     setWithPerson(null);
     setViewer(null);
     setPendingLeave(null);
-    setPerson(personId === "new" ? blankPerson() : null);
-    setBaseline(personId === "new" ? editableSnapshot(blankPerson()) : null);
-    setPictures([]);
-    setTogether([]);
+    setSelecting(false);
+    setSelected([]);
+    setPerson(cached?.person ?? (personId === "new" ? blankPerson() : null));
+    setBaseline(
+      cached
+        ? editableSnapshot(cached.person)
+        : personId === "new"
+          ? editableSnapshot(blankPerson())
+          : null,
+    );
+    setPictures(cached?.pictures ?? []);
+    setTogether(cached?.together ?? []);
+    setTogetherReady(Boolean(cached));
+    setKnownReady(Boolean(cached));
+    setKnown(cached?.known ?? []);
+    setNames(cached?.names ?? {});
+    setDir(cached?.dir ?? "");
+    setMe(cached?.me ?? null);
+    setPins(cached?.pins ?? []);
   }
   const { pictures: tile } = usePreviewSizes();
   const { run, error, busy } = useAction();
 
   useEffect(() => {
+    const ticket = ++loadTicket.current;
     void run(async () => {
-      setMe(await api.getMe(profileId));
-      const listed = await api.listPeople();
-      setKnown(listed.items);
-      setDir(listed.thumbnailsDir);
-      if (personId === "new") return;
-      const [loaded, pics, company, found] = await Promise.all([
-        api.getPerson(personId),
-        api.personPictures(personId),
-        api.peopleTogether(personId),
-        api.searchPictures({ people: [personId], matchAllPeople: true }),
-      ]);
-      setPerson(loaded);
-      setBaseline(editableSnapshot(loaded));
-      setPictures(pics.items);
-      setDir(pics.thumbnailsDir);
-      setTogether(company.items);
-      setTimeline({ dir: found.thumbnailsDir, hits: found.hits });
-      setNames(Object.fromEntries(listed.items.map((person) => [person.id, person.displayName])));
+      if (personId === "new") {
+        const [meId, listed, listedPins] = await Promise.all([
+          api.getMe(profileId),
+          api.listPeople(),
+          api.listPersonPins(profileId),
+        ]);
+        if (ticket !== loadTicket.current) return;
+        setMe(meId);
+        setKnown(listed.items);
+        setDir(listed.thumbnailsDir);
+        setPins(listedPins);
+        return;
+      }
+      profileOpening.current = true;
+      try {
+        const loaded = await api.getPerson(personId);
+        if (ticket !== loadTicket.current) return;
+        setPerson(loaded);
+        setBaseline(editableSnapshot(loaded));
+
+        const [status, meId, listedPins] = await Promise.all([
+          api.getStatus(),
+          api.getMe(profileId),
+          api.listPersonPins(profileId),
+        ]);
+        if (ticket !== loadTicket.current) return;
+        if (status.thumbnailsDir) setDir(status.thumbnailsDir);
+        setMe(meId);
+        setPins(listedPins);
+
+        const openTab = profileTab;
+        let albums: PersonAlbumBoard | null = null;
+        let timeline: { dir: string; hits: SearchHit[] } | null = null;
+        let company: PersonTogether[] | null = null;
+        let listed: PersonSummary[] | null = null;
+        let names: Record<string, string> | null = null;
+        let thumbDir = status.thumbnailsDir ?? "";
+
+        if (openTab === "gallery") {
+          const board = await api.personAlbums(personId);
+          if (ticket !== loadTicket.current) return;
+          albums = board.items;
+          thumbDir = board.thumbnailsDir;
+          setAlbumBoard(board.items);
+          setDir(board.thumbnailsDir);
+        } else if (openTab === "timeline") {
+          const found = await api.searchPictures({ people: [personId], matchAllPeople: true });
+          if (ticket !== loadTicket.current) return;
+          timeline = { dir: found.thumbnailsDir, hits: found.hits };
+          thumbDir = found.thumbnailsDir;
+          setTimeline(timeline);
+          setDir(found.thumbnailsDir);
+        } else if (openTab === "people") {
+          const togetherNow = await api.peopleTogether(personId);
+          if (ticket !== loadTicket.current) return;
+          company = togetherNow.items;
+          thumbDir = togetherNow.thumbnailsDir;
+          setTogether(togetherNow.items);
+          setTogetherReady(true);
+          setDir(togetherNow.thumbnailsDir);
+        } else if (openTab === "tree") {
+          const people = await api.listPeople();
+          if (ticket !== loadTicket.current) return;
+          listed = people.items;
+          names = Object.fromEntries(people.items.map((item) => [item.id, item.displayName]));
+          thumbDir = people.thumbnailsDir;
+          setKnown(people.items);
+          setNames(names);
+          setKnownReady(true);
+          setDir(people.thumbnailsDir);
+        }
+        if (ticket === loadTicket.current) profileOpening.current = false;
+
+        const [pics, togetherLater, foundLater, albumsLater, listedLater] = await Promise.all([
+          api.personPictures(personId),
+          company ? Promise.resolve(null) : api.peopleTogether(personId),
+          timeline
+            ? Promise.resolve(null)
+            : api.searchPictures({ people: [personId], matchAllPeople: true }),
+          albums ? Promise.resolve(null) : api.personAlbums(personId),
+          listed ? Promise.resolve(null) : api.listPeople(),
+        ]);
+        if (ticket !== loadTicket.current) return;
+        const togetherItems = company ?? togetherLater?.items ?? [];
+        const timelineNow = timeline ?? {
+          dir: foundLater?.thumbnailsDir ?? thumbDir,
+          hits: foundLater?.hits ?? [],
+        };
+        const albumItems = albums ??
+          albumsLater?.items ?? {
+            albums: [],
+            unorganizedCount: 0,
+            unorganizedCover: null,
+          };
+        const knownItems = listed ?? listedLater?.items ?? [];
+        const nameMap =
+          names ?? Object.fromEntries(knownItems.map((item) => [item.id, item.displayName]));
+        const dirNow = pics.thumbnailsDir || thumbDir;
+        setKnown(knownItems);
+        setNames(nameMap);
+        setKnownReady(true);
+        setPictures(pics.items);
+        setDir(dirNow);
+        setTogether(togetherItems);
+        setTogetherReady(true);
+        setTimeline(timelineNow);
+        setAlbumBoard(albumItems);
+        profilePageCache.set(personId, {
+          person: loaded,
+          pictures: pics.items,
+          together: togetherItems,
+          timeline: timelineNow,
+          albumBoard: albumItems,
+          known: knownItems,
+          names: nameMap,
+          dir: dirNow,
+          me: meId,
+          pins: listedPins,
+        });
+      } finally {
+        if (ticket === loadTicket.current) profileOpening.current = false;
+      }
     });
-  }, [run, personId, profileId]);
+  }, [run, personId, profileId, profileTab, libraryVersion]);
+
+  useEffect(() => {
+    if (personId === "new" || profileOpening.current) return;
+    const ticket = loadTicket.current;
+    if (tab === "gallery" && groupByAlbum && !albumBoard) {
+      void run(async () => {
+        const board = await api.personAlbums(personId);
+        if (ticket !== loadTicket.current) return;
+        setAlbumBoard(board.items);
+        setDir(board.thumbnailsDir);
+      });
+      return;
+    }
+    if (tab === "timeline" && !timeline) {
+      void run(async () => {
+        const found = await api.searchPictures({ people: [personId], matchAllPeople: true });
+        if (ticket !== loadTicket.current) return;
+        setTimeline({ dir: found.thumbnailsDir, hits: found.hits });
+        setDir(found.thumbnailsDir);
+      });
+      return;
+    }
+    if (tab === "people" && !togetherReady) {
+      void run(async () => {
+        const company = await api.peopleTogether(personId);
+        if (ticket !== loadTicket.current) return;
+        setTogether(company.items);
+        setTogetherReady(true);
+        setDir(company.thumbnailsDir);
+      });
+      return;
+    }
+    if (tab === "tree" && !knownReady) {
+      void run(async () => {
+        const listed = await api.listPeople();
+        if (ticket !== loadTicket.current) return;
+        setKnown(listed.items);
+        setNames(Object.fromEntries(listed.items.map((item) => [item.id, item.displayName])));
+        setKnownReady(true);
+        setDir(listed.thumbnailsDir);
+      });
+    }
+  }, [
+    run,
+    tab,
+    groupByAlbum,
+    albumBoard,
+    timeline,
+    togetherReady,
+    knownReady,
+    personId,
+    libraryVersion,
+  ]);
 
   useEffect(() => {
     registerLeaveGuard((go) => {
@@ -624,6 +1197,41 @@ function PersonProfile({
     });
     return () => registerLeaveGuard(null);
   }, [baseline, person, registerLeaveGuard]);
+
+  useLayoutEffect(() => {
+    albumListScroll.current = 0;
+    restoreAlbumListScroll.current = false;
+  }, [personId]);
+
+  useLayoutEffect(() => {
+    if (galleryScope || !restoreAlbumListScroll.current) return;
+    restoreAlbumListScroll.current = false;
+    const scroller = profileRoot.current?.closest(".content");
+    if (scroller instanceof HTMLElement) scroller.scrollTop = albumListScroll.current;
+  }, [galleryScope, albumBoard]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.getStatus().then((status) => {
+      if (cancelled) return;
+      const found = status.profiles.find((item) => item.id === profileId);
+      setGroupByDate(found?.galleryGroupByDate ?? true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [profileId]);
+
+  useEffect(() => {
+    if (tab !== "gallery" || galleryScope || groupByAlbum || choosingPhoto || personId === "new") {
+      return;
+    }
+    void run(async () => {
+      const found = await api.searchPictures({ people: [personId], matchAllPeople: true });
+      setGalleryHits(found.hits);
+      setDir(found.thumbnailsDir);
+    });
+  }, [run, tab, galleryScope, groupByAlbum, choosingPhoto, personId, libraryVersion]);
 
   if (error) return <ErrorText error={error} />;
   if (!person) return <p className="muted">{t("loading")}</p>;
@@ -673,7 +1281,115 @@ function PersonProfile({
 
   const profileFace =
     pictures.find((face) => face.id === person.profileFaceId) ?? pictures[0] ?? null;
+  const profilePhoto =
+    person.id && person.profileFaceId && dir ? (
+      <ProfileCrop
+        personId={person.id}
+        avatar={profileFace?.id === person.profileFaceId ? profileFace : null}
+        thumbnailsDir={dir}
+        margin={margin}
+        gender={person.gender}
+      />
+    ) : profileFace ? (
+      <FaceCrop {...cropThumb(profileFace)} thumbnailsDir={dir} alt="" margin={margin} />
+    ) : (
+      <Portrait gender={person.gender} />
+    );
   const showGallery = person.id && tab === "gallery";
+  const albumOpen = Boolean(showGallery) && galleryScope !== null && galleryScope !== "unorganized";
+  const openAlbum =
+    albumOpen && albumBoard
+      ? (albumBoard.albums.find((album) => album.id === galleryScope) ?? null)
+      : null;
+  const albumPath = openAlbum && albumBoard ? albumChain(albumBoard.albums, openAlbum.id) : [];
+  const shownDays = new Set(Object.keys(dayExtras));
+  const displayedHits = galleryHits
+    ? mergeHits(galleryHits, Object.values(dayExtras).flat())
+    : null;
+  const rememberAlbumListScroll = () => {
+    const scroller = profileRoot.current?.closest(".content");
+    if (scroller instanceof HTMLElement) albumListScroll.current = scroller.scrollTop;
+  };
+  const closeScope = () => {
+    restoreAlbumListScroll.current = true;
+    setGalleryScope(null);
+    setGalleryHits(null);
+    setShowAlbumAll(false);
+    setAlbumTotal(null);
+    setDayExtras({});
+    setSelecting(false);
+    setSelected([]);
+  };
+  const loadScope = (
+    scope: string | "unorganized",
+    all: boolean,
+    albumsGrouped = groupByAlbum,
+    clearHits = true,
+  ) => {
+    if (clearHits) {
+      setGalleryHits(null);
+      setDayExtras({});
+    }
+    void run(async () => {
+      if (scope === "unorganized") {
+        const found = await api.searchPictures({
+          people: [personId],
+          matchAllPeople: true,
+          noAlbum: true,
+        });
+        setGalleryHits(found.hits);
+        setAlbumTotal(null);
+        setDir(found.thumbnailsDir);
+        return;
+      }
+      const pictureScope = albumsGrouped ? "direct" : "all";
+      const [personFound, albumFound, albumAll] = await Promise.all([
+        api.searchPictures({
+          people: [personId],
+          matchAllPeople: true,
+          albumId: scope,
+          albumScope: pictureScope,
+        }),
+        all
+          ? api.searchPictures({
+              people: [],
+              matchAllPeople: true,
+              albumId: scope,
+              albumScope: pictureScope,
+            })
+          : Promise.resolve(null),
+        api.searchPictures({
+          people: [],
+          matchAllPeople: true,
+          albumId: scope,
+          albumScope: "all",
+        }),
+      ]);
+      setAlbumTotal(albumAll.hits.length);
+      setGalleryHits(albumFound ? albumFound.hits : personFound.hits);
+      setDir(personFound.thumbnailsDir);
+    });
+  };
+  const toggleDay = (date: PartialDate) => {
+    const key = dayGroupKey(date);
+    if (!key) return;
+    if (dayExtras[key]) {
+      setDayExtras((current) => {
+        const next = { ...current };
+        delete next[key];
+        return next;
+      });
+      return;
+    }
+    void run(async () => {
+      const found = await api.searchPictures({
+        people: [],
+        matchAllPeople: true,
+        day: date,
+      });
+      setDayExtras((current) => ({ ...current, [key]: found.hits }));
+    });
+  };
   const showMap = person.id && tab === "map";
   const showTimeline = person.id && tab === "timeline";
   const showPeople = person.id && tab === "people";
@@ -681,103 +1397,248 @@ function PersonProfile({
     setChoosingPhoto(false);
     setTab(next);
   };
+  const flatGallery = Boolean(
+    showGallery && !galleryScope && !groupByAlbum && !choosingPhoto && person.id,
+  );
+  const picturesOpen = Boolean(showGallery && galleryScope);
+  const profileTabs = person.id ? (
+    <div className="page-tools">
+      <div className="tabs">
+        <button
+          type="button"
+          className={tab === "gallery" ? "tab active" : "tab"}
+          onClick={() => chooseTab("gallery")}
+        >
+          {t("people-tab-gallery")}
+        </button>
+        <button
+          type="button"
+          className={tab === "map" ? "tab active" : "tab"}
+          onClick={() => chooseTab("map")}
+        >
+          {t("nav-map")}
+        </button>
+        <button
+          type="button"
+          className={tab === "timeline" ? "tab active" : "tab"}
+          onClick={() => chooseTab("timeline")}
+        >
+          {t("view-timeline")}
+        </button>
+        <button
+          type="button"
+          className={tab === "information" ? "tab active" : "tab"}
+          onClick={() => chooseTab("information")}
+        >
+          {t("people-tab-information")}
+        </button>
+        <button
+          type="button"
+          className={tab === "tree" ? "tab active" : "tab"}
+          onClick={() => chooseTab("tree")}
+        >
+          {t("people-tab-tree")}
+        </button>
+        <button
+          type="button"
+          className={tab === "people" ? "tab active" : "tab"}
+          onClick={() => chooseTab("people")}
+        >
+          {t("people-tab-people")}
+        </button>
+      </div>
+      {tab === "gallery" && (
+        <GalleryGroupToggles
+          groupByAlbum={groupByAlbum}
+          onGroupByAlbum={(next) => {
+            setGroupByAlbum(next);
+            if (galleryScope) loadScope(galleryScope, showAlbumAll, next, false);
+            else if (!next) setGalleryHits(null);
+          }}
+          groupByDate={groupByDate}
+          onGroupByDate={(next) => {
+            setGroupByDate(next);
+            void api.setGalleryGroupByDate(profileId, next);
+          }}
+        />
+      )}
+      {(tab === "gallery" || tab === "timeline") && (
+        <SizeSlider
+          kind={tab === "gallery" && !galleryScope && groupByAlbum ? "cards" : "pictures"}
+        />
+      )}
+    </div>
+  ) : null;
 
   return (
     <div
+      ref={profileRoot}
       className={
         showMap
           ? "person-profile profile-map-page"
           : tab === "tree"
             ? "person-profile profile-tree-page"
-            : "person-profile"
+            : albumOpen
+              ? "person-profile profile-album-page profile-pictures-open"
+              : picturesOpen
+                ? "person-profile profile-pictures-open"
+                : "person-profile"
       }
     >
-      <BackButton onClick={() => askLeave(onBack)} />
-      <header className="profile-hero">
-        <div className="profile-hero-frame">
-          {profileFace ? (
-            <FaceCrop
-              pictureId={profileFace.pictureId}
-              thumbnailsDir={dir}
-              x={profileFace.x}
-              y={profileFace.y}
-              width={profileFace.width}
-              height={profileFace.height}
-              alt=""
-              margin={margin}
-            />
+      <div className={picturesOpen ? "profile-chrome" : undefined}>
+        {picturesOpen && profileTabs}
+        <div>
+          <BackButton
+            onClick={() => {
+              if (tab === "gallery" && galleryScope) {
+                closeScope();
+                return;
+              }
+              askLeave(onBack);
+            }}
+          />
+          {albumOpen && openAlbum ? (
+            <header className="profile-album-head">
+              <button
+                type="button"
+                className="profile-album-open"
+                aria-label={t("people-album-profile")}
+                title={t("people-album-profile")}
+                onClick={closeScope}
+              >
+                <span className="profile-hero-frame">{profilePhoto}</span>
+                <PersonName person={person} />
+              </button>
+              {albumPath.map((album) => {
+                const current = album.id === openAlbum.id;
+                return (
+                  <span key={album.id} className="profile-album-step">
+                    <span className="profile-album-arrow" aria-hidden="true">
+                      ›
+                    </span>
+                    <span className="profile-album-target">
+                      <button
+                        type="button"
+                        className="profile-album-open"
+                        aria-label={t("people-album-open", { name: album.name })}
+                        title={t("people-album-open", { name: album.name })}
+                        onClick={() => onOpenAlbum(album.id)}
+                      >
+                        <span className="profile-hero-frame">
+                          {album.cover ? (
+                            <AlbumCover
+                              albumId={album.id}
+                              picture={album.cover}
+                              thumbnailsDir={dir}
+                            />
+                          ) : (
+                            <span className="thumb" />
+                          )}
+                        </span>
+                        <strong>{album.name}</strong>
+                      </button>
+                      {current && formatAlbumDateRange(album.start, album.end, language, t) && (
+                        <span className="muted album-dates">
+                          {album.datesFromAlbum && (
+                            <span
+                              className="album-dates-set"
+                              title={t("album-dates-from-album")}
+                              aria-label={t("album-dates-from-album")}
+                            >
+                              <AlbumStartMark />
+                            </span>
+                          )}
+                          {formatAlbumDateRange(album.start, album.end, language, t)}
+                        </span>
+                      )}
+                      {current && (
+                        <span className="muted">
+                          {t("people-album-share", {
+                            tagged: album.pictureCount,
+                            total: albumTotal ?? album.pictureCount,
+                          })}
+                        </span>
+                      )}
+                    </span>
+                  </span>
+                );
+              })}
+            </header>
           ) : (
-            <Portrait gender={person.gender} />
-          )}
-          {person.id && pictures.length > 0 && (
-            <button
-              type="button"
-              className="profile-photo-edit"
-              aria-label={t("people-profile-face")}
-              onClick={() => {
-                setTab("gallery");
-                setChoosingPhoto(true);
-              }}
-            >
-              {t("details-edit")}
-            </button>
+            <header className="profile-hero">
+              <div className="profile-hero-frame">
+                {profilePhoto}
+                {person.id && person.id === me && (
+                  <span className="profile-me-badge">{t("people-me-badge")}</span>
+                )}
+                {person.id && person.id !== me && (
+                  <button
+                    type="button"
+                    className={
+                      pins.includes(person.id) ? "profile-pin-button on" : "profile-pin-button"
+                    }
+                    aria-label={t(pins.includes(person.id) ? "people-unpin" : "people-pin")}
+                    title={t(pins.includes(person.id) ? "people-unpin" : "people-pin")}
+                    aria-pressed={pins.includes(person.id)}
+                    onClick={() => {
+                      const next = !pins.includes(person.id);
+                      void api.setPersonPin(profileId, person.id, next).then(setPins);
+                    }}
+                  >
+                    {pins.includes(person.id) ? "★" : "☆"}
+                  </button>
+                )}
+                {person.id && pictures.length > 0 && (
+                  <button
+                    type="button"
+                    className="profile-photo-edit"
+                    aria-label={t("people-profile-face")}
+                    onClick={() => {
+                      setTab("gallery");
+                      setChoosingPhoto(true);
+                    }}
+                  >
+                    {t("details-edit")}
+                  </button>
+                )}
+              </div>
+              <h3>
+                <PersonName person={person} />
+                {!personLabel(person) && t("people-new")}
+              </h3>
+              {person.id && <ProfileKinship me={me} personId={person.id} />}
+            </header>
           )}
         </div>
-        <h3>
-          <PersonName person={person} />
-          {!personLabel(person) && t("people-new")}
-        </h3>
-        {person.id && <ProfileKinship me={me} personId={person.id} />}
-      </header>
-      {person.id && (
-        <div className="page-tools">
-          <div className="tabs">
-            <button
-              type="button"
-              className={tab === "gallery" ? "tab active" : "tab"}
-              onClick={() => chooseTab("gallery")}
-            >
-              {t("people-tab-gallery")}
-            </button>
-            <button
-              type="button"
-              className={tab === "map" ? "tab active" : "tab"}
-              onClick={() => chooseTab("map")}
-            >
-              {t("nav-map")}
-            </button>
-            <button
-              type="button"
-              className={tab === "timeline" ? "tab active" : "tab"}
-              onClick={() => chooseTab("timeline")}
-            >
-              {t("view-timeline")}
-            </button>
-            <button
-              type="button"
-              className={tab === "information" ? "tab active" : "tab"}
-              onClick={() => chooseTab("information")}
-            >
-              {t("people-tab-information")}
-            </button>
-            <button
-              type="button"
-              className={tab === "tree" ? "tab active" : "tab"}
-              onClick={() => chooseTab("tree")}
-            >
-              {t("people-tab-tree")}
-            </button>
-            <button
-              type="button"
-              className={tab === "people" ? "tab active" : "tab"}
-              onClick={() => chooseTab("people")}
-            >
-              {t("people-tab-people")}
-            </button>
+        {showGallery && galleryScope && !choosingPhoto && (
+          <div className="profile-picture-tools">
+            <GalleryBatchBar
+              selecting={selecting}
+              selected={selected}
+              onSelectingChange={setSelecting}
+              onSelectedChange={setSelected}
+            />
+            {albumOpen && (
+              <button
+                type="button"
+                className={showAlbumAll ? "icon-button on" : "icon-button"}
+                aria-pressed={showAlbumAll}
+                aria-label={t("people-album-all")}
+                title={t("people-album-all")}
+                onClick={() => {
+                  const next = !showAlbumAll;
+                  setShowAlbumAll(next);
+                  if (galleryScope) loadScope(galleryScope, next);
+                }}
+              >
+                <AlbumPicturesIcon />
+              </button>
+            )}
+            <div className="gallery-chrome-slot" ref={setGalleryChromeHost} />
           </div>
-          {(tab === "gallery" || tab === "timeline") && <SizeSlider kind="pictures" />}
-        </div>
-      )}
+        )}
+      </div>
+      {!picturesOpen && profileTabs}
       {(tab === "information" || !person.id) && (
         <div className="settings">
           <label className="field">
@@ -819,9 +1680,7 @@ function PersonProfile({
                 thumbnailsDir={dir}
                 margin={margin}
                 placeholder={t("people-family")}
-                onChange={(familyName) =>
-                  setPerson({ ...person, familyName: rawName(familyName) })
-                }
+                onChange={(familyName) => setPerson({ ...person, familyName: rawName(familyName) })}
                 onPick={(picked) => askLeave(() => onOpen(picked.id))}
               />
             )}
@@ -938,6 +1797,7 @@ function PersonProfile({
           treeDepth={treeDepth}
           treeMode={profileTreeMode}
           siblingOrder={siblingOrder}
+          showKinship={showKinship}
         />
       )}
       {confirmDelete && person?.id && (
@@ -957,6 +1817,7 @@ function PersonProfile({
           body={<p>{t("people-delete-confirm", { name: person.displayName })}</p>}
         />
       )}
+      {showTimeline && !timeline && person.id && <p className="muted">{t("loading")}</p>}
       {showTimeline && timeline && person.id && (
         <PersonTimeline
           personId={person.id}
@@ -964,11 +1825,11 @@ function PersonProfile({
           thumbnailsDir={timeline.dir}
           names={names}
           birth={person.birth}
-          onOpen={(id) =>
+          onOpen={(id, shown) =>
             askLeave(() => {
-              const index = timeline.hits.findIndex((hit) => hit.id === id);
+              const index = shown.findIndex((hit) => hit.id === id);
               if (index < 0) return;
-              setViewer({ pictures: timeline.hits, index, dir: timeline.dir });
+              setViewer({ pictures: shown, index, dir: timeline.dir });
             })
           }
         />
@@ -1015,57 +1876,112 @@ function PersonProfile({
                   }
                 >
                   <span className="preview-frame">
-                    <FaceCrop
-                      pictureId={face.pictureId}
-                      thumbnailsDir={dir}
-                      x={face.x}
-                      y={face.y}
-                      width={face.width}
-                      height={face.height}
-                      alt=""
-                      margin={margin}
-                    />
+                    <FaceCrop {...cropThumb(face)} thumbnailsDir={dir} alt="" margin={margin} />
                   </span>
                 </button>
               ))}
             </div>
-          ) : (
-            <div className="recent-grid sized" style={thumbStyle(tile)}>
-              {wholePictures(pictures).map((face) => (
-                <button
-                  key={face.pictureId}
-                  type="button"
-                  className="tile"
-                  onClick={() =>
-                    askLeave(() => {
-                      const list = wholePictures(pictures).map((item) => ({
-                        id: item.pictureId,
-                        hasThumbnail: true,
-                      }));
-                      const index = list.findIndex((item) => item.id === face.pictureId);
-                      if (index < 0) return;
-                      setViewer({ pictures: list, index, dir });
-                    })
-                  }
-                >
-                  <PictureHover
-                    pictureId={face.pictureId}
-                    thumbnailsDir={dir}
-                    x={face.x}
-                    y={face.y}
-                    width={face.width}
-                    height={face.height}
-                  >
-                    <img src={thumbnailUrl(dir, face.pictureId)} alt="" className="thumb" />
-                  </PictureHover>
-                </button>
-              ))}
+          ) : !galleryScope && groupByAlbum ? (
+            albumBoard ? (
+              <PersonAlbums
+                board={albumBoard}
+                dir={dir}
+                groupByDate={groupByDate}
+                onOpenAlbum={(albumId) => {
+                  rememberAlbumListScroll();
+                  setGalleryScope(albumId);
+                  setShowAlbumAll(false);
+                  loadScope(albumId, false);
+                }}
+                onOpenUnorganized={() => {
+                  rememberAlbumListScroll();
+                  setGalleryScope("unorganized");
+                  setShowAlbumAll(false);
+                  loadScope("unorganized", false);
+                }}
+              />
+            ) : (
+              <p className="muted">{t("loading")}</p>
+            )
+          ) : displayedHits ? (
+            <div className={galleryScope ? "profile-picture-scroll" : undefined}>
+              {flatGallery && (
+                <div className="profile-picture-tools">
+                  <GalleryBatchBar
+                    selecting={selecting}
+                    selected={selected}
+                    onSelectingChange={setSelecting}
+                    onSelectedChange={setSelected}
+                  />
+                  <div className="gallery-chrome-slot" ref={setGalleryChromeHost} />
+                </div>
+              )}
+              {groupByAlbum && galleryScope && galleryScope !== "unorganized" && albumBoard && (
+                <PersonSubalbumCards
+                  albums={albumBoard.albums}
+                  parentId={galleryScope}
+                  dir={dir}
+                  onOpen={(albumId) => {
+                    setGalleryScope(albumId);
+                    setShowAlbumAll(false);
+                    loadScope(albumId, false);
+                  }}
+                />
+              )}
+              <PictureGallery
+                profileId={profileId}
+                hits={displayedHits}
+                thumbnailsDir={dir}
+                toolbarHost={galleryChromeHost}
+                groupByDate={groupByDate}
+                shownDays={galleryScope ? shownDays : undefined}
+                onShowDay={galleryScope ? toggleDay : undefined}
+                selecting={selecting}
+                selected={new Set(selected)}
+                onToggle={(id) =>
+                  setSelected((current) =>
+                    current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+                  )
+                }
+                onToggleGroup={(ids) =>
+                  setSelected((current) => toggleGroupSelection(current, ids))
+                }
+                markFace={(hit) => {
+                  const face = wholePictures(pictures).find((item) => item.pictureId === hit.id);
+                  return face
+                    ? {
+                        x: face.x,
+                        y: face.y,
+                        width: face.width,
+                        height: face.height,
+                        versionId: face.versionId,
+                      }
+                    : null;
+                }}
+                onOpen={(index, sortedHits) =>
+                  askLeave(() => {
+                    setViewer({
+                      pictures: sortedHits.map((hit) => ({
+                        id: hit.id,
+                        hasThumbnail: hit.hasThumbnail,
+                        width: hit.width,
+                        height: hit.height,
+                      })),
+                      index,
+                      dir,
+                    });
+                  })
+                }
+              />
             </div>
+          ) : (
+            <p className="muted">{t("loading")}</p>
           )}
         </>
       )}
       {showPeople && withPerson && person?.id && (
         <SharedPictures
+          profileId={profileId}
           personId={person.id}
           otherId={withPerson}
           libraryPath={libraryPath}
@@ -1074,8 +1990,10 @@ function PersonProfile({
           onBack={() => setWithPerson(null)}
         />
       )}
+      {showPeople && !withPerson && !togetherReady && <p className="muted">{t("loading")}</p>}
       {showPeople &&
         !withPerson &&
+        togetherReady &&
         (together.length === 0 ? (
           <p className="muted">{t("people-together-empty")}</p>
         ) : (
@@ -1085,12 +2003,8 @@ function PersonProfile({
                 <button type="button" onClick={() => setWithPerson(other.id)}>
                   {other.avatar ? (
                     <FaceCrop
-                      pictureId={other.avatar.pictureId}
+                      {...cropThumb(other.avatar)}
                       thumbnailsDir={dir}
-                      x={other.avatar.x}
-                      y={other.avatar.y}
-                      width={other.avatar.width}
-                      height={other.avatar.height}
                       alt=""
                       margin={margin}
                     />
@@ -1140,6 +2054,7 @@ function PersonProfile({
 }
 
 function SharedPictures({
+  profileId,
   personId,
   otherId,
   libraryPath,
@@ -1147,6 +2062,7 @@ function SharedPictures({
   onOpenPerson,
   onBack,
 }: {
+  profileId: string;
   personId: string;
   otherId: string;
   libraryPath: string;
@@ -1155,9 +2071,11 @@ function SharedPictures({
   onBack: () => void;
 }) {
   const t = useT();
-  const { pictures } = usePreviewSizes();
   const [view, setView] = useState<SearchView | null>(null);
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [sortedHits, setSortedHits] = useState<SearchHit[] | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
   useEffect(() => {
     let cancelled = false;
     void api.searchPictures({ people: [personId, otherId], matchAllPeople: true }).then((found) => {
@@ -1170,27 +2088,42 @@ function SharedPictures({
   return (
     <div>
       <BackButton onClick={onBack} />
+      {view && view.hits.length > 0 && (
+        <div className="page-tools">
+          <GalleryBatchBar
+            selecting={selecting}
+            selected={selected}
+            onSelectingChange={setSelecting}
+            onSelectedChange={setSelected}
+          />
+        </div>
+      )}
       {!view ? (
         <p className="muted">{t("loading")}</p>
       ) : view.hits.length === 0 ? (
         <p className="muted">{t("people-together-empty")}</p>
       ) : (
-        <div className="recent-grid sized" style={thumbStyle(pictures)}>
-          {view.hits.map((hit, index) => (
-            <button
-              key={hit.id}
-              type="button"
-              className="tile"
-              onClick={() => setViewerIndex(index)}
-            >
-              <Thumbnail picture={hit} thumbnailsDir={view.thumbnailsDir} />
-            </button>
-          ))}
-        </div>
+        <PictureGallery
+          profileId={profileId}
+          hits={view.hits}
+          thumbnailsDir={view.thumbnailsDir}
+          selecting={selecting}
+          selected={new Set(selected)}
+          onToggle={(id) =>
+            setSelected((current) =>
+              current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+            )
+          }
+          onToggleGroup={(ids) => setSelected((current) => toggleGroupSelection(current, ids))}
+          onOpen={(index, nextHits) => {
+            setSortedHits(nextHits);
+            setViewerIndex(index);
+          }}
+        />
       )}
-      {view && viewerIndex !== null && (
+      {view && viewerIndex !== null && sortedHits && (
         <Viewer
-          pictures={view.hits}
+          pictures={sortedHits}
           startIndex={viewerIndex}
           thumbnailsDir={view.thumbnailsDir}
           libraryPath={libraryPath}
@@ -1221,11 +2154,7 @@ function LifeDate({
     <div className="field profile-wide">
       <span>{label}</span>
       <div className="field-row life-date-edit">
-        <PartialDatePicker
-          value={date}
-          onChange={onDate}
-          maxYear={new Date().getFullYear()}
-        />
+        <PartialDatePicker value={date} onChange={onDate} maxYear={new Date().getFullYear()} />
         <input
           placeholder={t("people-place")}
           value={place ?? ""}
@@ -1385,6 +2314,7 @@ function ProfileFamily({
   treeDepth,
   treeMode,
   siblingOrder,
+  showKinship,
 }: {
   personId: string;
   profileId: string;
@@ -1397,6 +2327,7 @@ function ProfileFamily({
   treeDepth: number;
   treeMode: TreeView;
   siblingOrder: SiblingOrder;
+  showKinship: boolean;
 }) {
   const t = useT();
   const { run, error, busy } = useAction();
@@ -1495,6 +2426,7 @@ function ProfileFamily({
               cursorZoom={cursorZoom}
               fit
               siblingOrder={siblingOrder}
+              showKinship={showKinship}
               onFocusPerson={setFocusId}
               onOpenPerson={onOpen}
               onChanged={reload}
@@ -1580,12 +2512,8 @@ function ProfileFamily({
                         >
                           {person?.avatar ? (
                             <FaceCrop
-                              pictureId={person.avatar.pictureId}
+                              {...cropThumb(person.avatar)}
                               thumbnailsDir={thumbnailsDir}
-                              x={person.avatar.x}
-                              y={person.avatar.y}
-                              width={person.avatar.width}
-                              height={person.avatar.height}
                               alt=""
                             />
                           ) : (
@@ -1802,7 +2730,7 @@ function PersonTimeline({
   thumbnailsDir: string;
   names: Record<string, string>;
   birth: PartialDate | null;
-  onOpen: (id: string) => void;
+  onOpen: (id: string, hits: SearchHit[]) => void;
 }) {
   const t = useT();
   const [markers, setMarkers] = useState<LifeMarker[]>([]);
@@ -1827,6 +2755,8 @@ function PersonTimeline({
       thumbnailsDir={thumbnailsDir}
       names={names}
       birth={birth}
+      place="person"
+      personId={personId}
       onOpen={onOpen}
       onRange={() => undefined}
     />
@@ -1868,4 +2798,52 @@ function lifeLabel(t: ReturnType<typeof useT>, marker: LifeMarker): string {
     default:
       return name || t("life-event");
   }
+}
+
+function albumChain(
+  albums: PersonAlbumBoard["albums"],
+  albumId: string,
+): PersonAlbumBoard["albums"] {
+  const byId = new Map(albums.map((album) => [album.id, album]));
+  const path: PersonAlbumBoard["albums"] = [];
+  let current = byId.get(albumId);
+  let guard = 0;
+  while (current && guard < 64) {
+    path.unshift(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+    guard += 1;
+  }
+  return path;
+}
+
+function mergeHits(base: SearchHit[], extra: SearchHit[]): SearchHit[] {
+  const seen = new Set(base.map((hit) => hit.id));
+  return [...base, ...extra.filter((hit) => !seen.has(hit.id))];
+}
+
+function AlbumStartMark() {
+  return (
+    <svg className="album-dates-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="5" width="16" height="15" rx="2" />
+      <path d="M8 3v4M16 3v4M4 10h16" />
+    </svg>
+  );
+}
+
+function AlbumPicturesIcon() {
+  return (
+    <svg
+      className="gallery-tool-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <rect x="3" y="5" width="13" height="13" rx="1.5" />
+      <path d="M8 5V4a1.5 1.5 0 0 1 1.5-1.5H20A1.5 1.5 0 0 1 21.5 4v10.5A1.5 1.5 0 0 1 20 16h-1" />
+    </svg>
+  );
 }

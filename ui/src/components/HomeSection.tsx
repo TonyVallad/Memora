@@ -5,7 +5,6 @@ import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { FaceAttention } from "./FaceStatus";
 import { NearDuplicates } from "./NearDuplicates";
 import { RescanStatus } from "./RescanStatus";
 import { Thumbnail } from "./Thumbnail";
@@ -41,7 +40,6 @@ export function HomeSection({
   return (
     <div className="home">
       <OutsideChanges />
-      <FaceAttention onReview={onPeople} />
       {board && (
         <div className="home-board">
           <button type="button" onClick={() => onSearch("noDate")}>
@@ -135,8 +133,11 @@ export function HomeSection({
 /** Offers a rescan when files in the library folder changed outside Memora. */
 function OutsideChanges() {
   const t = useT();
-  const { libraryVersion, progress, rescan } = useImport();
+  const { libraryVersion, progress, rescan, refresh } = useImport();
   const [changes, setChanges] = useState<LibraryChanges | null>(null);
+  const [layoutPlan, setLayoutPlan] = useState<Awaited<
+    ReturnType<typeof api.planReorganize>
+  > | null>(null);
   const busy = progress !== null || rescan.progress !== null;
 
   useEffect(() => {
@@ -148,13 +149,26 @@ function OutsideChanges() {
         if (!cancelled) setChanges(c);
       })
       .catch((e: unknown) => console.error("[library changes]", e));
+    api
+      .planReorganize()
+      .then((plan) => {
+        if (!cancelled && (plan.moves.length > 0 || plan.conflicts.length > 0)) {
+          setLayoutPlan(plan);
+        } else if (!cancelled) {
+          setLayoutPlan(null);
+        }
+      })
+      .catch((e: unknown) => console.error("[reorganize]", e));
     return () => {
       cancelled = true;
     };
   }, [libraryVersion, busy]);
 
   const hasChanges = changes && changes.changed + changes.added + changes.missing > 0;
-  if (!hasChanges && !rescan.progress && !rescan.summary && !rescan.error) return null;
+  const hasLayout = layoutPlan && layoutPlan.moves.length > 0;
+  if (!hasChanges && !hasLayout && !rescan.progress && !rescan.summary && !rescan.error) {
+    return null;
+  }
 
   return (
     <div className="home-banner">
@@ -163,6 +177,26 @@ function OutsideChanges() {
           <span className="grow">{t("home-changes", { ...changes })}</span>
           <button className="primary" onClick={() => void rescan.start()} disabled={busy}>
             {t("home-changes-rescan")}
+          </button>
+        </div>
+      )}
+      {hasLayout && (
+        <div className="banner">
+          <span className="grow">{t("home-reorganize", { count: layoutPlan.moves.length })}</span>
+          <button
+            className="primary"
+            disabled={busy || layoutPlan.conflicts.length > 0}
+            onClick={() =>
+              void api.applyReorganize(layoutPlan).then(() => {
+                setLayoutPlan(null);
+                refresh();
+              })
+            }
+          >
+            {t("home-reorganize-apply")}
+          </button>
+          <button type="button" disabled={busy} onClick={() => setLayoutPlan(null)}>
+            {t("home-reorganize-deny")}
           </button>
         </div>
       )}

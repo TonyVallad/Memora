@@ -65,7 +65,7 @@ export function PersonCreateForm({
 
   return (
     <div
-      className="tree-picker"
+      className="tree-picker tree-picker-create"
       role="dialog"
       aria-label={t("people-new")}
       onClick={(event) => event.stopPropagation()}
@@ -82,8 +82,10 @@ export function PersonCreateForm({
         </button>
       </div>
       <h3 className="picker-title">{t("people-new")}</h3>
-      <PersonCreateFields values={values} onChange={setValues} />
-      {error && <ErrorText error={error} />}
+      <div className="tree-picker-body">
+        <PersonCreateFields values={values} onChange={setValues} />
+        {error && <ErrorText error={error} />}
+      </div>
       <div className="tree-add-actions">
         <button type="button" className="primary" disabled={busy || !canSave} onClick={save}>
           {t("tree-add-save")}

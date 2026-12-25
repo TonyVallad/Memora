@@ -104,14 +104,16 @@ fn run(
     root: &std::path::Path,
     conn: &memora_core::Connection,
     cancel: &AtomicBool,
-    mut report: impl FnMut(&FaceScanProgress),
+    mut report: impl FnMut(&FaceScanProgress) + Send,
 ) -> CommandResult<()> {
     let threshold = settings::face_match_threshold(conn)?;
     let seed = settings::face_cluster_seed(conn)?;
     let detect_min = settings::face_detect_min(conn)?;
     let pending = people::pending_versions(conn)?;
+    let workers = faces::scan_workers();
     tracing::info!(
         versions = pending.len(),
+        workers,
         model_detector = "yunet-2023mar",
         model_recognizer = "sface-2021dec",
         detect_min_score = detect_min,
@@ -127,32 +129,33 @@ fn run(
     };
     report(&progress);
     let _ = app.emit(PROGRESS_EVENT, &progress);
-    let mut last_emit = Instant::now();
-    for (index, version) in pending.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            tracing::info!(processed = index, "face scan cancelled");
-            break;
-        }
-        let adopted = faces::scan_version(root, conn, version)?;
-        if adopted {
-            people::write_picture_people(root, conn, version.picture_id)?;
-        }
+    let report = Mutex::new(report);
+    let last_emit = Mutex::new(Instant::now());
+    faces::scan_library(root, conn, cancel, |processed, total| {
         let progress = FaceScanProgress {
             kind: FaceJobKind::Scan,
-            total: pending.len() as u32,
-            processed: (index + 1) as u32,
+            total,
+            processed,
         };
-        report(&progress);
-        if last_emit.elapsed() >= PROGRESS_INTERVAL || index + 1 == pending.len() {
+        report.lock().unwrap_or_else(|poison| poison.into_inner())(&progress);
+        let mut last = last_emit
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if last.elapsed() >= PROGRESS_INTERVAL || processed == total {
             let _ = app.emit(PROGRESS_EVENT, &progress);
-            last_emit = Instant::now();
+            *last = Instant::now();
         }
+    })?;
+    if cancel.load(Ordering::Relaxed) {
+        tracing::info!("face scan cancelled");
     }
+    memora_core::album_people::refresh(conn)?;
     tracing::info!("face scan finished");
     Ok(())
 }
 
 /// Matches faces that are already detected to people who have been tagged.
+/// When `picture_id` is set, only unnamed faces near that picture (same album or import batch).
 #[tauri::command]
 pub fn start_face_match(
     app: AppHandle,
@@ -160,6 +163,7 @@ pub fn start_face_match(
     imports: State<'_, ImportJobs>,
     rescans: State<'_, RescanJobs>,
     faces: State<'_, FaceJobs>,
+    picture_id: Option<uuid::Uuid>,
 ) -> CommandResult<()> {
     ensure_idle(&imports, &rescans)?;
     if is_face_scan_running() {
@@ -181,7 +185,7 @@ pub fn start_face_match(
         .name("face-match".into())
         .spawn(move || {
             let _guard = RunningGuard;
-            let result = run_match(&app, &access.conn, &cancel, |update| {
+            let result = run_match(&app, &access.conn, picture_id, &cancel, |update| {
                 *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(update.clone());
             });
             if let Err(error) = &result {
@@ -201,11 +205,12 @@ pub fn start_face_match(
 fn run_match(
     app: &AppHandle,
     conn: &memora_core::Connection,
+    picture_id: Option<uuid::Uuid>,
     cancel: &AtomicBool,
     mut report: impl FnMut(&FaceScanProgress),
 ) -> CommandResult<()> {
     let mut last_emit = Instant::now();
-    people::match_known_faces(conn, |processed, total| {
+    let on_progress = |processed, total| {
         if cancel.load(Ordering::Relaxed) {
             return;
         }
@@ -219,7 +224,15 @@ fn run_match(
             let _ = app.emit(PROGRESS_EVENT, &progress);
             last_emit = Instant::now();
         }
-    })?;
+    };
+    match picture_id {
+        Some(id) => {
+            people::match_known_faces_near(conn, id, on_progress)?;
+        }
+        None => {
+            people::match_known_faces(conn, on_progress)?;
+        }
+    }
     Ok(())
 }
 

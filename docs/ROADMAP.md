@@ -48,7 +48,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [ ] Read legacy IPTC-IIM metadata (only if real files need it; most tools also write XMP)
 - [x] Approximate dates (day / month / year / decade / unknown)
 - [x] Read date and label from existing folder names (`2023-11-15 Tony's Birthday`)
-- [x] After the copy, one page at a time: version links when any were found, then an album, an event, or both from each imported folder (date included), an album per subfolder that can be linked to the main event, people already named in the files, suggested names, tagging by hand, and a short recap
+- [x] After the copy, one page at a time: version links when any were found, then an album, an event, or both from each imported folder (date included), an album per subfolder that can be linked to the main event, suggested names and leftover untagged faces, tagging by hand, and people already named in the files
 - [x] Events and the library folder layout (year / event folders, `Undated`, decades)
 - [x] Background import with progress shown in the UI (a general job queue comes with face analysis)
 - [x] Thumbnail generation and cache
@@ -82,6 +82,8 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Offer to link near-duplicates as versions on import, showing each picture's size so you can choose the original and set a file suffix on each other version
 - [x] Comparison modes: side by side, slider, fade, toggle
 - [x] Synchronized and independent zoom/pan, magnifier
+- [x] Rotate any version 90° left/right (rewrites pixels upright; face boxes follow; alignments cleared)
+- [x] Adjust alignment sets two points on the original and two on each other version; a verso is not aligned
 
 **Done when**: a scanned picture and its colorized version can be compared side by side with linked zoom.
 
@@ -89,11 +91,13 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 
 - [x] Choose face detection and recognition models (check licenses)
 - [x] Face detection on import and on demand, as a background job
+- [x] Face scan looks only at originals, on several pictures at a time, and tagging stays available while a scan or a match is running
+- [x] Face boxes are stored on the original and shown on other versions through the alignment; a verso shows none. A face crop of a favorite uses that alignment. Opening a picture with a verso puts the favorite on the left and the verso on the right
 - [x] Face embeddings, matching against known people, confidence threshold setting
 - [x] Suggestions (confirm / reject / remove face), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar. A red bin beside Tag manually deletes a wrong detection after confirmation. A person confirmed on a picture is not suggested for other faces on that picture
 - [x] Clustering of unknown faces (configurable seed), naming a whole cluster
 - [x] Manual face boxes
-- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the same person search used to recenter the tree. Tagging someone matches other unnamed faces in the background
+- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the same person search used to recenter the tree. People already confirmed in the same album or import batch are listed first. Tagging someone matches other unnamed faces in the background
 - [x] Batch review screen
 - [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
 - [x] Read existing face regions from imported files. A single name string can be read either way around, and import asks whether to add that person or merge them, field by field. A detected face inside an imported box is the one that is kept
@@ -121,7 +125,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Global search with suggestions (people, places, dates, tags, text, version type, status). A person or album suggestion includes a photo or cover
 - [x] Combinable filter chips
 - [x] Grid / Map / Timeline view switcher on the gallery, search results, albums and person profiles, remembered per place. An event's pictures are part of the gallery
-- [x] Timeline view: zoomable time axis, event bands (a single date or the event's date range), approximate dates spread over their period, "Undated" tray with drag-to-date, time range selection as a filter
+- [x] Timeline view: a graph above the pictures, fitted to the page width, with scale markers chosen from the span. Album bands with cover and name stay on one row. Thin picture bars sit on the start of an incomplete date. Undated pictures are a collapsed group before the dated groups. A dragged time range stays
 - [x] Timeline lanes per person when several people are selected
 - [x] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
 - [x] Events screen: named events only, newest first, grouped by year, with undated named events first. A date-only folder stays in the gallery timeline. A square cover, a description, and the same Gallery, Timeline, Map and People layout as an album. People there are square photos with a tag count, and untagged faces are listed underneath. Opening starts on Gallery unless Settings says otherwise. Hovering a picture shows it larger. A person's photo or tag count shows their pictures here; the name opens the profile
@@ -130,7 +134,37 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] An album location, used on the map only for pictures that have no location of their own and whose event has none, without writing that point into the picture files. If several albums apply, the oldest one wins
 - [x] People groups: named sets such as coworkers, a school class, or a camp, with an optional note. Family links stay in the genealogy tree
 - [x] Assign an event to any number of people and groups. An event with no pictures is kept when it is assigned or included in an album
-- [x] Manual albums that include whole events and individual pictures; a picture can be in several albums and the file stays in its event folder
+- [x] Manual albums that include whole events and individual pictures (legacy multi-membership kept for event includes); each picture has at most one **home** album that owns its folder
+- [x] Nested albums (parent/child) with nested folders under a year bucket; album start/end dates (`manual` / `from_pictures` / `unknown`) and album location (database only)
+- [x] Import albums-first: folder/subfolder suggestions, dates from folder or file names, optional location, then face suggestions and per-album review (tag, date/location, versions including verso)
+- [x] Auto-reorganize on picture/album date and import album assign; undated albums at library root; prune empty folders
+- [x] Import History tab: list batches, delete a batch (albums + files; people kept)
+- [x] Startup/Settings reorganize scan: list path mismatches, accept moves inside the library or deny for this session
+- [x] Verso version kind; profile setting to open original + verso side by side (gallery thumbs stay on the primary)
+- [x] Shared gallery chrome: date/name sort, grid/list, day groups + Undated tray, album subalbum filter rail, N/H overlays (names under face boxes; resolution/date on tiles)
+- [x] Gallery thumbs/covers use the favorite (primary) version when the setting is on; gallery N remembered separately from viewer N; **V** badge when a verso exists
+- [x] People list: search, letter/groups/flat grouping, Favorites pin, Family from “me”, hide deceased (search exempt)
+- [x] Person Gallery lists albums the person is tagged in (Not on timeline, Unorganized, then year and month); opening one shows only that person's pictures. Album membership of tagged people is kept in the database
+- [x] Album lists and a person's album cards read stored picture counts, subalbum counts, tagged pictures, home-picture dates, and a square cover crop. Profile photos use a stored square crop. Those crops stay under `.memora` and are not added to the picture library
+- [x] Home shows three possible versions, with the rest collapsed, and Reject all on Home and on import Versions. An album opened from a person profile keeps the profile photo and album cover visible, and can show every album picture or every picture from a day
+- [x] That album header stays in place while scrolling. The profile photo returns to the profile, an album cover opens the album page, and parent albums are shown after further arrows. The tabs stay at the top and the header stops just below them
+- [x] The People page does not count suggestions, similar faces, or single faces on its tabs
+- [x] Person galleries and open albums can group by album and by date. Date grouping is remembered on the profile
+- [x] Home does not count unnamed faces or face suggestions
+- [x] Gallery batch select: select day group, set/clear dates, delete (albums, events, search, person)
+- [x] Albums are created from selected pictures with Move to album: an existing album, a new album, or a subalbum
+- [x] Albums list: search (albums and subalbums), group root albums by year or flat (profile-remembered); children stay under parent only while searching
+- [x] A person profile shows the person, photo, and tabs as soon as that record is ready, then loads the open tab and fills in the rest
+- [x] Albums can be marked Not on timeline: listed first, then Undated, then year and month; those albums stay off timelines while their pictures still appear. Their home pictures are stored at the library root under the album name, with subalbums as subfolders
+- [x] Album/event galleries open oldest-first by date/time; other galleries stay newest-first
+- [x] Album/event cover edit icon + square-cropped picture picker (all pictures)
+- [x] Import Versions board: tabs with done checks; verso/version linking from batch; picker grid/list + suffix; filename under main tile; hover enlarge; unlink/dismiss bins; editable suffix badge; size slider (gallery picture size); “Show all pictures” (off by default; only leftover linkable suggestion pairs)
+- [x] Import Albums board: folder and subfolder boxes, move selected pictures, then a Dates step that checks picture dates against the folder and moves files once
+- [x] Import Albums pictures keep their shape at a shared height. Settings stores the gap between pictures in grids (3 px by default, down to 0). Import Review can set an album cover, and choosing a cover rewrites the square cover file
+- [x] After tagging a face, rematch unnamed faces in that album/import batch only (not the whole library)
+- [x] Album and event People tabs group sure suggestions by person and leftover untagged faces by resemblance; tagging during a match does not queue another match; a match button runs when faces remain
+- [x] On an album or event People tab, matching waits until every suggestion is confirmed or rejected, and tagging leftover untagged faces does not start a match. The match button scans the remaining unnamed faces. A person with no picture shows the default portrait.
+- [x] Import Review viewer: People panel open by default; all face boxes visible while open; crop hover highlights the box on the photo; wider resizable People panel (profile-remembered width)
 - [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
 - [x] Delete one picture, or an album or an event. Deleting an album or an event can leave its pictures in the library, or delete those pictures too, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
 - [ ] Smart albums (saved searches) (leave for later development, do not do during milestone 6)
@@ -150,6 +184,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Person timeline: life events from the tree (birth, marriage, children, moves, death), events assigned to the person or to one of their groups (shown even when the event has no pictures), and age at each picture
 - [x] "Who is in this picture?" view
 - [x] Relationship calculator between any two people
+- [x] Living people on the tree show a birth date and age; relationship-to-me labels on the tree stay off until Settings turns them on
 - [x] GEDCOM export
 
 **Done when**: from any picture, you can see how everyone in it is related to you.
@@ -164,6 +199,8 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 
 ## Milestone 9 – Linux & release
 
+How to build a release locally (artifacts, size, speed): [RELEASE.md](RELEASE.md).
+
 - [ ] Linux build tested on WebKitGTK
 - [ ] Installers for Windows and Linux
 - [ ] Performance check with a library of ~50,000 pictures
@@ -174,6 +211,8 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 
 ## Later / ideas
 
+- **Events as person life events**: redesign Events into life events on a person (birth, marriage, moves, …) that can link to albums; keep today's Events UI until then
+- **Album linked to a life event** on the timeline, so the album band sits with that event
 - Map heatmap and timeline playback
 - GEDCOM import
 - RAW support

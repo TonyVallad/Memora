@@ -100,8 +100,20 @@ function parseTime(text: string): TimeOfDay | null {
   return { hour: Number(match[1]), minute: Number(match[2]), second: Number(match[3] ?? 0) };
 }
 
-export function formatTime(time: TimeOfDay): string {
-  return `${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}`;
+export function formatTime(time: TimeOfDay, hour24 = true): string {
+  if (hour24) return `${pad(time.hour)}:${pad(time.minute)}:${pad(time.second)}`;
+  const suffix = time.hour >= 12 ? "PM" : "AM";
+  const hour = time.hour % 12 === 0 ? 12 : time.hour % 12;
+  return `${hour}:${pad(time.minute)}:${pad(time.second)} ${suffix}`;
+}
+
+/** Birth date on a tree card: `14 March 1981` when the day is known. */
+export function formatTreeBirthDate(date: PartialDate, language: Language, t: Translate): string {
+  if (date.precision !== "day") return formatPartialDate(date, language, t);
+  const month = new Intl.DateTimeFormat(language, { month: "long", timeZone: "UTC" }).format(
+    Date.UTC(date.year, date.month - 1, date.day),
+  );
+  return `${date.day} ${month} ${date.year}`;
 }
 
 export function formatPartialDate(
@@ -126,5 +138,46 @@ export function formatPartialDate(
     case "decade":
       // Passed as a string so Fluent doesn't format it as "1,950".
       return t("date-decade", { decade: String(date.decade) });
+  }
+}
+
+/** Albums list heading for a start month, such as `December 2026`. */
+export function formatAlbumMonthGroup(year: number, month: number, language: Language): string {
+  return new Intl.DateTimeFormat(language, {
+    year: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(Date.UTC(year, month - 1, 1));
+}
+
+/** Album list label: one date, or `start - end` when the ends differ. Empty when undated. */
+export function formatAlbumDateRange(
+  start: PartialDate | null,
+  end: PartialDate | null,
+  language: Language,
+  t: Translate,
+): string {
+  if (!start && !end) return "";
+  if (!start) return formatPartialDate(end, language, t);
+  if (!end || samePartialDate(start, end)) return formatPartialDate(start, language, t);
+  return `${formatPartialDate(start, language, t)} - ${formatPartialDate(end, language, t)}`;
+}
+
+function samePartialDate(left: PartialDate, right: PartialDate): boolean {
+  if (left.precision !== right.precision) return false;
+  switch (left.precision) {
+    case "day":
+      return (
+        right.precision === "day" &&
+        left.year === right.year &&
+        left.month === right.month &&
+        left.day === right.day
+      );
+    case "month":
+      return right.precision === "month" && left.year === right.year && left.month === right.month;
+    case "year":
+      return right.precision === "year" && left.year === right.year;
+    case "decade":
+      return right.precision === "decade" && left.decade === right.decade;
   }
 }

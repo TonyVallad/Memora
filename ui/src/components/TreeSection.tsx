@@ -28,6 +28,7 @@ interface Props {
   defaultShowPartners: boolean;
   defaultPartnerOfCenter: boolean;
   siblingOrder: SiblingOrder;
+  showKinship: boolean;
   onOpenPerson: (id: string) => void;
 }
 
@@ -40,6 +41,7 @@ export function TreeSection({
   defaultShowPartners,
   defaultPartnerOfCenter,
   siblingOrder,
+  showKinship,
   onOpenPerson,
 }: Props) {
   const t = useT();
@@ -188,6 +190,7 @@ export function TreeSection({
             cursorZoom={cursorZoom}
             fit
             siblingOrder={siblingOrder}
+            showKinship={showKinship}
             onOpenPerson={onOpenPerson}
             onFocusPerson={setPicked}
             onChanged={reload}

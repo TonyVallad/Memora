@@ -1,21 +1,35 @@
 //! Finds faces in one version and keeps names that were already written in the file.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
-use crate::faces::{self, FoundFace};
+use crate::faces::{self, Engine, FoundFace};
 use crate::formats::Format;
+use crate::library;
 use crate::metadata::{self, FaceRegion};
 use crate::people::{self, PendingVersion, StoredFace};
+
+const MAX_WORKERS: usize = 4;
 
 const REGION_MATCH_IOU: f64 = 0.4;
 
 /// Detects faces, adopts file regions, and marks the version scanned.
 /// Returns whether names from the file were stored and should be written back.
 pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) -> Result<bool> {
+    scan_version_with(faces::engine()?, root, conn, version)
+}
+
+fn scan_version_with(
+    engine: &Engine,
+    root: &Path,
+    conn: &Connection,
+    version: &PendingVersion,
+) -> Result<bool> {
     let path = people::library_path(root, &version.path);
     let bytes = std::fs::read(&path).map_err(|error| CoreError::io(&path, error))?;
     let file_faces = metadata::read(&bytes).faces;
@@ -32,7 +46,7 @@ pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) ->
         }
     };
     let min_score = crate::settings::face_detect_min(conn)?;
-    let found = faces::engine()?.find_faces(&image, min_score)?;
+    let found = engine.find_faces(&image, min_score)?;
     let (width, height) = (image.width() as f64, image.height() as f64);
     let mut used = vec![false; found.len()];
     let mut adopted = false;
@@ -97,10 +111,107 @@ pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) ->
     Ok(adopted)
 }
 
+/// How many pictures the face scan looks at together.
+pub fn scan_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|count| count.get().saturating_sub(1))
+        .unwrap_or(1)
+        .clamp(1, MAX_WORKERS)
+}
+
+/// Scans every original that has not been looked at yet.
+/// `report` receives `(processed, total)` and may be called from a worker.
+pub fn scan_library(
+    root: &Path,
+    conn: &Connection,
+    cancel: &AtomicBool,
+    report: impl Fn(u32, u32) + Sync,
+) -> Result<()> {
+    crate::faces::adopt_faces_onto_originals(conn)?;
+    let pending = people::pending_versions(conn)?;
+    let total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
+    report(0, total);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let workers = scan_workers().min(pending.len());
+    let database = library::database_path(root);
+    let pending = Arc::new(pending);
+    let next = AtomicUsize::new(0);
+    let processed = AtomicUsize::new(0);
+    let failure = Mutex::new(None);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let pending = Arc::clone(&pending);
+            let database = database.clone();
+            let failure = &failure;
+            let report = &report;
+            let next = &next;
+            let processed = &processed;
+            scope.spawn(move || {
+                let worker_conn = match crate::db::open(&database) {
+                    Ok(conn) => conn,
+                    Err(error) => {
+                        *failure.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(error);
+                        cancel.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                };
+                let engine = match faces::fresh_engine() {
+                    Ok(engine) => engine,
+                    Err(error) => {
+                        *failure.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(error);
+                        cancel.store(true, Ordering::Relaxed);
+                        return;
+                    }
+                };
+                while !cancel.load(Ordering::Relaxed) {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(version) = pending.get(index) else {
+                        break;
+                    };
+                    match scan_version_with(&engine, root, &worker_conn, version) {
+                        Ok(adopted) => {
+                            if adopted
+                                && let Err(error) = people::write_picture_people(
+                                    root,
+                                    &worker_conn,
+                                    version.picture_id,
+                                )
+                            {
+                                *failure.lock().unwrap_or_else(|poison| poison.into_inner()) =
+                                    Some(error);
+                                cancel.store(true, Ordering::Relaxed);
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            *failure.lock().unwrap_or_else(|poison| poison.into_inner()) =
+                                Some(error);
+                            cancel.store(true, Ordering::Relaxed);
+                            break;
+                        }
+                    }
+                    let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
+                    report(u32::try_from(done).unwrap_or(total), total);
+                }
+            });
+        }
+    });
+    if let Some(error) = failure
+        .into_inner()
+        .unwrap_or_else(|poison| poison.into_inner())
+    {
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// Looks again for faces on this picture. Faces already stored are kept.
 /// New detections that overlap one of them are skipped, so a deleted box can come back.
 pub fn rescan_picture(root: &Path, conn: &Connection, picture_id: Uuid) -> Result<u32> {
     let min_score = crate::settings::face_detect_min(conn)?;
+    crate::faces::adopt_picture_faces(conn, picture_id)?;
     let versions = scan_targets(conn, picture_id)?;
     tracing::info!(
         %picture_id,
@@ -129,7 +240,7 @@ struct ScanTarget {
 fn scan_targets(conn: &Connection, picture_id: Uuid) -> Result<Vec<ScanTarget>> {
     let mut statement = conn.prepare(
         "SELECT id, path, format, orientation, faces_scanned FROM version
-         WHERE picture_id = ?1 AND format != 'heic'",
+         WHERE picture_id = ?1 AND kind = 'original' AND format != 'heic'",
     )?;
     let rows = statement.query_map(params_picture(picture_id), |row| {
         Ok(ScanTarget {

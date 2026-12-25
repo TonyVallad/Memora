@@ -7,7 +7,7 @@ use std::path::Path;
 
 use image::GrayImage;
 use image::imageops::{self, FilterType};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
@@ -124,8 +124,209 @@ pub fn align_gray(reference: &GrayImage, version: &GrayImage) -> Alignment {
     }
 }
 
+/// A point on a version, normalized to the oriented picture (0–1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlignPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Shift and scale that put two points of a version on the matching points of the original.
+/// Coordinates are pixels of the oriented pictures. The model has no rotation.
+pub fn placement_from_points(
+    original: [(f64, f64); 2],
+    version: [(f64, f64); 2],
+) -> Option<Placement> {
+    let original_span = distance(original[0], original[1]);
+    let version_span = distance(version[0], version[1]);
+    if original_span < 4.0 || version_span < 4.0 {
+        return None;
+    }
+    let scale = original_span / version_span;
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let x = ((original[0].0 - version[0].0 * scale) + (original[1].0 - version[1].0 * scale)) / 2.0;
+    let y = ((original[0].1 - version[0].1 * scale) + (original[1].1 - version[1].1 * scale)) / 2.0;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some(Placement { x, y, scale })
+}
+
+fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// Stores one alignment point and, when both pairs are set, places that version.
+/// `index` is 0 or 1. `x` and `y` are normalized to the oriented picture.
+pub fn set_alignment_point(
+    conn: &Connection,
+    version_id: Uuid,
+    index: u8,
+    x: f64,
+    y: f64,
+) -> Result<()> {
+    if index > 1
+        || !x.is_finite()
+        || !y.is_finite()
+        || !(0.0..=1.0).contains(&x)
+        || !(0.0..=1.0).contains(&y)
+    {
+        return Err(CoreError::InvalidAlignmentPoint);
+    }
+    let row = point_version(conn, version_id)?;
+    if row.kind == "verso" {
+        return Err(CoreError::VersoNotAligned);
+    }
+    let (column_x, column_y) = if index == 0 {
+        ("align_p1_x", "align_p1_y")
+    } else {
+        ("align_p2_x", "align_p2_y")
+    };
+    conn.execute(
+        &format!("UPDATE version SET {column_x} = ?2, {column_y} = ?3 WHERE id = ?1"),
+        params![version_id.to_string(), x, y],
+    )?;
+    if row.kind == "original" {
+        recompute_picture_points(conn, row.picture_id)?;
+    } else {
+        recompute_version_points(conn, row.picture_id, version_id)?;
+    }
+    tracing::debug!(%version_id, index, x, y, "alignment point stored");
+    Ok(())
+}
+
+fn recompute_picture_points(conn: &Connection, picture_id: Uuid) -> Result<()> {
+    let versions = point_versions(conn, picture_id)?;
+    for version in versions
+        .iter()
+        .filter(|version| version.kind != "original" && version.kind != "verso")
+    {
+        recompute_version_points(conn, picture_id, version.id)?;
+    }
+    Ok(())
+}
+
+fn recompute_version_points(conn: &Connection, picture_id: Uuid, version_id: Uuid) -> Result<()> {
+    let versions = point_versions(conn, picture_id)?;
+    let Some(original) = versions.iter().find(|version| version.kind == "original") else {
+        return Ok(());
+    };
+    let Some(version) = versions.iter().find(|version| version.id == version_id) else {
+        return Err(CoreError::VersionNotFound(version_id));
+    };
+    if version.kind == "original" || version.kind == "verso" {
+        return Ok(());
+    }
+    let (Some(o1), Some(o2), Some(v1), Some(v2)) = (
+        original.points[0],
+        original.points[1],
+        version.points[0],
+        version.points[1],
+    ) else {
+        return Ok(());
+    };
+    let Some(original_size) = oriented_size(original) else {
+        return Ok(());
+    };
+    let Some(version_size) = oriented_size(version) else {
+        return Ok(());
+    };
+    let original_px = [
+        (o1.x * original_size.0, o1.y * original_size.1),
+        (o2.x * original_size.0, o2.y * original_size.1),
+    ];
+    let version_px = [
+        (v1.x * version_size.0, v1.y * version_size.1),
+        (v2.x * version_size.0, v2.y * version_size.1),
+    ];
+    let Some(placement) = placement_from_points(original_px, version_px) else {
+        return Err(CoreError::AlignmentPointsTooClose);
+    };
+    write_alignment(conn, version_id, placement.x, placement.y, placement.scale)?;
+    tracing::debug!(
+        %version_id,
+        x = placement.x,
+        y = placement.y,
+        scale = placement.scale,
+        "version aligned from points"
+    );
+    crate::faces::adopt_picture_faces(conn, picture_id)
+}
+
+struct PointVersion {
+    id: Uuid,
+    picture_id: Uuid,
+    kind: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    orientation: Option<u8>,
+    points: [Option<AlignPoint>; 2],
+}
+
+fn point_version(conn: &Connection, version_id: Uuid) -> Result<PointVersion> {
+    conn.query_row(
+        "SELECT id, picture_id, kind, width, height, orientation,
+                align_p1_x, align_p1_y, align_p2_x, align_p2_y
+         FROM version WHERE id = ?1",
+        params![version_id.to_string()],
+        point_version_from_row,
+    )
+    .optional()?
+    .ok_or(CoreError::VersionNotFound(version_id))
+}
+
+fn point_versions(conn: &Connection, picture_id: Uuid) -> Result<Vec<PointVersion>> {
+    let mut statement = conn.prepare(
+        "SELECT id, picture_id, kind, width, height, orientation,
+                align_p1_x, align_p1_y, align_p2_x, align_p2_y
+         FROM version WHERE picture_id = ?1",
+    )?;
+    let rows = statement.query_map(params![picture_id.to_string()], point_version_from_row)?;
+    rows.collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(CoreError::from)
+}
+
+fn point_version_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PointVersion> {
+    Ok(PointVersion {
+        id: parse_uuid(row.get(0)?)?,
+        picture_id: parse_uuid(row.get(1)?)?,
+        kind: row.get(2)?,
+        width: row.get(3)?,
+        height: row.get(4)?,
+        orientation: row
+            .get::<_, Option<i64>>(5)?
+            .and_then(|value| u8::try_from(value).ok()),
+        points: [point_pair(row, 6)?, point_pair(row, 8)?],
+    })
+}
+
+fn point_pair(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<AlignPoint>> {
+    let x: Option<f64> = row.get(index)?;
+    let y: Option<f64> = row.get(index + 1)?;
+    Ok(match (x, y) {
+        (Some(x), Some(y)) => Some(AlignPoint { x, y }),
+        _ => None,
+    })
+}
+
+fn oriented_size(version: &PointVersion) -> Option<(f64, f64)> {
+    let width = f64::from(version.width?);
+    let height = f64::from(version.height?);
+    let swap = version
+        .orientation
+        .is_some_and(|value| (5..=8).contains(&value));
+    Some(if swap {
+        (height, width)
+    } else {
+        (width, height)
+    })
+}
+
 /// Aligns every version of a picture to the original and stores the placement.
 /// Versions that already have a placement are left as they are unless `force` is set.
+/// A verso is left unaligned.
 pub fn align_picture(root: &Path, conn: &Connection, picture_id: Uuid, force: bool) -> Result<()> {
     let versions = version_rows(conn, picture_id)?;
     if versions.len() < 2 {
@@ -152,7 +353,11 @@ pub fn align_picture(root: &Path, conn: &Connection, picture_id: Uuid, force: bo
     if force || reference.align_scale <= 0.0 {
         write_alignment(conn, reference.id, 0.0, 0.0, 1.0)?;
     }
-    for version in versions.iter().filter(|version| version.id != reference.id) {
+    clear_verso_alignment(conn, picture_id)?;
+    for version in versions
+        .iter()
+        .filter(|version| version.id != reference.id && version.kind != "verso")
+    {
         if !force && version.align_scale > 0.0 {
             continue;
         }
@@ -194,6 +399,7 @@ pub fn align_picture(root: &Path, conn: &Connection, picture_id: Uuid, force: bo
             "version aligned"
         );
     }
+    crate::faces::adopt_picture_faces(conn, picture_id)?;
     tracing::info!(%picture_id, "version alignment finished");
     Ok(())
 }
@@ -206,6 +412,17 @@ pub fn set_alignment(
     y: f64,
     scale: f64,
 ) -> Result<()> {
+    let kind: String = conn
+        .query_row(
+            "SELECT kind FROM version WHERE id = ?1",
+            params![version_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or(CoreError::VersionNotFound(version_id))?;
+    if kind == "verso" {
+        return Err(CoreError::VersoNotAligned);
+    }
     if !x.is_finite() || !y.is_finite() || !scale.is_finite() || scale <= 0.0 {
         tracing::warn!(
             x,
@@ -215,7 +432,15 @@ pub fn set_alignment(
         );
         return Ok(());
     }
-    write_alignment(conn, version_id, x, y, scale)
+    write_alignment(conn, version_id, x, y, scale)?;
+    let picture_id: String = conn.query_row(
+        "SELECT picture_id FROM version WHERE id = ?1",
+        params![version_id.to_string()],
+        |row| row.get(0),
+    )?;
+    let picture_id =
+        Uuid::parse_str(&picture_id).map_err(|_| CoreError::VersionNotFound(version_id))?;
+    crate::faces::adopt_picture_faces(conn, picture_id)
 }
 
 struct Hit {
@@ -426,6 +651,15 @@ fn stored_scale(conn: &Connection, version_id: Uuid) -> Result<f64> {
     )?)
 }
 
+fn clear_verso_alignment(conn: &Connection, picture_id: Uuid) -> Result<()> {
+    conn.execute(
+        "UPDATE version SET align_x = 0, align_y = 0, align_scale = 0
+         WHERE picture_id = ?1 AND kind = 'verso'",
+        params![picture_id.to_string()],
+    )?;
+    Ok(())
+}
+
 fn write_alignment(conn: &Connection, version_id: Uuid, x: f64, y: f64, scale: f64) -> Result<()> {
     let changed = conn.execute(
         "UPDATE version SET align_x = ?2, align_y = ?3, align_scale = ?4 WHERE id = ?1",
@@ -548,5 +782,94 @@ mod tests {
         assert!((back[1] - face[1]).abs() < 1e-9);
         assert!(unit_overlap([-0.5, 0.0, 1.0, 1.0]) < 0.6);
         assert!((unit_overlap([0.1, 0.1, 0.2, 0.2]) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn two_points_give_the_shift_and_the_scale() {
+        let placement =
+            placement_from_points([(20.0, 20.0), (60.0, 20.0)], [(10.0, 40.0), (30.0, 40.0)])
+                .expect("placement");
+        assert!((placement.scale - 2.0).abs() < 1e-9);
+        assert!(placement.x.abs() < 1e-9);
+        assert!((placement.y + 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn points_that_sit_on_top_of_each_other_are_refused() {
+        assert!(
+            placement_from_points([(10.0, 10.0), (11.0, 10.0)], [(0.0, 0.0), (20.0, 0.0)])
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn setting_both_pairs_stores_the_placement() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let picture = Uuid::from_u128(1);
+        let original = Uuid::from_u128(2);
+        let version = Uuid::from_u128(3);
+        let verso = Uuid::from_u128(4);
+        insert_align_picture(&conn, picture);
+        insert_align_version(&conn, original, picture, "original", 100, 100);
+        insert_align_version(&conn, version, picture, "colorized", 50, 50);
+        insert_align_version(&conn, verso, picture, "verso", 80, 120);
+
+        set_alignment_point(&conn, original, 0, 0.2, 0.2).unwrap();
+        set_alignment_point(&conn, original, 1, 0.6, 0.2).unwrap();
+        set_alignment_point(&conn, version, 0, 0.2, 0.8).unwrap();
+        set_alignment_point(&conn, version, 1, 0.6, 0.8).unwrap();
+
+        let (x, y, scale): (f64, f64, f64) = conn
+            .query_row(
+                "SELECT align_x, align_y, align_scale FROM version WHERE id = ?1",
+                params![version.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert!((scale - 2.0).abs() < 1e-9);
+        assert!(x.abs() < 1e-9);
+        assert!((y + 60.0).abs() < 1e-9);
+        assert!(matches!(
+            set_alignment_point(&conn, verso, 0, 0.5, 0.5),
+            Err(CoreError::VersoNotAligned)
+        ));
+    }
+
+    fn insert_align_picture(conn: &Connection, picture: Uuid) {
+        let event = Uuid::from_u128(99);
+        conn.execute(
+            "INSERT OR IGNORE INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+    }
+
+    fn insert_align_version(
+        conn: &Connection,
+        version: Uuid,
+        picture: Uuid,
+        kind: &str,
+        width: i64,
+        height: i64,
+    ) {
+        conn.execute(
+            "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash,
+             file_hash, file_size, width, height, align_scale, created_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 'jpeg', 'h', 'f', 1, ?5, ?6, 0, 0)",
+            params![
+                version.to_string(),
+                picture.to_string(),
+                version.to_string(),
+                kind,
+                width,
+                height
+            ],
+        )
+        .unwrap();
     }
 }

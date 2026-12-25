@@ -178,6 +178,30 @@ pub fn set_profile_map_style(
 }
 
 #[tauri::command]
+pub fn set_picture_gap(
+    state: State<'_, AppState>,
+    id: Uuid,
+    gap: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_picture_gap(inner.library()?.conn(), id, gap)?)
+}
+
+#[tauri::command]
+pub fn set_clock_24h(
+    state: State<'_, AppState>,
+    id: Uuid,
+    clock_24h: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_clock_24h(
+        inner.library()?.conn(),
+        id,
+        clock_24h,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_preview_size(
     state: State<'_, AppState>,
     id: Uuid,
@@ -326,6 +350,20 @@ pub fn set_tree_show_partner_family(
 }
 
 #[tauri::command]
+pub fn set_tree_show_kinship(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_tree_show_kinship(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_viewer_show_hud(
     state: State<'_, AppState>,
     id: Uuid,
@@ -340,6 +378,213 @@ pub fn set_viewer_show_hud(
 }
 
 #[tauri::command]
+pub fn set_viewer_show_verso(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_viewer_show_verso(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_group_by_date(
+    state: State<'_, AppState>,
+    id: Uuid,
+    group: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_group_by_date(
+        inner.library()?.conn(),
+        id,
+        group,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_undated_collapsed(
+    state: State<'_, AppState>,
+    id: Uuid,
+    collapsed: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_undated_collapsed(
+        inner.library()?.conn(),
+        id,
+        collapsed,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_sort(
+    state: State<'_, AppState>,
+    id: Uuid,
+    sort: String,
+    descending: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_sort(
+        inner.library()?.conn(),
+        id,
+        &sort,
+        descending,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_layout(
+    state: State<'_, AppState>,
+    id: Uuid,
+    layout: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_layout(
+        inner.library()?.conn(),
+        id,
+        &layout,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_show_favorite(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_show_favorite(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_gallery_show_names(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_gallery_show_names(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_people_list_group(
+    state: State<'_, AppState>,
+    id: Uuid,
+    group: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_people_list_group(
+        inner.library()?.conn(),
+        id,
+        &group,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_people_show_deceased(
+    state: State<'_, AppState>,
+    id: Uuid,
+    show: bool,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_people_show_deceased(
+        inner.library()?.conn(),
+        id,
+        show,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_albums_list_group(
+    state: State<'_, AppState>,
+    id: Uuid,
+    group: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_albums_list_group(
+        inner.library()?.conn(),
+        id,
+        &group,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_import_picker_layout(
+    state: State<'_, AppState>,
+    id: Uuid,
+    layout: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_import_picker_layout(
+        inner.library()?.conn(),
+        id,
+        &layout,
+    )?)
+}
+
+#[tauri::command]
+pub fn list_person_pins(state: State<'_, AppState>, profile_id: Uuid) -> CommandResult<Vec<Uuid>> {
+    let inner = state.lock();
+    Ok(profiles::list_person_pins(
+        inner.library()?.conn(),
+        profile_id,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_person_pin(
+    state: State<'_, AppState>,
+    profile_id: Uuid,
+    person_id: Uuid,
+    pinned: bool,
+) -> CommandResult<Vec<Uuid>> {
+    let inner = state.lock();
+    Ok(profiles::set_person_pin(
+        inner.library()?.conn(),
+        profile_id,
+        person_id,
+        pinned,
+    )?)
+}
+
+#[tauri::command]
+pub fn plan_reorganize(
+    state: State<'_, AppState>,
+) -> CommandResult<memora_core::reorganize::ReorganizePlan> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(memora_core::reorganize::plan_reorganize(
+        library.root(),
+        library.conn(),
+    )?)
+}
+
+#[tauri::command]
+pub fn apply_reorganize(
+    state: State<'_, AppState>,
+    plan: memora_core::reorganize::ReorganizePlan,
+) -> CommandResult<u32> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(memora_core::reorganize::apply_reorganize(
+        library.root(),
+        library.conn(),
+        &plan,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_profile_map_strip_height(
     state: State<'_, AppState>,
     id: Uuid,
@@ -350,6 +595,20 @@ pub fn set_profile_map_strip_height(
         inner.library()?.conn(),
         id,
         height,
+    )?)
+}
+
+#[tauri::command]
+pub fn set_people_panel_width(
+    state: State<'_, AppState>,
+    id: Uuid,
+    width: i64,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_people_panel_width(
+        inner.library()?.conn(),
+        id,
+        width,
     )?)
 }
 
@@ -431,6 +690,7 @@ fn ensure_library_open(app: &AppHandle, inner: &mut Inner) -> LibraryStatus {
 fn build_status(inner: &Inner, library: LibraryStatus) -> CommandResult<AppStatus> {
     let (profiles, me_by_profile, thumbnails_dir) = match &inner.library {
         Some(lib) => {
+            memora_core::display_crops::ensure(lib.root(), lib.conn())?;
             let profiles = profiles::list(lib.conn())?;
             let mut me_by_profile = HashMap::new();
             for profile in &profiles {

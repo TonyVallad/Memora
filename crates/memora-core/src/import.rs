@@ -389,10 +389,20 @@ fn place(
     }
 
     let hint: Option<FolderHint> = layout::folder_hint(&source, &file.candidate.source_root);
-    // The folder name stays a suggestion. The copy is filed by the picture's own date.
-    let date = layout::picture_date(file.metadata.date, hint.as_ref());
-    let event = layout::event_for(date, None);
-    let folder = layout::event_folder(&event);
+    // Folder names stay album suggestions. Loose copies go under the year (or Undated).
+    let file_name = source.file_name().and_then(|name| name.to_str());
+    let date = layout::picture_date(file.metadata.date, hint.as_ref(), file_name);
+    let folder = layout::loose_picture_folder(date);
+    let event = layout::EventKey {
+        date: date.map(|value| match value {
+            crate::dates::PartialDate::Day { year, .. }
+            | crate::dates::PartialDate::Month { year, .. } => {
+                crate::dates::PartialDate::Year { year }
+            }
+            other => other,
+        }),
+        label: None,
+    };
     let destination_dir = folder
         .split('/')
         .fold(library.root.to_path_buf(), |p, part| p.join(part));
@@ -576,20 +586,8 @@ mod tests {
         assert_eq!(summary.progress.imported, 2);
         assert_eq!(summary.progress.skipped, 1);
         assert_eq!(summary.progress.phase, ImportPhase::Done);
-        assert!(
-            f.library
-                .join("2023")
-                .join("2023-11-15")
-                .join("a.png")
-                .is_file()
-        );
-        assert!(
-            f.library
-                .join("1950s")
-                .join("1950s")
-                .join("scan.png")
-                .is_file()
-        );
+        assert!(f.library.join("2023").join("a.png").is_file());
+        assert!(f.library.join("1950s").join("scan.png").is_file());
         assert!(
             f.source
                 .join("2023-11-15 Tony's Birthday")
@@ -700,13 +698,7 @@ mod tests {
 
         import(&mut f, &[file]);
 
-        assert!(
-            f.library
-                .join("1972")
-                .join("1972-07")
-                .join("photo.png")
-                .is_file()
-        );
+        assert!(f.library.join("1972").join("photo.png").is_file());
         let review = intake::review(&f.conn).unwrap().unwrap();
         assert_eq!(review.suggestions.len(), 1);
         assert_eq!(review.suggestions[0].name, "Summer at the lake");
@@ -746,6 +738,13 @@ mod tests {
                     date: suggestion.date,
                 }),
                 link_event_id: None,
+                album_date_mode: None,
+                album_start: None,
+                album_end: None,
+                album_parent_id: None,
+                album_latitude: None,
+                album_longitude: None,
+                album_precision: None,
             },
         )
         .unwrap();
@@ -800,6 +799,13 @@ mod tests {
                     date: None,
                 }),
                 link_event_id: None,
+                album_date_mode: None,
+                album_start: None,
+                album_end: None,
+                album_parent_id: None,
+                album_latitude: None,
+                album_longitude: None,
+                album_precision: None,
             },
         )
         .unwrap();
@@ -823,6 +829,13 @@ mod tests {
                 }),
                 event: None,
                 link_event_id: Some(event_id),
+                album_date_mode: None,
+                album_start: None,
+                album_end: None,
+                album_parent_id: None,
+                album_latitude: None,
+                album_longitude: None,
+                album_precision: None,
             },
         )
         .unwrap();

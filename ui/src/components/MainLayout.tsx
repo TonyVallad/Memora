@@ -1,5 +1,5 @@
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 
 import {
   api,
@@ -113,14 +113,7 @@ function useDropImport(
   return dragging;
 }
 
-function Shell({
-  profile,
-  profiles,
-  meByProfile,
-  thumbnailsDir,
-  libraryPath,
-  onChanged,
-}: Props) {
+function Shell({ profile, profiles, meByProfile, thumbnailsDir, libraryPath, onChanged }: Props) {
   const meFromStatus = meByProfile[profile.id] ?? null;
   const t = useT();
   const [section, setSection] = useState<Section>("home");
@@ -130,6 +123,7 @@ function Shell({
   const [peopleNav, setPeopleNav] = useState(0);
   const [eventsNav, setEventsNav] = useState(0);
   const [albumsNav, setAlbumsNav] = useState(0);
+  const [albumFocus, setAlbumFocus] = useState<string | null>(null);
   const [treeFocus, setTreeFocus] = useState<string | null>(null);
   const [liveMe, setLiveMe] = useState<PersonSummary | null | undefined>(undefined);
   const [pickingMe, setPickingMe] = useState(false);
@@ -155,7 +149,8 @@ function Shell({
   const [chips, setChips] = useState<SearchChip[]>([]);
   const [searchMode, setSearchMode] = useState<ViewMode>("grid");
   const openTab = collectionTabOf(profile.collectionTab);
-  const { progress, libraryVersion } = useImport();
+  const { progress, libraryVersion, reviewPending } = useImport();
+  const importPending = progress !== null || reviewPending;
   const meKey = meFromStatus?.id ?? "";
   useEffect(() => {
     let cancelled = false;
@@ -318,7 +313,8 @@ function Shell({
       case "albums":
         return (
           <AlbumsSection
-            key={albumsNav}
+            key={`${albumsNav}:${albumFocus ?? ""}`}
+            focusAlbumId={albumFocus}
             profileId={profile.id}
             libraryPath={libraryPath}
             mapStyle={mapStyle}
@@ -394,8 +390,15 @@ function Shell({
             treeDepth={profile.treeDepth ?? 2}
             profileTreeMode={profile.profileTreeMode ?? "hourglass"}
             siblingOrder={profile.siblingOrder ?? "oldest"}
+            showKinship={profile.treeShowKinship ?? false}
             profileTab={profileTabOf(profile.profileTab)}
             registerLeaveGuard={registerLeaveGuard}
+            onOpenAlbum={(albumId) =>
+              navigate(() => {
+                setAlbumFocus(albumId);
+                setSection("albums");
+              })
+            }
             onClose={() => {
               if (personFromPicture) {
                 const pictureId = personFromPicture;
@@ -420,6 +423,7 @@ function Shell({
             defaultShowPartners={profile.treeShowPartners ?? true}
             defaultPartnerOfCenter={profile.treeShowPartnerFamily ?? false}
             siblingOrder={profile.siblingOrder ?? "oldest"}
+            showKinship={profile.treeShowKinship ?? false}
             onOpenPerson={(id) => {
               setPersonFromPicture(null);
               setPersonId(id);
@@ -430,6 +434,7 @@ function Shell({
       case "import":
         return (
           <ImportSection
+            profileId={profile.id}
             libraryPath={libraryPath}
             registerVersionDrop={registerVersionDrop}
             onOpenPerson={(id) => {
@@ -463,9 +468,13 @@ function Shell({
         cards: profile.cardSize || 160,
         people: profile.peopleCardSize || 140,
         pictures: profile.pictureSize || 180,
+        faces: profile.faceReviewSize || 72,
       }}
     >
-      <div className="layout">
+      <div
+        className="layout"
+        style={{ "--picture-gap": `${profile.pictureGap ?? 3}px` } as CSSProperties}
+      >
         <nav className="sidebar">
           <div className="brand">{t("app-name")}</div>
           {SECTIONS.map((id) => (
@@ -479,13 +488,18 @@ function Shell({
                     return;
                   }
                   if (id === "events") setEventsNav((current) => current + 1);
-                  if (id === "albums") setAlbumsNav((current) => current + 1);
+                  if (id === "albums") {
+                    setAlbumFocus(null);
+                    setAlbumsNav((current) => current + 1);
+                  }
                   setSection(id);
                 })
               }
             >
               <NavIcon id={id} />
-              <span>{t(`nav-${id}`)}</span>
+              <span>
+                {t(id === "import" && importPending ? "nav-import-continue" : `nav-${id}`)}
+              </span>
             </button>
           ))}
           {progress && (
@@ -503,6 +517,7 @@ function Shell({
             <button type="button" className="sidebar-me" onClick={openMeProfile}>
               <ProfileAvatar
                 name={profile.name}
+                personId={mePerson.id}
                 avatar={mePerson.avatar}
                 thumbnailsDir={thumbnailsDir ?? ""}
                 size={40}
@@ -551,6 +566,7 @@ function Shell({
             >
               <ProfileAvatar
                 name={profile.name}
+                personId={mePerson?.id ?? ""}
                 avatar={mePerson?.avatar ?? null}
                 thumbnailsDir={thumbnailsDir ?? ""}
                 size={22}

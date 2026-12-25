@@ -1,0 +1,485 @@
+import { useEffect, useMemo, useState } from "react";
+
+import {
+  api,
+  type AlbumSummary,
+  type ImportAlbumBoard,
+  type ImportPicture,
+  type PlaceHit,
+  type PlanAlbumView,
+} from "../api";
+import { useT } from "../i18n";
+import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
+import { useAction } from "../useAction";
+import { ErrorText } from "./ErrorText";
+import { PictureHover } from "./FaceCrop";
+import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
+import { Thumbnail } from "./Thumbnail";
+
+/** Album boxes for the current import, before files are moved. */
+export function ImportAlbums({
+  batchId,
+  pictures,
+  thumbnailsDir,
+  onBack,
+  onContinue,
+  onGo,
+}: {
+  batchId: string;
+  pictures: ImportPicture[];
+  thumbnailsDir: string;
+  onBack: () => void;
+  onContinue: () => void;
+  onGo: (phase: ImportPhase) => void;
+}) {
+  const t = useT();
+  const { pictures: size } = usePreviewSizes();
+  const { run, busy, error } = useAction();
+  const [board, setBoard] = useState<ImportAlbumBoard | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [dialog, setDialog] = useState<"new" | "existing" | null>(null);
+  const byId = useMemo(() => new Map(pictures.map((picture) => [picture.id, picture])), [pictures]);
+
+  const reload = () => {
+    void run(async () => {
+      setBoard(await api.importAlbumBoard(batchId));
+    });
+  };
+
+  useEffect(() => {
+    void run(async () => {
+      setBoard(await api.importAlbumBoard(batchId));
+    });
+  }, [batchId, run]);
+
+  const toggle = (id: string) => {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const roots = board?.albums.filter((album) => album.parentPlanId === null) ?? [];
+
+  return (
+    <div className="import-step">
+      <div className="import-step-body">
+        <div className="row">
+          <h3 className="grow">{t("import-organize")}</h3>
+          <SizeSlider kind="pictures" />
+        </div>
+        <ErrorText error={error} />
+        {selected.size > 0 && (
+          <div className="row import-album-tools">
+            <button type="button" disabled={busy} onClick={() => setDialog("new")}>
+              {t("import-album-new")}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setDialog("existing")}>
+              {t("import-album-existing")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await api.moveImportPictures(batchId, [...selected], null);
+                  setSelected(new Set());
+                  setBoard(await api.importAlbumBoard(batchId));
+                })
+              }
+            >
+              {t("import-album-remove")}
+            </button>
+          </div>
+        )}
+        {board === null ? (
+          <p className="muted">{t("loading")}</p>
+        ) : (
+          <div className="import-album-board" style={thumbStyle(size)}>
+            {roots.map((album) => (
+              <AlbumBox
+                key={album.id}
+                album={album}
+                albums={board.albums}
+                pictures={byId}
+                thumbnailsDir={thumbnailsDir}
+                selected={selected}
+                onToggle={toggle}
+                onSaved={reload}
+                batchId={batchId}
+              />
+            ))}
+            {board.loose.length > 0 && (
+              <section className="import-album-box">
+                <h4>{t("import-loose")}</h4>
+                <PictureGrid
+                  ids={board.loose}
+                  pictures={byId}
+                  thumbnailsDir={thumbnailsDir}
+                  selected={selected}
+                  onToggle={toggle}
+                />
+              </section>
+            )}
+          </div>
+        )}
+      </div>
+      {dialog && board && (
+        <MoveDialog
+          mode={dialog}
+          board={board}
+          busy={busy}
+          onClose={() => setDialog(null)}
+          onNew={(name, parentPlanId, parentAlbumId, onTimeline) =>
+            void run(async () => {
+              await api.createImportAlbum(batchId, name, parentPlanId, parentAlbumId, onTimeline, [
+                ...selected,
+              ]);
+              setSelected(new Set());
+              setDialog(null);
+              setBoard(await api.importAlbumBoard(batchId));
+            })
+          }
+          onExisting={(albumId) =>
+            void run(async () => {
+              await api.useExistingImportAlbum(batchId, albumId, [...selected]);
+              setSelected(new Set());
+              setDialog(null);
+              setBoard(await api.importAlbumBoard(batchId));
+            })
+          }
+        />
+      )}
+      <ImportStepBar
+        onBack={onBack}
+        actionLabel={t("import-continue")}
+        actionDisabled={busy || board === null}
+        onAction={onContinue}
+        current="organize"
+        onGo={onGo}
+      />
+    </div>
+  );
+}
+
+function AlbumBox({
+  album,
+  albums,
+  pictures,
+  thumbnailsDir,
+  selected,
+  onToggle,
+  onSaved,
+  batchId,
+}: {
+  album: PlanAlbumView;
+  albums: PlanAlbumView[];
+  pictures: Map<string, ImportPicture>;
+  thumbnailsDir: string;
+  selected: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  onSaved: () => void;
+  batchId: string;
+}) {
+  const t = useT();
+  const children = albums.filter((item) => item.parentPlanId === album.id);
+  return (
+    <section className="import-album-box">
+      <div className="import-album-head">
+        {album.cover?.hasThumbnail && (
+          <Thumbnail picture={album.cover} thumbnailsDir={thumbnailsDir} />
+        )}
+        <h4>{album.name}</h4>
+        {album.adding && (
+          <span className="import-album-plus" title={t("import-album-adding")}>
+            +
+          </span>
+        )}
+        {!album.onTimeline && <span className="muted">{t("album-not-on-timeline")}</span>}
+      </div>
+      {!album.existingAlbumId && (
+        <AlbumMeta
+          key={`${album.id}:${album.name}:${album.onTimeline}:${album.latitude}:${album.longitude}`}
+          album={album}
+          batchId={batchId}
+          onSaved={onSaved}
+        />
+      )}
+      <PictureGrid
+        ids={album.pictureIds}
+        pictures={pictures}
+        thumbnailsDir={thumbnailsDir}
+        selected={selected}
+        onToggle={onToggle}
+      />
+      {children.map((child) => (
+        <AlbumBox
+          key={child.id}
+          album={child}
+          albums={albums}
+          pictures={pictures}
+          thumbnailsDir={thumbnailsDir}
+          selected={selected}
+          onToggle={onToggle}
+          onSaved={onSaved}
+          batchId={batchId}
+        />
+      ))}
+    </section>
+  );
+}
+
+function AlbumMeta({
+  album,
+  batchId,
+  onSaved,
+}: {
+  album: PlanAlbumView;
+  batchId: string;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(album.name);
+  const [onTimeline, setOnTimeline] = useState(album.onTimeline);
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<PlaceHit[]>([]);
+
+  useEffect(() => {
+    const text = query.trim();
+    if (text.length < 2) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api.searchPlaces(text).then(
+        (found) => {
+          if (!cancelled) setHits(found);
+        },
+        () => undefined,
+      );
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  const save = (place: PlaceHit | null, timeline = onTimeline) => {
+    void api
+      .updateImportAlbum(batchId, {
+        id: album.id,
+        name: name.trim() || album.name,
+        onTimeline: timeline,
+        latitude: place?.latitude ?? album.latitude,
+        longitude: place?.longitude ?? album.longitude,
+        precision: place ? "city" : album.precision,
+      })
+      .then(onSaved);
+  };
+
+  return (
+    <div className="import-album-meta">
+      <label className="field">
+        <span>{t("import-name")}</span>
+        <input
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onBlur={() => save(null)}
+        />
+      </label>
+      {album.parentPlanId === null && album.parentAlbumId === null && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={!onTimeline}
+            onChange={(event) => {
+              const next = !event.target.checked;
+              setOnTimeline(next);
+              save(null, next);
+            }}
+          />
+          <span>{t("album-not-on-timeline")}</span>
+        </label>
+      )}
+      <label className="field">
+        <span>{t("album-location")}</span>
+        <input
+          value={query}
+          placeholder={t("map-search")}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      {album.latitude !== null && album.longitude !== null && query.trim().length < 2 && (
+        <p className="muted">{t("import-album-location-set")}</p>
+      )}
+      {query.trim().length >= 2 && hits.length > 0 && (
+        <ul className="import-album-places">
+          {hits.map((hit) => (
+            <li key={`${hit.name}-${hit.latitude}-${hit.longitude}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setHits([]);
+                  save(hit);
+                }}
+              >
+                {[hit.name, hit.region, hit.country].filter((part) => part.length > 0).join(", ")}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PictureGrid({
+  ids,
+  pictures,
+  thumbnailsDir,
+  selected,
+  onToggle,
+}: {
+  ids: string[];
+  pictures: Map<string, ImportPicture>;
+  thumbnailsDir: string;
+  selected: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+}) {
+  return (
+    <div className="import-album-pictures">
+      {ids.map((id) => {
+        const picture = pictures.get(id);
+        if (!picture) return null;
+        return (
+          <button
+            key={id}
+            type="button"
+            className={selected.has(id) ? "import-album-picture selected" : "import-album-picture"}
+            aria-pressed={selected.has(id)}
+            onClick={() => onToggle(id)}
+          >
+            <PictureHover
+              pictureId={picture.id}
+              thumbId={picture.id}
+              thumbnailsDir={thumbnailsDir}
+              x={0}
+              y={0}
+              width={0}
+              height={0}
+              mark={false}
+              showNames={false}
+            >
+              <Thumbnail picture={picture} thumbnailsDir={thumbnailsDir} />
+            </PictureHover>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function MoveDialog({
+  mode,
+  board,
+  busy,
+  onClose,
+  onNew,
+  onExisting,
+}: {
+  mode: "new" | "existing";
+  board: ImportAlbumBoard;
+  busy: boolean;
+  onClose: () => void;
+  onNew: (
+    name: string,
+    parentPlanId: string | null,
+    parentAlbumId: string | null,
+    onTimeline: boolean,
+  ) => void;
+  onExisting: (albumId: string) => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState("");
+  const [parent, setParent] = useState("");
+  const [onTimeline, setOnTimeline] = useState(true);
+  const [albumId, setAlbumId] = useState(board.existing[0]?.id ?? "");
+  const parentPlanId = parent.startsWith("plan:") ? parent.slice(5) : null;
+  const parentAlbumId = parent.startsWith("album:") ? parent.slice(6) : null;
+  return (
+    <div className="modal-backdrop">
+      <div className="modal" role="dialog" aria-modal="true">
+        <h3>{t(mode === "new" ? "import-album-new" : "import-album-existing")}</h3>
+        {mode === "new" ? (
+          <>
+            <label className="field">
+              <span>{t("import-name")}</span>
+              <input value={name} onChange={(event) => setName(event.target.value)} />
+            </label>
+            <label className="field">
+              <span>{t("import-album-parent")}</span>
+              <select value={parent} onChange={(event) => setParent(event.target.value)}>
+                <option value="">{t("import-album-no-parent")}</option>
+                {board.albums.map((album) => (
+                  <option key={album.id} value={`plan:${album.id}`}>
+                    {album.name}
+                  </option>
+                ))}
+                {board.existing
+                  .filter(
+                    (album) => !board.albums.some((plan) => plan.existingAlbumId === album.id),
+                  )
+                  .map((album) => (
+                    <option key={album.id} value={`album:${album.id}`}>
+                      {album.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {parent === "" && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={!onTimeline}
+                  onChange={(event) => setOnTimeline(!event.target.checked)}
+                />
+                <span>{t("album-not-on-timeline")}</span>
+              </label>
+            )}
+          </>
+        ) : (
+          <label className="field">
+            <span>{t("import-album-existing")}</span>
+            <select value={albumId} onChange={(event) => setAlbumId(event.target.value)}>
+              {board.existing.map((album: AlbumSummary) => (
+                <option key={album.id} value={album.id}>
+                  {album.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="row">
+          <button type="button" onClick={onClose}>
+            {t("cancel")}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            disabled={
+              busy ||
+              (mode === "new" ? name.trim() === "" : albumId === "" || board.existing.length === 0)
+            }
+            onClick={() => {
+              if (mode === "new") onNew(name.trim(), parentPlanId, parentAlbumId, onTimeline);
+              else onExisting(albumId);
+            }}
+          >
+            {t("import-album-move")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

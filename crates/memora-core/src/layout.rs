@@ -1,11 +1,39 @@
-//! Where pictures go inside the library: `<year>/<date> <label>/<file>` (see SPEC,
-//! "Library folder structure"). Pure functions only.
+//! Where pictures go inside the library: year folders, album folders (possibly nested),
+//! and loose files for pictures with no album (see SPEC, "Library folder structure").
+//! Pure functions only.
 
 use std::path::{Component, Path, PathBuf};
 
-use crate::dates::{PartialDate, parse_date_prefix};
+use crate::dates::{PartialDate, parse_date_in_name, parse_date_prefix};
 
 pub const UNDATED_FOLDER: &str = "Undated";
+
+/// How an album's start/end dates are chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlbumDateMode {
+    Manual,
+    FromPictures,
+    Unknown,
+}
+
+impl AlbumDateMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::FromPictures => "from_pictures",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "manual" => Some(Self::Manual),
+            "from_pictures" => Some(Self::FromPictures),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
 
 /// Date and label read from a source folder name such as `2023-11-15 Tony's Birthday`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,15 +95,20 @@ pub fn event_for(metadata_date: Option<PartialDate>, hint: Option<&FolderHint>) 
     EventKey { date, label: None }
 }
 
-/// The picture's own date: from its metadata, or else from its folder.
+/// The picture's own date: metadata, then folder hint, then a date in the file name.
 pub fn picture_date(
     metadata_date: Option<PartialDate>,
     hint: Option<&FolderHint>,
+    file_name: Option<&str>,
 ) -> Option<PartialDate> {
-    metadata_date.or_else(|| hint.map(|h| h.date))
+    metadata_date
+        .or_else(|| hint.map(|h| h.date))
+        .or_else(|| file_name.and_then(parse_date_in_name))
 }
 
 /// Event folder relative to the library root, with `/` separators.
+/// Kept for existing libraries and Events UI; new placement prefers [`album_folder_segment`]
+/// and year buckets for loose pictures.
 pub fn event_folder(event: &EventKey) -> String {
     let label = event.label.as_deref().map(sanitize_file_name);
     match (&event.date, label) {
@@ -85,6 +118,104 @@ pub fn event_folder(event: &EventKey) -> String {
         (Some(date), None) => format!("{}/{}", date.year_folder(), date.folder_prefix()),
         (None, Some(label)) => format!("{UNDATED_FOLDER}/{label}"),
         (None, None) => UNDATED_FOLDER.to_owned(),
+    }
+}
+
+/// Year (or Undated) bucket for a picture with no home album.
+pub fn loose_picture_folder(picture_date: Option<PartialDate>) -> String {
+    match picture_date {
+        Some(date) => date.year_folder(),
+        None => UNDATED_FOLDER.to_owned(),
+    }
+}
+
+/// Single album folder name: `2023-07 Holidays` or just the sanitized label when undated.
+pub fn album_folder_segment(name: &str, start: Option<PartialDate>) -> String {
+    let label = sanitize_file_name(name);
+    match start {
+        Some(date) => format!("{} {label}", date.folder_prefix()),
+        None => label,
+    }
+}
+
+/// Library-relative folder for an album: `2023/2023-07 Holidays/Child`, or
+/// `Holidays/Child` when the root album has no date (never under `Undated/`).
+/// `ancestors` are parent albums from root to immediate parent (each with name + start).
+/// When `name_only` is true, the tree sits at the library root and every segment is
+/// the album name, with no year bucket and no date prefix.
+pub fn album_folder(
+    ancestors: &[(String, Option<PartialDate>)],
+    name: &str,
+    start: Option<PartialDate>,
+    name_only: bool,
+) -> String {
+    if name_only {
+        let mut parts: Vec<String> = ancestors
+            .iter()
+            .map(|(ancestor_name, _)| sanitize_file_name(ancestor_name))
+            .collect();
+        parts.push(sanitize_file_name(name));
+        return parts.join("/");
+    }
+    let root_start = ancestors.first().and_then(|(_, date)| *date).or(start);
+    let mut parts = Vec::new();
+    if let Some(date) = root_start {
+        parts.push(date.year_folder());
+    }
+    for (ancestor_name, ancestor_start) in ancestors {
+        parts.push(album_folder_segment(ancestor_name, *ancestor_start));
+    }
+    parts.push(album_folder_segment(name, start));
+    parts.join("/")
+}
+
+/// True when a root album folder would collide with a year, decade, `Undated`, or `.memora`.
+pub fn reserved_root_album_folder(name: &str) -> bool {
+    let folder = sanitize_file_name(name);
+    if folder.eq_ignore_ascii_case(UNDATED_FOLDER) || folder == crate::library::MEMORA_DIR {
+        return true;
+    }
+    let bytes = folder.as_bytes();
+    if bytes.len() == 4 && bytes.iter().all(u8::is_ascii_digit) {
+        return true;
+    }
+    bytes.len() == 5 && bytes[4] == b's' && bytes[..4].iter().all(u8::is_ascii_digit)
+}
+
+/// Effective start date used for folder naming.
+pub fn album_effective_start(
+    mode: AlbumDateMode,
+    start: Option<PartialDate>,
+    first_picture: Option<PartialDate>,
+) -> Option<PartialDate> {
+    match mode {
+        AlbumDateMode::Manual => start,
+        AlbumDateMode::FromPictures => first_picture.or(start),
+        AlbumDateMode::Unknown => None,
+    }
+}
+
+/// Start/end shown on the Albums list. Uses stored album dates when set; otherwise first/last
+/// home-picture dates (`unknown` and empty `from_pictures` fall back to pictures).
+pub fn album_display_range(
+    mode: AlbumDateMode,
+    start: Option<PartialDate>,
+    end: Option<PartialDate>,
+    first_picture: Option<PartialDate>,
+    last_picture: Option<PartialDate>,
+) -> (Option<PartialDate>, Option<PartialDate>) {
+    match mode {
+        AlbumDateMode::Manual => (start, end),
+        AlbumDateMode::FromPictures => {
+            let start = first_picture.or(start);
+            let end = last_picture.or(end).or(start);
+            (start, end)
+        }
+        AlbumDateMode::Unknown => {
+            let start = first_picture;
+            let end = last_picture.or(start);
+            (start, end)
+        }
     }
 }
 
@@ -251,5 +382,78 @@ mod tests {
         assert_eq!(unique_file_name("IMG_2.jpg", exists), "IMG_2.jpg");
         assert_eq!(unique_file_name("IMG_1.jpg", exists), "IMG_1 (3).jpg");
         assert_eq!(unique_file_name("README", |n| n == "README"), "README (2)");
+    }
+
+    #[test]
+    fn album_folders_nest_under_the_year() {
+        assert_eq!(
+            album_folder(&[], "Holidays in Italy", Some(day(2023, 7, 1)), false),
+            "2023/2023-07-01 Holidays in Italy"
+        );
+        assert_eq!(
+            album_folder(
+                &[("Holidays in Italy".into(), Some(day(2023, 7, 1)))],
+                "My rolls",
+                None,
+                false,
+            ),
+            "2023/2023-07-01 Holidays in Italy/My rolls"
+        );
+        assert_eq!(loose_picture_folder(Some(day(2023, 8, 3))), "2023");
+        assert_eq!(loose_picture_folder(None), "Undated");
+        assert_eq!(
+            album_folder(&[], "Grandma's shoebox", None, false),
+            "Grandma's shoebox"
+        );
+        assert_eq!(
+            album_folder(&[("Grandma's shoebox".into(), None)], "Scans", None, false),
+            "Grandma's shoebox/Scans"
+        );
+        assert_eq!(
+            album_folder(
+                &[("Photo Scans".into(), Some(day(2007, 12, 30)))],
+                "Box 1",
+                Some(day(2007, 12, 30)),
+                true,
+            ),
+            "Photo Scans/Box 1"
+        );
+    }
+
+    #[test]
+    fn reserved_root_folders_are_years_undated_and_memora() {
+        assert!(reserved_root_album_folder("2007"));
+        assert!(reserved_root_album_folder("1950s"));
+        assert!(reserved_root_album_folder("Undated"));
+        assert!(reserved_root_album_folder(".memora"));
+        assert!(!reserved_root_album_folder("Photo Scans"));
+    }
+
+    #[test]
+    fn album_display_range_falls_back_to_pictures_when_unset() {
+        let first = day(2014, 2, 13);
+        let last = day(2014, 2, 16);
+        assert_eq!(
+            album_display_range(AlbumDateMode::Unknown, None, None, Some(first), Some(last)),
+            (Some(first), Some(last))
+        );
+        assert_eq!(
+            album_display_range(
+                AlbumDateMode::FromPictures,
+                None,
+                None,
+                Some(first),
+                Some(last)
+            ),
+            (Some(first), Some(last))
+        );
+        assert_eq!(
+            album_display_range(AlbumDateMode::Manual, Some(first), Some(last), None, None),
+            (Some(first), Some(last))
+        );
+        assert_eq!(
+            album_display_range(AlbumDateMode::Manual, Some(first), None, Some(last), None),
+            (Some(first), None)
+        );
     }
 }

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { api, type PersonSummary } from "../api";
 import { useImport } from "../import/ImportProvider";
 import { personMatches, type NamePart } from "../personLabel";
-import { FaceCrop } from "./FaceCrop";
+import { cropThumb, FaceCrop } from "./FaceCrop";
 import { PersonName } from "./PersonName";
 
 /** People already in the library, for name suggestions. */
@@ -96,12 +96,8 @@ export function NameField({
                 >
                   {person.avatar && thumbnailsDir ? (
                     <FaceCrop
-                      pictureId={person.avatar.pictureId}
+                      {...cropThumb(person.avatar)}
                       thumbnailsDir={thumbnailsDir}
-                      x={person.avatar.x}
-                      y={person.avatar.y}
-                      width={person.avatar.width}
-                      height={person.avatar.height}
                       alt=""
                       margin={margin}
                     />
