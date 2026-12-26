@@ -6,6 +6,13 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-26
+
+- Timeline leaves out undated pictures. Settings chooses which tab a Not on timeline album opens on, Gallery by default. When the graph has room, small dark-grey labels mark hours, and 30 or 15 minutes.
+- The last hovered timeline picture stays highlighted until another is hovered. Its date and time sit above the red line. Scale lines are thicker and taller for larger units, from decades down to minutes.
+- An album or event timeline shows the start and end under the name. When the graph uses hours and crosses midnight, the day is shown at that midnight. A face scan retries when the database is briefly locked, and Import Faces reloads the faces when the scan finishes.
+- An album or event People tab can look again for faces on those pictures, and can start a match while unnamed faces remain.
+
 ## 2026-12-25
 
 - Timeline shows a graph above the pictures. The graph fits the page and chooses the scale from the span. The line fades a little past the start and end. Albums are green bands with a cover and name, on one row. Pictures fill the space below. Thin blue bars mark each picture, including the start of an incomplete date, and hovering a bar or a picture highlights both in gold, opens the gallery preview, and leaves a red line on the graph. An album timeline runs from the first picture time to the last, and the start and end labels include that time when it is known. Pictures under the timeline are grouped by date, with Undated collapsed first. A person timeline runs from the first picture to the last, and an icon shows the full lifespan. Face boxes are grey when untagged, orange when suggested, cyan when tagged, and gold when highlighted.

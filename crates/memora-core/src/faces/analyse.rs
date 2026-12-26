@@ -8,7 +8,7 @@ use rusqlite::Connection;
 use uuid::Uuid;
 
 use crate::error::{CoreError, Result};
-use crate::faces::{self, Engine, FoundFace};
+use crate::faces::{self, Engine, FoundFace, NMS_THRESHOLD};
 use crate::formats::Format;
 use crate::library;
 use crate::metadata::{self, FaceRegion};
@@ -34,24 +34,44 @@ fn scan_version_with(
     let bytes = std::fs::read(&path).map_err(|error| CoreError::io(&path, error))?;
     let file_faces = metadata::read(&bytes).faces;
     let Some(format) = parse_format(&version.format) else {
-        people::mark_scanned(conn, version.id)?;
+        crate::db::retry_busy(|| people::mark_scanned(conn, version.id))?;
         return Ok(false);
     };
     let image = match people::oriented_image(&bytes, format, version.orientation) {
         Ok(image) => image,
         Err(error) => {
             tracing::warn!(path = %path.display(), %error, "face scan skipped an unreadable picture");
-            people::mark_scanned(conn, version.id)?;
+            crate::db::retry_busy(|| people::mark_scanned(conn, version.id))?;
             return Ok(false);
         }
     };
-    let min_score = crate::settings::face_detect_min(conn)?;
+    let min_score = crate::db::retry_busy(|| crate::settings::face_detect_min(conn))?;
     let found = engine.find_faces(&image, min_score)?;
     let (width, height) = (image.width() as f64, image.height() as f64);
+    let adopted =
+        crate::db::retry_busy(|| store_scan(conn, version, &file_faces, &found, width, height))?;
+    tracing::debug!(
+        version = %version.id,
+        detected = found.len(),
+        file_regions = file_faces.len(),
+        "version face scan finished"
+    );
+    Ok(adopted)
+}
+
+fn store_scan(
+    conn: &Connection,
+    version: &PendingVersion,
+    file_faces: &[metadata::FaceRegion],
+    found: &[FoundFace],
+    width: f64,
+    height: f64,
+) -> Result<bool> {
+    let tx = conn.unchecked_transaction()?;
     let mut used = vec![false; found.len()];
     let mut adopted = false;
-    for region in &file_faces {
-        let Some(index) = nearest_detection(&found, &used, region, width, height) else {
+    for region in file_faces {
+        let Some(index) = nearest_detection(found, &used, region, width, height) else {
             continue;
         };
         used[index] = true;
@@ -70,20 +90,20 @@ fn scan_version_with(
             source: "detected",
         };
         if region.person_id.is_some() {
-            let person = people::person_for_region(conn, region)?;
-            people::store_confirmed_file_face(conn, stored, person)?;
+            let person = people::person_for_region(&tx, region)?;
+            people::store_confirmed_file_face(&tx, stored, person)?;
             adopted = true;
         } else {
-            people::store_detected(conn, stored)?;
+            people::store_detected(&tx, stored)?;
         }
-        crate::imported::note_matched_face(conn, version.id, region, face_id)?;
+        crate::imported::note_matched_face(&tx, version.id, region, face_id)?;
     }
     for (face, taken) in found.iter().zip(&used) {
         if *taken {
             continue;
         }
         people::store_detected(
-            conn,
+            &tx,
             StoredFace {
                 id: Uuid::new_v4(),
                 picture_id: version.picture_id,
@@ -98,16 +118,11 @@ fn scan_version_with(
             },
         )?;
     }
-    people::mark_scanned(conn, version.id)?;
+    people::mark_scanned(&tx, version.id)?;
     if adopted {
-        propagate_confirmed(conn, version.picture_id)?;
+        propagate_confirmed(&tx, version.picture_id)?;
     }
-    tracing::debug!(
-        version = %version.id,
-        detected = found.len(),
-        file_regions = file_faces.len(),
-        "version face scan finished"
-    );
+    tx.commit()?;
     Ok(adopted)
 }
 
@@ -127,8 +142,8 @@ pub fn scan_library(
     cancel: &AtomicBool,
     report: impl Fn(u32, u32) + Sync,
 ) -> Result<()> {
-    crate::faces::adopt_faces_onto_originals(conn)?;
-    let pending = people::pending_versions(conn)?;
+    crate::db::retry_busy(|| crate::faces::adopt_faces_onto_originals(conn))?;
+    let pending = crate::db::retry_busy(|| people::pending_versions(conn))?;
     let total = u32::try_from(pending.len()).unwrap_or(u32::MAX);
     report(0, total);
     if pending.is_empty() {
@@ -173,11 +188,13 @@ pub fn scan_library(
                     match scan_version_with(&engine, root, &worker_conn, version) {
                         Ok(adopted) => {
                             if adopted
-                                && let Err(error) = people::write_picture_people(
-                                    root,
-                                    &worker_conn,
-                                    version.picture_id,
-                                )
+                                && let Err(error) = crate::db::retry_busy(|| {
+                                    people::write_picture_people(
+                                        root,
+                                        &worker_conn,
+                                        version.picture_id,
+                                    )
+                                })
                             {
                                 *failure.lock().unwrap_or_else(|poison| poison.into_inner()) =
                                     Some(error);
@@ -229,6 +246,42 @@ pub fn rescan_picture(root: &Path, conn: &Connection, picture_id: Uuid) -> Resul
         added += add_new_faces(root, conn, &version.pending, min_score)?;
     }
     tracing::info!(%picture_id, added, "picture face rescan finished");
+    Ok(added)
+}
+
+/// Looks again for faces on these pictures. Stored boxes are kept.
+pub fn rescan_collection(
+    root: &Path,
+    conn: &Connection,
+    picture_ids: &[Uuid],
+    cancel: &AtomicBool,
+    mut report: impl FnMut(u32, u32),
+) -> Result<u32> {
+    let min_score = crate::db::retry_busy(|| crate::settings::face_detect_min(conn))?;
+    let threshold = crate::db::retry_busy(|| crate::settings::face_match_threshold(conn))?;
+    let seed = crate::db::retry_busy(|| crate::settings::face_cluster_seed(conn))?;
+    tracing::info!(
+        pictures = picture_ids.len(),
+        model_detector = "yunet-2023mar",
+        model_recognizer = "sface-2021dec",
+        detect_min_score = min_score,
+        nms = NMS_THRESHOLD,
+        match_threshold = threshold,
+        cluster_seed = seed,
+        "collection face rescan started"
+    );
+    let total = u32::try_from(picture_ids.len()).unwrap_or(u32::MAX);
+    report(0, total);
+    let mut added = 0u32;
+    for (index, picture_id) in picture_ids.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            tracing::info!("collection face rescan cancelled");
+            break;
+        }
+        added += rescan_picture(root, conn, *picture_id)?;
+        report(u32::try_from(index + 1).unwrap_or(total), total);
+    }
+    tracing::info!(added, "collection face rescan finished");
     Ok(added)
 }
 

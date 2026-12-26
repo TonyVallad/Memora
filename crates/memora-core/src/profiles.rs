@@ -149,6 +149,8 @@ pub struct UserProfile {
     pub picture_gap: i64,
     /// Tab shown when an album or an event is opened: gallery, timeline, map, or people.
     pub collection_tab: String,
+    /// Tab shown when an album marked not on the timeline is opened.
+    pub off_timeline_tab: String,
     /// `cursor` zooms the tree toward the pointer. `center` zooms the middle of the view.
     pub tree_zoom: String,
     /// The view the Family tree page opens on: full, hourglass, ancestors, or descendants.
@@ -220,7 +222,7 @@ const SELECT_COLUMNS: &str =
      gallery_group_by_date, gallery_undated_collapsed, gallery_sort, gallery_sort_desc,
      gallery_layout, gallery_show_favorite, gallery_show_names, people_list_group,
      people_show_deceased, albums_list_group, import_picker_layout, people_panel_width,
-     face_review_size, tree_show_kinship, picture_gap, clock_24h";
+     face_review_size, tree_show_kinship, picture_gap, clock_24h, off_timeline_tab";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -265,6 +267,7 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         picture_size: PICTURE_SIZE_DEFAULT,
         picture_gap: PICTURE_GAP_DEFAULT,
         collection_tab: "gallery".to_owned(),
+        off_timeline_tab: "gallery".to_owned(),
         tree_zoom: "cursor".to_owned(),
         tree_mode: "full".to_owned(),
         profile_tree_mode: "hourglass".to_owned(),
@@ -456,6 +459,19 @@ pub fn set_collection_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<User
     )?;
     ensure_found(changed, id)?;
     tracing::info!(%id, tab, "collection tab saved");
+    get(conn, id)
+}
+
+pub fn set_off_timeline_tab(conn: &Connection, id: Uuid, tab: &str) -> Result<UserProfile> {
+    if !COLLECTION_TABS.contains(&tab) {
+        return Err(CoreError::InvalidName);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET off_timeline_tab = ?1 WHERE id = ?2",
+        params![tab, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, tab, "off-timeline album tab saved");
     get(conn, id)
 }
 
@@ -886,6 +902,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let tree_show_kinship: i64 = row.get(36)?;
     let picture_gap: i64 = row.get(37)?;
     let clock_24h: i64 = row.get(38)?;
+    let off_timeline_tab: String = row.get(39)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -902,6 +919,11 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
         clock_24h: clock_24h != 0,
         collection_tab: if COLLECTION_TABS.contains(&collection_tab.as_str()) {
             collection_tab
+        } else {
+            "gallery".to_owned()
+        },
+        off_timeline_tab: if COLLECTION_TABS.contains(&off_timeline_tab.as_str()) {
+            off_timeline_tab
         } else {
             "gallery".to_owned()
         },
@@ -1020,6 +1042,16 @@ mod tests {
         assert!(profile.clock_24h);
         let saved = set_clock_24h(&conn, profile.id, false).unwrap();
         assert!(!saved.clock_24h);
+    }
+
+    #[test]
+    fn off_timeline_album_opens_on_gallery_by_default() {
+        let conn = open_in_memory().unwrap();
+        let profile = create(&conn, "Tony").unwrap();
+        assert_eq!(profile.off_timeline_tab, "gallery");
+        let saved = set_off_timeline_tab(&conn, profile.id, "people").unwrap();
+        assert_eq!(saved.off_timeline_tab, "people");
+        assert!(set_off_timeline_tab(&conn, profile.id, "grid").is_err());
     }
 
     #[test]

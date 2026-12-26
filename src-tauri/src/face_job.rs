@@ -106,10 +106,10 @@ fn run(
     cancel: &AtomicBool,
     mut report: impl FnMut(&FaceScanProgress) + Send,
 ) -> CommandResult<()> {
-    let threshold = settings::face_match_threshold(conn)?;
-    let seed = settings::face_cluster_seed(conn)?;
-    let detect_min = settings::face_detect_min(conn)?;
-    let pending = people::pending_versions(conn)?;
+    let threshold = memora_core::db::retry_busy(|| settings::face_match_threshold(conn))?;
+    let seed = memora_core::db::retry_busy(|| settings::face_cluster_seed(conn))?;
+    let detect_min = memora_core::db::retry_busy(|| settings::face_detect_min(conn))?;
+    let pending = memora_core::db::retry_busy(|| people::pending_versions(conn))?;
     let workers = faces::scan_workers();
     tracing::info!(
         versions = pending.len(),
@@ -149,8 +149,105 @@ fn run(
     if cancel.load(Ordering::Relaxed) {
         tracing::info!("face scan cancelled");
     }
-    memora_core::album_people::refresh(conn)?;
+    memora_core::db::retry_busy(|| memora_core::album_people::refresh(conn))?;
     tracing::info!("face scan finished");
+    Ok(())
+}
+
+/// Looks again for faces on the pictures of one album or event.
+#[tauri::command]
+pub fn start_collection_face_rescan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    faces: State<'_, FaceJobs>,
+    album_id: Option<uuid::Uuid>,
+    event_id: Option<uuid::Uuid>,
+) -> CommandResult<()> {
+    ensure_idle(&imports, &rescans)?;
+    if is_face_scan_running() {
+        return Err(CommandError::FaceScanRunning);
+    }
+    if album_id.is_none() && event_id.is_none() {
+        return Err(CommandError::internal(
+            "a face rescan needs an album or an event",
+        ));
+    }
+    let access = state.lock().library_access()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let progress = faces.progress.clone();
+    let cancel_slot = faces.cancel.clone();
+    RUNNING.store(true, Ordering::Relaxed);
+    *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(cancel.clone());
+    *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(FaceScanProgress {
+        kind: FaceJobKind::Scan,
+        total: 0,
+        processed: 0,
+    });
+
+    std::thread::Builder::new()
+        .name("face-rescan".into())
+        .spawn(move || {
+            let _guard = RunningGuard;
+            let result = run_collection_rescan(
+                &app,
+                &access.root,
+                &access.conn,
+                album_id,
+                event_id,
+                &cancel,
+                |update| {
+                    *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(update.clone());
+                },
+            );
+            if let Err(error) = &result {
+                tracing::error!(?error, "collection face rescan failed");
+            }
+            *progress.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            *cancel_slot.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            let _ = app.emit(FINISHED_EVENT, &result);
+        })
+        .map_err(|error| {
+            RUNNING.store(false, Ordering::Relaxed);
+            CommandError::internal(error)
+        })?;
+    Ok(())
+}
+
+fn run_collection_rescan(
+    app: &AppHandle,
+    root: &std::path::Path,
+    conn: &memora_core::Connection,
+    album_id: Option<uuid::Uuid>,
+    event_id: Option<uuid::Uuid>,
+    cancel: &AtomicBool,
+    mut report: impl FnMut(&FaceScanProgress) + Send,
+) -> CommandResult<()> {
+    let picture_ids =
+        memora_core::db::retry_busy(|| people::collection_picture_ids(conn, event_id, album_id))?;
+    let last_emit = Mutex::new(Instant::now());
+    faces::rescan_collection(root, conn, &picture_ids, cancel, |processed, total| {
+        let progress = FaceScanProgress {
+            kind: FaceJobKind::Scan,
+            total,
+            processed,
+        };
+        report(&progress);
+        let mut last = last_emit
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if last.elapsed() >= PROGRESS_INTERVAL || processed == total {
+            let progress = FaceScanProgress {
+                kind: FaceJobKind::Scan,
+                total,
+                processed,
+            };
+            let _ = app.emit(PROGRESS_EVENT, &progress);
+            *last = Instant::now();
+        }
+    })?;
+    memora_core::db::retry_busy(|| memora_core::album_people::refresh(conn))?;
     Ok(())
 }
 

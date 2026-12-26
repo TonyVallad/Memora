@@ -232,6 +232,20 @@ pub fn set_collection_tab(
 }
 
 #[tauri::command]
+pub fn set_off_timeline_tab(
+    state: State<'_, AppState>,
+    id: Uuid,
+    tab: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_off_timeline_tab(
+        inner.library()?.conn(),
+        id,
+        &tab,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_profile_tab(
     state: State<'_, AppState>,
     id: Uuid,

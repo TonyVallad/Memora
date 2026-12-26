@@ -38,6 +38,8 @@ export interface UserProfile {
   clock24h: boolean;
   /** Tab shown when an album or an event opens. */
   collectionTab: CollectionTab;
+  /** Tab shown when an album marked not on the timeline opens. */
+  offTimelineTab: CollectionTab;
   /** Tab shown when a person's profile opens. */
   profileTab: ProfileTab;
   /** `cursor` zooms the tree toward the pointer. `center` zooms the middle. */
@@ -1143,6 +1145,8 @@ export const api = {
     invoke<UserProfile>("set_people_panel_width", { id, width }),
   setCollectionTab: (id: string, tab: CollectionTab) =>
     invoke<UserProfile>("set_collection_tab", { id, tab }),
+  setOffTimelineTab: (id: string, tab: CollectionTab) =>
+    invoke<UserProfile>("set_off_timeline_tab", { id, tab }),
   setProfileTab: (id: string, tab: ProfileTab) =>
     invoke<UserProfile>("set_profile_tab", { id, tab }),
   setTreeZoom: (id: string, zoom: TreeZoom) => invoke<UserProfile>("set_tree_zoom", { id, zoom }),
@@ -1295,6 +1299,8 @@ export const api = {
   getFaceSettings: () => invoke<FaceSettings>("get_face_settings"),
   setFaceSettings: (value: FaceSettings) => invoke<void>("set_face_settings", { value }),
   startFaceScan: () => invoke<void>("start_face_scan"),
+  startCollectionFaceRescan: (albumId: string | null, eventId: string | null) =>
+    invoke<void>("start_collection_face_rescan", { albumId, eventId }),
   cancelFaceScan: () => invoke<void>("cancel_face_scan"),
   getFaceScanProgress: () => invoke<FaceScanProgress | null>("get_face_scan_progress"),
   getFileWriteProgress: () => invoke<FileWriteProgress | null>("get_file_write_progress"),

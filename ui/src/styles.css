@@ -4842,7 +4842,7 @@ button.suggest-chip {
 
 .timeline-ticks {
   position: relative;
-  height: 1.4rem;
+  height: 1.8rem;
 }
 
 .timeline-tick {
@@ -4853,9 +4853,28 @@ button.suggest-chip {
   white-space: nowrap;
 }
 
+.timeline-tick.day {
+  color: var(--text);
+  font-size: 0.72rem;
+}
+
+.collection-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 0.15rem 0 0;
+}
+
+.timeline-tick.fine {
+  top: 0.95rem;
+  color: color-mix(in srgb, var(--text-muted) 55%, #2a2a2a);
+  font-size: 0.58rem;
+  line-height: 1;
+}
+
 .timeline-track-body {
   position: relative;
-  margin: 0.4rem 0 0.8rem;
+  margin: 1.45rem 0 0.8rem;
 }
 
 .timeline-axis {
@@ -4881,13 +4900,61 @@ button.suggest-chip {
   z-index: 0;
   width: 1px;
   background: color-mix(in srgb, var(--text-muted) 70%, transparent);
+  transform: translateX(-50%);
   pointer-events: none;
 }
 
-.timeline-marker.minor {
-  top: 32%;
-  bottom: 32%;
+.timeline-marker.decade {
+  width: 3px;
+  background: color-mix(in srgb, var(--text-muted) 88%, transparent);
+}
+
+.timeline-marker.year {
+  width: 2px;
+  background: color-mix(in srgb, var(--text-muted) 80%, transparent);
+}
+
+.timeline-marker.month {
+  top: 5%;
+  bottom: 5%;
+  width: 1.5px;
+  background: color-mix(in srgb, var(--text-muted) 62%, transparent);
+}
+
+.timeline-marker.week {
+  top: 12%;
+  bottom: 12%;
+  background: color-mix(in srgb, var(--text-muted) 48%, transparent);
+}
+
+.timeline-marker.day {
+  top: 18%;
+  bottom: 18%;
+  background: color-mix(in srgb, var(--text-muted) 40%, transparent);
+}
+
+.timeline-marker.hour {
+  top: 28%;
+  bottom: 28%;
+  background: color-mix(in srgb, var(--text-muted) 28%, transparent);
+}
+
+.timeline-marker.min30 {
+  top: 34%;
+  bottom: 34%;
   background: color-mix(in srgb, var(--text-muted) 22%, transparent);
+}
+
+.timeline-marker.min15 {
+  top: 39%;
+  bottom: 39%;
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.timeline-marker.min5 {
+  top: 43%;
+  bottom: 43%;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
 }
 
 .timeline-marker.bound {
@@ -4895,6 +4962,7 @@ button.suggest-chip {
   bottom: -6px;
   width: 2px;
   background: color-mix(in srgb, var(--text-muted) 85%, transparent);
+  transform: none;
 }
 
 .timeline-mark {
@@ -4906,6 +4974,29 @@ button.suggest-chip {
   margin-left: -1px;
   background: #e24b4b;
   pointer-events: none;
+}
+
+.timeline-mark-label {
+  position: absolute;
+  top: -1.28rem;
+  z-index: 4;
+  max-width: 18rem;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 0.72rem;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.timeline-mark-label.start {
+  transform: none;
+}
+
+.timeline-mark-label.end {
+  transform: translateX(-100%);
 }
 
 .timeline-range {

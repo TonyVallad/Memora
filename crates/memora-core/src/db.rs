@@ -4,10 +4,15 @@
 //! migration that has been released; add a new one instead.
 
 use std::path::Path;
+use std::thread;
+use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 
 use crate::error::{CoreError, Result};
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(15_000);
+const BUSY_RETRIES: u32 = 8;
 
 const MIGRATIONS: &[&str] = &[
     // 1: user profiles
@@ -541,6 +546,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE user_profile ADD COLUMN picture_gap INTEGER NOT NULL DEFAULT 3;",
     // 44: 24-hour clock, remembered on the profile.
     "ALTER TABLE user_profile ADD COLUMN clock_24h INTEGER NOT NULL DEFAULT 1;",
+    // 45: tab opened for an album that is not on the timeline.
+    "ALTER TABLE user_profile ADD COLUMN off_timeline_tab TEXT NOT NULL DEFAULT 'gallery';",
 ];
 
 pub fn schema_version() -> u32 {
@@ -565,8 +572,34 @@ pub(crate) fn open_in_memory() -> Result<Connection> {
 fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000))?;
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     Ok(())
+}
+
+/// True when SQLite could not take the database lock yet.
+pub fn is_busy(error: &CoreError) -> bool {
+    match error {
+        CoreError::Database(rusqlite::Error::SqliteFailure(failure, _)) => {
+            failure.code == ErrorCode::DatabaseBusy || failure.code == ErrorCode::DatabaseLocked
+        }
+        _ => false,
+    }
+}
+
+/// Runs `op` again when the database is briefly locked.
+pub fn retry_busy<T>(mut op: impl FnMut() -> Result<T>) -> Result<T> {
+    let mut attempt = 0;
+    loop {
+        match op() {
+            Ok(value) => return Ok(value),
+            Err(error) if is_busy(&error) && attempt < BUSY_RETRIES => {
+                attempt += 1;
+                tracing::warn!(attempt, "database busy, retrying");
+                thread::sleep(Duration::from_millis(40 * u64::from(attempt)));
+            }
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 fn migrate(conn: &mut Connection) -> Result<()> {
@@ -598,6 +631,34 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn busy_error() -> CoreError {
+        CoreError::Database(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            Some("database is locked".into()),
+        ))
+    }
+
+    #[test]
+    fn retry_busy_runs_again_after_a_lock() {
+        let mut calls = 0;
+        let value = retry_busy(|| {
+            calls += 1;
+            if calls < 3 {
+                Err(busy_error())
+            } else {
+                Ok(calls)
+            }
+        })
+        .unwrap();
+        assert_eq!(value, 3);
+    }
+
+    #[test]
+    fn retry_busy_stops_on_another_error() {
+        let error = retry_busy(|| Err::<(), _>(CoreError::InvalidProfileName)).unwrap_err();
+        assert!(matches!(error, CoreError::InvalidProfileName));
+    }
 
     #[test]
     fn migrations_bring_schema_to_latest_version() {

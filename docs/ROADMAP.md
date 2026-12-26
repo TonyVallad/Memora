@@ -125,7 +125,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Global search with suggestions (people, places, dates, tags, text, version type, status). A person or album suggestion includes a photo or cover
 - [x] Combinable filter chips
 - [x] Grid / Map / Timeline view switcher on the gallery, search results, albums and person profiles, remembered per place. An event's pictures are part of the gallery
-- [x] Timeline view: a graph above the pictures, fitted to the page width, with scale markers chosen from the span. Album bands with cover and name stay on one row. Thin picture bars sit on the start of an incomplete date. Undated pictures are a collapsed group before the dated groups. A dragged time range stays
+- [x] Timeline view: a graph above the pictures, fitted to the page width, with scale markers chosen from the span. Larger units use thicker, taller lines. Album bands with cover and name stay on one row. Thin picture bars sit on the start of an incomplete date. Undated pictures stay off the timeline. The last hovered picture stays highlighted, with its date and time above the red line. An album or event timeline shows the start and end under the name, and the day at midnight when the graph uses hours. A dragged time range stays
 - [x] Timeline lanes per person when several people are selected
 - [x] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
 - [x] Events screen: named events only, newest first, grouped by year, with undated named events first. A date-only folder stays in the gallery timeline. A square cover, a description, and the same Gallery, Timeline, Map and People layout as an album. People there are square photos with a tag count, and untagged faces are listed underneath. Opening starts on Gallery unless Settings says otherwise. Hovering a picture shows it larger. A person's photo or tag count shows their pictures here; the name opens the profile
@@ -155,7 +155,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Albums are created from selected pictures with Move to album: an existing album, a new album, or a subalbum
 - [x] Albums list: search (albums and subalbums), group root albums by year or flat (profile-remembered); children stay under parent only while searching
 - [x] A person profile shows the person, photo, and tabs as soon as that record is ready, then loads the open tab and fills in the rest
-- [x] Albums can be marked Not on timeline: listed first, then Undated, then year and month; those albums stay off timelines while their pictures still appear. Their home pictures are stored at the library root under the album name, with subalbums as subfolders
+- [x] Albums can be marked Not on timeline: listed first, then Undated, then year and month; those albums stay off timelines while their pictures still appear. Their home pictures are stored at the library root under the album name, with subalbums as subfolders. Settings chooses which tab those albums open on, Gallery by default
 - [x] Album/event galleries open oldest-first by date/time; other galleries stay newest-first
 - [x] Album/event cover edit icon + square-cropped picture picker (all pictures)
 - [x] Import Versions board: tabs with done checks; verso/version linking from batch; picker grid/list + suffix; filename under main tile; hover enlarge; unlink/dismiss bins; editable suffix badge; size slider (gallery picture size); “Show all pictures” (off by default; only leftover linkable suggestion pairs)
@@ -164,6 +164,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] After tagging a face, rematch unnamed faces in that album/import batch only (not the whole library)
 - [x] Album and event People tabs group sure suggestions by person and leftover untagged faces by resemblance; tagging during a match does not queue another match; a match button runs when faces remain
 - [x] On an album or event People tab, matching waits until every suggestion is confirmed or rejected, and tagging leftover untagged faces does not start a match. The match button scans the remaining unnamed faces. A person with no picture shows the default portrait.
+- [x] An album or event People tab can rescan faces on those pictures, and can start a match while unnamed faces remain.
 - [x] Import Review viewer: People panel open by default; all face boxes visible while open; crop hover highlights the box on the photo; wider resizable People panel (profile-remembered width)
 - [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
 - [x] Delete one picture, or an album or an event. Deleting an album or an event can leave its pictures in the library, or delete those pictures too, only after a confirmation that names what will be removed. Library files only; import sources stay untouched

@@ -127,6 +127,7 @@ settings-tab-keywords = Keywords
 settings-theme-dark = Dark
 settings-theme-light = Light
 settings-open-tab = When an album or event opens
+settings-off-timeline-tab = When a Not on timeline album opens
 settings-profile-tab = When a profile opens
 settings-profile-name = Profile name
 settings-save = Save
@@ -713,6 +714,7 @@ picture-age-days =
 picture-age-weeks-days = { $weeks }, { $days }
 settings-reset = Reset
 settings-open-tab-tip = The first tab shown when an album or an event opens.
+settings-off-timeline-tab-tip = The first tab shown when an album marked Not on timeline opens.
 settings-profile-tab-tip = The first tab shown when a person's profile opens.
 settings-tree-zoom-tip = The mouse wheel can zoom toward the pointer, or keep the middle of the tree still.
 settings-tree-view-tip = The view the Family tree page opens on.
@@ -881,6 +883,8 @@ album-move-new = Create a new album
 album-move-sub = Create a subalbum
 album-move-parent = Parent album
 collection-people-empty = No one is tagged in these pictures.
+collection-people-rescan = Find faces again
+collection-people-rescan-tip = Looks again for faces on the pictures in this album or event. Faces already found are kept.
 collection-person-tags = { $count ->
     [one] { $count } time
    *[other] { $count } times

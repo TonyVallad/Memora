@@ -546,6 +546,25 @@ function PersonalSettings({
           </select>
         </label>
 
+        <label className="field" title={t("settings-off-timeline-tab-tip")}>
+          <span>{t("settings-off-timeline-tab")}</span>
+          <select
+            value={profile.offTimelineTab ?? "gallery"}
+            onChange={(e) =>
+              run(async () => {
+                await api.setOffTimelineTab(profile.id, e.target.value as CollectionTab);
+                await onChanged();
+              })
+            }
+            disabled={busy}
+          >
+            <option value="gallery">{t("nav-gallery")}</option>
+            <option value="timeline">{t("view-timeline")}</option>
+            <option value="map">{t("nav-map")}</option>
+            <option value="people">{t("nav-people")}</option>
+          </select>
+        </label>
+
         <label className="field" title={t("settings-profile-tab-tip")}>
           <span>{t("settings-profile-tab")}</span>
           <select

@@ -271,25 +271,28 @@ function SuggestStep({
 
   useEffect(() => {
     let cancelled = false;
-    void api.importFaces(review.batchId).then((value) => {
-      if (!cancelled) {
-        setList(value.faces);
-        setUntagged(value.untagged);
-        setFacesLoaded(true);
-        setSkipped((current) => {
-          const ids = new Set([
-            ...value.faces.map((face) => face.id),
-            ...value.untagged.flat().map((face) => face.id),
-          ]);
-          const next = new Set([...current].filter((id) => ids.has(id)));
-          return next.size === current.size ? current : next;
-        });
-      }
-    });
+    void api
+      .importFaces(review.batchId)
+      .then((value) => {
+        if (!cancelled) {
+          setList(value.faces);
+          setUntagged(value.untagged);
+          setFacesLoaded(true);
+          setSkipped((current) => {
+            const ids = new Set([
+              ...value.faces.map((face) => face.id),
+              ...value.untagged.flat().map((face) => face.id),
+            ]);
+            const next = new Set([...current].filter((id) => ids.has(id)));
+            return next.size === current.size ? current : next;
+          });
+        }
+      })
+      .catch((error: unknown) => console.error("[import faces]", error));
     return () => {
       cancelled = true;
     };
-  }, [review.batchId, review.pictures, scanning, faces.progress?.processed, reload]);
+  }, [review.batchId, review.pictures, scanning, reload]);
 
   useEffect(() => {
     let cancelled = false;

@@ -149,6 +149,7 @@ function Shell({ profile, profiles, meByProfile, thumbnailsDir, libraryPath, onC
   const [chips, setChips] = useState<SearchChip[]>([]);
   const [searchMode, setSearchMode] = useState<ViewMode>("grid");
   const openTab = collectionTabOf(profile.collectionTab);
+  const offTimelineTab = collectionTabOf(profile.offTimelineTab);
   const { progress, libraryVersion, reviewPending } = useImport();
   const importPending = progress !== null || reviewPending;
   const meKey = meFromStatus?.id ?? "";
@@ -327,6 +328,7 @@ function Shell({ profile, profiles, meByProfile, thumbnailsDir, libraryPath, onC
               setSection("people");
             }}
             collectionTab={openTab}
+            offTimelineTab={offTimelineTab}
           />
         );
       case "gallery":

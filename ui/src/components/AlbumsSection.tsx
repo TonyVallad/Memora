@@ -39,6 +39,7 @@ interface Props {
   registerVersionDrop: (handler: ((path: string) => void) | null) => void;
   onOpenPerson: (id: string) => void;
   collectionTab: CollectionTab;
+  offTimelineTab: CollectionTab;
   /** Opens this album when the Albums section is shown from somewhere else. */
   focusAlbumId?: string | null;
 }
@@ -415,6 +416,7 @@ function AlbumPage({
   registerVersionDrop,
   onOpenPerson,
   collectionTab,
+  offTimelineTab,
 }: Props & { albumId: string; onBack: () => void; onOpenAlbum: (id: string) => void }) {
   const t = useT();
   const language = useLanguage();
@@ -503,7 +505,7 @@ function AlbumPage({
         albumId={album.id}
         eventId={null}
         removableIds={album.pictures}
-        initialTab={collectionTab}
+        initialTab={album.onTimeline ? collectionTab : offTimelineTab}
         childAlbums={albums.filter((item) => item.parentId === album.id)}
         albumFilter={albumFilter}
         onAlbumFilter={setAlbumFilter}

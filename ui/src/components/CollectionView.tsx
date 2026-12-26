@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -136,7 +136,14 @@ export function CollectionView({
   const [coverPickOpen, setCoverPickOpen] = useState(false);
   const [galleryChromeHost, setGalleryChromeHost] = useState<HTMLDivElement | null>(null);
   const [groupByDate, setGroupByDate] = useState(true);
+  const [timelineEnds, setTimelineEnds] = useState<{ start: string; end: string } | null>(null);
   const { run, error, busy } = useAction();
+
+  const rememberEnds = useCallback((start: string, end: string) => {
+    setTimelineEnds((current) =>
+      current && current.start === start && current.end === end ? current : { start, end },
+    );
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -219,7 +226,14 @@ export function CollectionView({
             <h3>{title}</h3>
             <span className="muted">{t("picture-count", { count: hits.length })}</span>
           </div>
-          {dates && <p className="muted">{dates}</p>}
+          {tab === "timeline" && timelineEnds ? (
+            <p className="collection-ends muted">
+              <span>{timelineEnds.start}</span>
+              <span>{timelineEnds.end}</span>
+            </p>
+          ) : (
+            dates && <p className="muted">{dates}</p>
+          )}
           {description && <p>{description}</p>}
         </div>
       </header>
@@ -438,6 +452,8 @@ export function CollectionView({
               place={kind === "album" ? "album" : "event"}
               albumId={albumId}
               eventId={eventId}
+              showEnds={false}
+              onEnds={rememberEnds}
               onOpen={(id, shown) => {
                 setViewerHits(shown);
                 setOpen(shown.findIndex((hit) => hit.id === id));
@@ -900,11 +916,54 @@ function CollectionPeople({
 
   const untaggedCount = faces?.untagged.reduce((sum, group) => sum + group.length, 0) ?? 0;
   const waiting = (faces?.suggested.length ?? 0) + untaggedCount;
+  const matchPictureId =
+    hits[0]?.id ?? faces?.suggested[0]?.pictureId ?? faces?.untagged[0]?.[0]?.pictureId ?? null;
+  const jobRunning = faceJobs.progress !== null;
+  const tools = (
+    <div className="row collection-faces-tools">
+      <button
+        type="button"
+        className="icon-button"
+        aria-label={t("collection-people-rescan")}
+        title={t("collection-people-rescan-tip")}
+        disabled={jobRunning}
+        onClick={() => void faceJobs.startCollectionRescan(albumId, eventId)}
+      >
+        <RescanFacesIcon />
+      </button>
+      {waiting > 0 && (
+        <button
+          type="button"
+          className="icon-button"
+          aria-label={t("import-tag-match")}
+          title={t("import-tag-match")}
+          disabled={jobRunning || matchPictureId === null}
+          onClick={() => {
+            if (matchPictureId) void faceJobs.matchAfterTag(matchPictureId);
+          }}
+        >
+          <MatchFacesIcon />
+        </button>
+      )}
+    </div>
+  );
   if (faces === null && tagged.length === 0) {
-    return <p className="muted">{t("loading")}</p>;
+    return (
+      <div>
+        {tools}
+        <ErrorText error={faceJobs.error} />
+        <p className="muted">{t("loading")}</p>
+      </div>
+    );
   }
   if (faces !== null && tagged.length === 0 && waiting === 0) {
-    return <p className="muted">{t("collection-people-empty")}</p>;
+    return (
+      <div>
+        {tools}
+        <ErrorText error={faceJobs.error} />
+        <p className="muted">{t("collection-people-empty")}</p>
+      </div>
+    );
   }
   const dir = peopleDir || thumbnailsDir;
   const focused = focus ? tagged.find((person) => person.id === focus) : undefined;
@@ -963,6 +1022,8 @@ function CollectionPeople({
   }
   return (
     <div>
+      {tools}
+      <ErrorText error={faceJobs.error} />
       <div className="people-tagged">
         {tagged.map((person) => {
           const summary = people.find((item) => item.id === person.id);
@@ -993,12 +1054,6 @@ function CollectionPeople({
           faceDir={dir}
           peopleDir={dir}
           margin={1.6}
-          matchPictureId={
-            hits[0]?.id ??
-            faces.suggested[0]?.pictureId ??
-            faces.untagged[0]?.[0]?.pictureId ??
-            null
-          }
           onOpen={onOpenPerson}
           onChanged={() => {
             setReload((current) => current + 1);
@@ -1007,6 +1062,25 @@ function CollectionPeople({
         />
       )}
     </div>
+  );
+}
+
+function RescanFacesIcon() {
+  return (
+    <svg className="mark-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16.5 20 20.5" />
+      <path d="M11 8.2v5.6M8.2 11h5.6" />
+    </svg>
+  );
+}
+
+function MatchFacesIcon() {
+  return (
+    <svg className="mark-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 12a8 8 0 1 1-2.2-5.5" />
+      <path d="M20 5v5h-5" />
+    </svg>
   );
 }
 

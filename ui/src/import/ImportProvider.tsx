@@ -68,6 +68,8 @@ interface FaceScanState {
   progress: FaceScanProgress | null;
   error: CommandError | null;
   start: () => Promise<void>;
+  /** Looks again for faces on the pictures of one album or event. */
+  startCollectionRescan: (albumId: string | null, eventId: string | null) => Promise<void>;
   /** Starts a scan when pictures have not been looked at yet. */
   startIfPending: () => Promise<void>;
   /** Matches faces already found to people who have been tagged. */
@@ -304,6 +306,21 @@ function useFaceScan(onFinished: () => void): FaceScanState {
     }
   }, []);
 
+  const startCollectionRescan = useCallback(
+    async (albumId: string | null, eventId: string | null) => {
+      setError(null);
+      setProgress((current) => current ?? { kind: "scan", total: 0, processed: 0 });
+      try {
+        await api.startCollectionFaceRescan(albumId, eventId);
+      } catch (e) {
+        const commandError = asCommandError(e);
+        setError(commandError);
+        if (commandError.kind !== "faceScanRunning") setProgress(null);
+      }
+    },
+    [],
+  );
+
   const startIfPending = useCallback(async () => {
     const count = await api.unscannedFaces();
     if (count > 0) await start();
@@ -325,8 +342,26 @@ function useFaceScan(onFinished: () => void): FaceScanState {
   }, []);
 
   return useMemo(
-    () => ({ progress, error, start, startIfPending, startMatch, matchAfterTag, cancel }),
-    [progress, error, start, startIfPending, startMatch, matchAfterTag, cancel],
+    () => ({
+      progress,
+      error,
+      start,
+      startCollectionRescan,
+      startIfPending,
+      startMatch,
+      matchAfterTag,
+      cancel,
+    }),
+    [
+      progress,
+      error,
+      start,
+      startCollectionRescan,
+      startIfPending,
+      startMatch,
+      matchAfterTag,
+      cancel,
+    ],
   );
 }
 

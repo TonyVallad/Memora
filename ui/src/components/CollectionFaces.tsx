@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 
 import { api, type FaceView, type PersonSummary } from "../api";
 import { useT } from "../i18n";
-import { useImport } from "../import/ImportProvider";
 import { faceReviewStyle, usePreviewSizes } from "../previewSize";
 import { groupBestMatch, groupSuggestedFaces } from "../suggestedFaces";
 import { useAction } from "../useAction";
@@ -20,7 +19,6 @@ export function CollectionFaces({
   faceDir,
   peopleDir,
   margin,
-  matchPictureId,
   onOpen,
   onChanged,
 }: {
@@ -30,12 +28,10 @@ export function CollectionFaces({
   faceDir: string;
   peopleDir: string;
   margin: number;
-  matchPictureId: string | null;
   onOpen: (id: string) => void;
   onChanged: () => void;
 }) {
   const t = useT();
-  const { faces: faceJobs } = useImport();
   const { faces: faceSize } = usePreviewSizes();
   const { run, busy } = useAction();
   const groups = useMemo(() => groupSuggestedFaces(suggested), [suggested]);
@@ -43,8 +39,6 @@ export function CollectionFaces({
   const [suggestedOpen, setSuggestedOpen] = useState(true);
   const [untaggedOpen, setUntaggedOpen] = useState(false);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
-  const matching = faceJobs.progress !== null;
-  const canMatch = matchPictureId !== null && (suggested.length > 0 || untaggedCount > 0);
 
   const toggle = (id: string) => {
     setSkipped((current) => {
@@ -55,26 +49,10 @@ export function CollectionFaces({
     });
   };
 
-  if (suggested.length === 0 && untaggedCount === 0 && !canMatch) return null;
+  if (suggested.length === 0 && untaggedCount === 0) return null;
 
   return (
     <div className="collection-faces">
-      {canMatch && (
-        <div className="row collection-faces-tools">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t("import-tag-match")}
-            title={t("import-tag-match")}
-            disabled={matching || busy}
-            onClick={() => {
-              if (matchPictureId) void faceJobs.matchAfterTag(matchPictureId);
-            }}
-          >
-            <MatchFacesIcon />
-          </button>
-        </div>
-      )}
       {suggested.length > 0 && (
         <section className="untagged-section">
           <FaceSectionHead
@@ -394,14 +372,5 @@ function FaceSectionHead({
       <h4>{title}</h4>
       <span className="muted">{t("collection-face-count", { count })}</span>
     </div>
-  );
-}
-
-function MatchFacesIcon() {
-  return (
-    <svg className="mark-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M20 12a8 8 0 1 1-2.2-5.5" />
-      <path d="M20 5v5h-5" />
-    </svg>
   );
 }

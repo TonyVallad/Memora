@@ -414,6 +414,35 @@ pub fn set_me(conn: &Connection, profile_id: Uuid, person_id: Option<Uuid>) -> R
     Ok(())
 }
 
+/// Pictures that belong to one event, or to one album.
+/// An album includes pictures added directly and pictures in a linked event.
+/// When both ids are set, the event is used.
+pub fn collection_picture_ids(
+    conn: &Connection,
+    event_id: Option<Uuid>,
+    album_id: Option<Uuid>,
+) -> Result<Vec<Uuid>> {
+    let (filter, id) = match (event_id, album_id) {
+        (Some(id), _) => ("p.event_id = ?1", id),
+        (None, Some(id)) => (
+            "(EXISTS (SELECT 1 FROM album_picture ap
+                       WHERE ap.album_id = ?1 AND ap.picture_id = p.id)
+              OR EXISTS (SELECT 1 FROM album_event ae
+                          WHERE ae.album_id = ?1 AND ae.event_id = p.event_id))",
+            id,
+        ),
+        (None, None) => return Ok(Vec::new()),
+    };
+    let sql = format!("SELECT p.id FROM picture p WHERE {filter} ORDER BY p.id");
+    let mut statement = conn.prepare(&sql)?;
+    let rows = statement.query_map(params![id.to_string()], |row| row.get::<_, String>(0))?;
+    let mut ids = Vec::new();
+    for row in rows {
+        ids.push(parse_id(row?)?);
+    }
+    Ok(ids)
+}
+
 /// Faces in one event, or one album, that nobody has confirmed yet.
 /// An album includes pictures added directly and pictures in a linked event.
 /// When both ids are set, the event is used.
@@ -2226,6 +2255,54 @@ mod tests {
         let grouped = collection_faces(&conn, Some(event), None).unwrap();
         assert_eq!(grouped.suggested.len(), 1);
         assert!(grouped.untagged.is_empty());
+    }
+
+    #[test]
+    fn collection_picture_ids_follow_the_album_or_the_event() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        let other = id(2);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'other', 0)",
+            params![other.to_string()],
+        )
+        .unwrap();
+        let home = id(10);
+        let linked = id(11);
+        let outside = id(12);
+        for (picture, event_id) in [(home, event), (linked, other), (outside, other)] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event_id.to_string()],
+            )
+            .unwrap();
+        }
+        let album = id(3);
+        conn.execute(
+            "INSERT INTO album (id, name, created_at) VALUES (?1, 'Trip', 0)",
+            params![album.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+            params![album.to_string(), home.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO album_event (album_id, event_id) VALUES (?1, ?2)",
+            params![album.to_string(), other.to_string()],
+        )
+        .unwrap();
+
+        let album_ids = collection_picture_ids(&conn, None, Some(album)).unwrap();
+        assert_eq!(album_ids, vec![home, linked, outside]);
+        let event_ids = collection_picture_ids(&conn, Some(event), None).unwrap();
+        assert_eq!(event_ids, vec![home]);
     }
 
     #[test]

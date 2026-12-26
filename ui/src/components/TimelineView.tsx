@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import {
   api,
@@ -41,6 +41,8 @@ interface Props {
   personId?: string | null;
   onOpen: (id: string, hits: SearchHit[]) => void;
   onRange: (from: number | null, to: number | null) => void;
+  showEnds?: boolean;
+  onEnds?: (start: string, end: string) => void;
 }
 
 interface Span {
@@ -67,22 +69,24 @@ export function TimelineView({
   personId = null,
   onOpen,
   onRange,
+  showEnds = true,
+  onEnds,
 }: Props) {
   const t = useT();
   const language = useLanguage();
   const { pictures } = usePreviewSizes();
-  const { refresh, libraryVersion } = useImport();
+  const { libraryVersion } = useImport();
   const [albumHits, setAlbumHits] = useState<SearchHit[] | null>(null);
   const [dir, setDir] = useState(thumbnailsDir);
   const [board, setBoard] = useState<TimelineBoard | null>(null);
   const [selectedAlbum, setSelectedAlbum] = useState<string | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
   const [marked, setMarked] = useState<string | null>(null);
   const [showNames, setShowNames] = useState(false);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [fullLifespan, setFullLifespan] = useState(false);
   const [hour24, setHour24] = useState(true);
-  const [undatedOpen, setUndatedOpen] = useState(false);
+  const [graphWidth, setGraphWidth] = useState(0);
+  const graphRef = useRef<HTMLDivElement | null>(null);
   const [range, setRange] = useState<Span | null>(null);
   const [drag, setDrag] = useState<Span | null>(null);
   const pictureNodes = useRef(new Map<string, HTMLButtonElement>());
@@ -133,13 +137,12 @@ export function TimelineView({
   const albums = board?.albums ?? [];
   const selected = albums.find((album) => album.id === selectedAlbum) ?? null;
   const dated = sourceHits.filter((hit) => pictureDate(hit) !== null);
-  const undated = sourceHits.filter((hit) => pictureDate(hit) === null);
   const visible = dated
     .filter((hit) => !selected || selected.pictureIds.includes(hit.id))
     .filter((hit) => !range || overlapsRange(hit, range))
-    .sort(compareHits);
-  const people = distinctPeople(sourceHits);
-  const groups = useMemo(() => groupByDate(visible, language, t), [visible, language, t]);
+    .toSorted(compareHits);
+  const people = distinctPeople(dated);
+  const groups = groupByDate(visible, language, t);
   const firstVisible = visible[0] ?? null;
   const lastVisible = visible[visible.length - 1] ?? null;
   const pictureStart = firstVisible ? pictureDate(firstVisible) : null;
@@ -148,6 +151,28 @@ export function TimelineView({
   const pictureEndTime = exactTime(lastVisible);
   const lifeSpan = place === "person" && fullLifespan;
   const showToolbar = place === "person" || selected !== null || range !== null;
+  const startLabel = boundLabel(
+    t,
+    language,
+    lifeSpan ? (board?.startKind ?? "pictures") : "pictures",
+    lifeSpan ? (board?.start ?? null) : (pictureStart ?? board?.start ?? null),
+    false,
+    lifeSpan ? (board?.startTime ?? null) : pictureStartTime,
+    hour24,
+  );
+  const endLabel = boundLabel(
+    t,
+    language,
+    lifeSpan ? (board?.endKind ?? "pictures") : "pictures",
+    lifeSpan ? (board?.end ?? null) : (pictureEnd ?? board?.end ?? null),
+    true,
+    lifeSpan ? (board?.endTime ?? null) : pictureEndTime,
+    hour24,
+  );
+
+  useEffect(() => {
+    onEnds?.(startLabel, endLabel);
+  }, [onEnds, startLabel, endLabel]);
 
   useEffect(() => {
     let cancelled = false;
@@ -185,6 +210,16 @@ export function TimelineView({
   }, [profileId]);
 
   useEffect(() => {
+    const node = graphRef.current;
+    if (!node) return;
+    const update = () => setGraphWidth(node.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (!marked) return;
     pictureNodes.current.get(marked)?.scrollIntoView({
       block: "nearest",
@@ -192,20 +227,12 @@ export function TimelineView({
     });
   }, [marked, visible]);
 
-  const dropDate = (id: string, date: PartialDate) => {
-    void api
-      .editPicture(id, { date: { op: "set", value: { date, time: null } } })
-      .then(() => refresh())
-      .catch((error: unknown) => console.error("[timeline date]", error));
-  };
-
   const chooseAlbum = (album: TimelineAlbum) => {
     setSelectedAlbum((current) => (current === album.id ? null : album.id));
   };
 
   const hoverPicture = (id: string) => {
     if (selected && !selected.pictureIds.includes(id)) setSelectedAlbum(null);
-    setHovered(id);
     setMarked(id);
   };
 
@@ -243,35 +270,35 @@ export function TimelineView({
           )}
         </div>
       )}
-      <div className="timeline-ends">
-        <span>
-          {boundLabel(
-            t,
-            language,
-            lifeSpan ? (board?.startKind ?? "pictures") : "pictures",
-            lifeSpan ? (board?.start ?? null) : (pictureStart ?? board?.start ?? null),
-            false,
-            lifeSpan ? (board?.startTime ?? null) : pictureStartTime,
-            hour24,
-          )}
-        </span>
-        <span>
-          {boundLabel(
-            t,
-            language,
-            lifeSpan ? (board?.endKind ?? "pictures") : "pictures",
-            lifeSpan ? (board?.end ?? null) : (pictureEnd ?? board?.end ?? null),
-            true,
-            lifeSpan ? (board?.endTime ?? null) : pictureEndTime,
-            hour24,
-          )}
-        </span>
-      </div>
+      {showEnds && (
+        <div className="timeline-ends">
+          <span>{startLabel}</span>
+          <span>{endLabel}</span>
+        </div>
+      )}
       <div className="timeline-graph-scroll">
-        <div className="timeline-graph">
+        <div className="timeline-graph" ref={graphRef}>
           <div className="timeline-ticks">
             {ticks(axis, display, language, hour24).map((tick) => (
               <span key={tick.key} className="timeline-tick" style={{ left: `${tick.at * 100}%` }}>
+                {tick.label}
+              </span>
+            ))}
+            {dayTicks(axis, display, language).map((tick) => (
+              <span
+                key={tick.key}
+                className="timeline-tick day"
+                style={{ left: `${tick.at * 100}%` }}
+              >
+                {tick.label}
+              </span>
+            ))}
+            {fineTicks(axis, display, graphWidth, language, hour24).map((tick) => (
+              <span
+                key={tick.key}
+                className="timeline-tick fine"
+                style={{ left: `${tick.at * 100}%` }}
+              >
                 {tick.label}
               </span>
             ))}
@@ -281,21 +308,20 @@ export function TimelineView({
               <Track
                 key={personId}
                 title={names[personId] ?? t("timeline-person")}
-                hits={sourceHits.filter((hit) => hit.people.includes(personId))}
+                hits={dated.filter((hit) => hit.people.includes(personId))}
                 albums={albums}
                 events={events}
                 axis={display}
                 bounds={axis}
                 thumbnailsDir={sourceDir}
                 selectedAlbum={selectedAlbum}
-                hovered={hovered}
                 marked={marked}
+                hour24={hour24}
+                graphWidth={graphWidth}
                 range={drag ?? range}
                 onAlbum={chooseAlbum}
                 onHover={hoverPicture}
-                onLeave={() => setHovered(null)}
                 onOpen={(id) => onOpen(id, visible)}
-                onDrop={dropDate}
                 onDrag={setDrag}
                 onRange={(next) => {
                   setDrag(null);
@@ -307,21 +333,20 @@ export function TimelineView({
           ) : (
             <Track
               title=""
-              hits={sourceHits}
+              hits={dated}
               albums={albums}
               events={events}
               axis={display}
               bounds={axis}
               thumbnailsDir={sourceDir}
               selectedAlbum={selectedAlbum}
-              hovered={hovered}
               marked={marked}
+              hour24={hour24}
+              graphWidth={graphWidth}
               range={drag ?? range}
               onAlbum={chooseAlbum}
               onHover={hoverPicture}
-              onLeave={() => setHovered(null)}
               onOpen={(id) => onOpen(id, visible)}
-              onDrop={dropDate}
               onDrag={setDrag}
               onRange={(next) => {
                 setDrag(null);
@@ -333,43 +358,6 @@ export function TimelineView({
         </div>
       </div>
       <div className="timeline-pictures-scroll" onScroll={() => dismissPreviews()}>
-        {undated.length > 0 && (
-          <section className="timeline-day">
-            <button
-              type="button"
-              className="gallery-group-head"
-              aria-expanded={undatedOpen}
-              onClick={() => setUndatedOpen((value) => !value)}
-            >
-              <span className={undatedOpen ? "gallery-chevron open" : "gallery-chevron"}>▸</span>
-              <span>{t("gallery-undated")}</span>
-              <span className="muted">{t("picture-count", { count: undated.length })}</span>
-            </button>
-            {undatedOpen && (
-              <>
-                <p className="muted">{t("timeline-undated-hint")}</p>
-                <div className="timeline-strip">
-                  {undated.map((hit) => (
-                    <button
-                      key={hit.id}
-                      type="button"
-                      className="tile timeline-picture"
-                      draggable
-                      onDragStart={(event) => event.dataTransfer.setData("text/plain", hit.id)}
-                      onClick={() => onOpen(hit.id, undated)}
-                    >
-                      <Thumbnail
-                        picture={hit}
-                        thumbnailsDir={sourceDir}
-                        showFavorite={showFavorite}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </section>
-        )}
         {groups.map((group) => (
           <section key={group.key} className="timeline-day">
             <h4 className="gallery-group-label">{group.label}</h4>
@@ -383,10 +371,9 @@ export function TimelineView({
                     else pictureNodes.current.delete(hit.id);
                   }}
                   className={
-                    hovered === hit.id ? "tile timeline-picture hot" : "tile timeline-picture"
+                    marked === hit.id ? "tile timeline-picture hot" : "tile timeline-picture"
                   }
                   onMouseEnter={() => hoverPicture(hit.id)}
-                  onMouseLeave={() => setHovered(null)}
                   onClick={() => onOpen(hit.id, visible)}
                 >
                   {hit.hasThumbnail ? (
@@ -434,14 +421,13 @@ function Track({
   bounds,
   thumbnailsDir,
   selectedAlbum,
-  hovered,
   marked,
+  hour24,
+  graphWidth,
   range,
   onAlbum,
   onHover,
-  onLeave,
   onOpen,
-  onDrop,
   onDrag,
   onRange,
 }: {
@@ -453,20 +439,21 @@ function Track({
   bounds: Span;
   thumbnailsDir: string;
   selectedAlbum: string | null;
-  hovered: string | null;
   marked: string | null;
+  hour24: boolean;
+  graphWidth: number;
   range: Span | null;
   onAlbum: (album: TimelineAlbum) => void;
   onHover: (id: string) => void;
-  onLeave: () => void;
   onOpen: (id: string) => void;
-  onDrop: (id: string, date: PartialDate) => void;
   onDrag: (range: Span | null) => void;
   onRange: (range: Span) => void;
 }) {
+  const t = useT();
+  const language = useLanguage();
   const startDrag = useRef<number | null>(null);
 
-  const at = (event: MouseEvent<HTMLDivElement> | DragEvent<HTMLDivElement>) => {
+  const at = (event: MouseEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const ratio = rect.width <= 0 ? 0 : (event.clientX - rect.left) / rect.width;
     return axis.start + Math.min(1, Math.max(0, ratio)) * (axis.end - axis.start);
@@ -504,18 +491,12 @@ function Track({
           }
           onRange(next);
         }}
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          const id = event.dataTransfer.getData("text/plain");
-          if (id) onDrop(id, dayFromMs(at(event)));
-        }}
       >
         <div className="timeline-axis" />
-        {scaleMarkers(axis, bounds).map((marker) => (
+        {scaleMarkers(axis, bounds, graphWidth).map((marker) => (
           <div
             key={marker.key}
-            className={marker.major ? "timeline-marker" : "timeline-marker minor"}
+            className={`timeline-marker ${marker.unit}`}
             style={{ left: `${marker.at * 100}%`, opacity: marker.fade }}
           />
         ))}
@@ -530,10 +511,8 @@ function Track({
         {marked &&
           (() => {
             const hit = hits.find((item) => item.id === marked);
-            const date = hit ? pictureDate(hit) : null;
-            if (!hit || !date) return null;
-            const span = pictureSpan(date, hit.time, axis);
-            return <div className="timeline-mark" style={{ left: `${span.left * 100}%` }} />;
+            if (!hit) return null;
+            return <PictureMark hit={hit} axis={axis} language={language} hour24={hour24} t={t} />;
           })()}
         {range && (
           <div
@@ -592,14 +571,13 @@ function Track({
             <button
               key={hit.id}
               type="button"
-              className={hovered === hit.id ? "timeline-bar hot" : "timeline-bar"}
+              className={marked === hit.id ? "timeline-bar hot" : "timeline-bar"}
               style={{
                 left: `${span.left * 100}%`,
                 width: span.width > 0.002 ? `${span.width * 100}%` : 2,
               }}
               aria-label={hit.path}
               onMouseEnter={() => onHover(hit.id)}
-              onMouseLeave={onLeave}
               onMouseDown={(event) => event.stopPropagation()}
               onClick={() => onOpen(hit.id)}
             />
@@ -681,35 +659,131 @@ function axisOf(
   return to > from ? { start: from, end: to } : { start: from, end: from + 3_600_000 };
 }
 
+type MarkerUnit =
+  "decade" | "year" | "month" | "week" | "day" | "hour" | "min30" | "min15" | "min5";
+
+const MARKER_RANK: Record<MarkerUnit, number> = {
+  decade: 8,
+  year: 7,
+  month: 6,
+  week: 5,
+  day: 4,
+  hour: 3,
+  min30: 2,
+  min15: 1,
+  min5: 0,
+};
+
 function scaleMarkers(
   axis: Span,
   bounds: Span,
-): { key: string; at: number; major: boolean; fade: number }[] {
-  const markers: { key: string; at: number; major: boolean; fade: number }[] = [];
+  width: number,
+): { key: string; at: number; unit: MarkerUnit; fade: number }[] {
+  const markers: { key: string; at: number; unit: MarkerUnit; fade: number }[] = [];
   const span = bounds.end - bounds.start;
   const minor = minorStep(span);
   const major = majorStep(span, minor);
   const seen = new Map<number, number>();
-  const add = (time: number, isMajor: boolean) => {
+  const add = (time: number, step: number) => {
     if (time < axis.start || time > axis.end) return;
+    const unit = unitOf(time, step);
     const existing = seen.get(time);
     if (existing !== undefined) {
-      if (isMajor) markers[existing]!.major = true;
+      if (MARKER_RANK[unit] > MARKER_RANK[markers[existing]!.unit]) {
+        markers[existing]!.unit = unit;
+      }
       return;
     }
     seen.set(time, markers.length);
     markers.push({
       key: String(time),
       at: ratio(time, axis),
-      major: isMajor,
+      unit,
       fade: edgeFade(time, bounds, axis),
     });
   };
   if (minor !== null) {
-    for (const time of stepTimes(axis, minor)) add(time, false);
+    for (const time of stepTimes(axis, minor)) add(time, minor);
   }
-  for (const time of stepTimes(axis, major)) add(time, true);
+  for (const time of stepTimes(axis, major)) add(time, major);
+  if (width > 0) {
+    const displaySpan = axis.end - axis.start;
+    if (displaySpan > 0) {
+      const px = (step: number) => (width * step) / displaySpan;
+      const days = span / DAY_MS;
+      if (days > 3 && px(HOUR_MS) >= 22) {
+        for (const time of stepTimes(axis, HOUR_MS)) add(time, HOUR_MS);
+      }
+      const minuteStep =
+        px(15 * MINUTE_MS) >= 16
+          ? 15 * MINUTE_MS
+          : px(30 * MINUTE_MS) >= 18
+            ? 30 * MINUTE_MS
+            : null;
+      if (minuteStep !== null && px(HOUR_MS) >= 36) {
+        for (const time of stepTimes(axis, minuteStep)) add(time, minuteStep);
+      }
+    }
+  }
   return markers;
+}
+
+function unitOf(time: number, step: number): MarkerUnit {
+  const date = new Date(time);
+  const midnight =
+    date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0;
+  if (midnight && date.getUTCMonth() === 0 && date.getUTCDate() === 1) {
+    return date.getUTCFullYear() % 10 === 0 ? "decade" : "year";
+  }
+  if (midnight && date.getUTCDate() === 1) return "month";
+  if (midnight) return step === 7 * DAY_MS ? "week" : "day";
+  if (date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0) return "hour";
+  if (date.getUTCMinutes() % 30 === 0) return "min30";
+  if (date.getUTCMinutes() % 15 === 0) return "min15";
+  return "min5";
+}
+
+function PictureMark({
+  hit,
+  axis,
+  language,
+  hour24,
+  t,
+}: {
+  hit: SearchHit;
+  axis: Span;
+  language: ReturnType<typeof useLanguage>;
+  hour24: boolean;
+  t: ReturnType<typeof useT>;
+}) {
+  const date = pictureDate(hit);
+  if (!date) return null;
+  const span = pictureSpan(date, hit.time, axis);
+  const side = span.left < 0.08 ? "start" : span.left > 0.92 ? "end" : "middle";
+  return (
+    <>
+      <div className="timeline-mark" style={{ left: `${span.left * 100}%` }} />
+      <div
+        className={side === "middle" ? "timeline-mark-label" : `timeline-mark-label ${side}`}
+        style={{ left: `${span.left * 100}%` }}
+      >
+        {pictureWhen(hit, date, language, t, hour24)}
+      </div>
+    </>
+  );
+}
+
+function pictureWhen(
+  hit: SearchHit,
+  date: PartialDate,
+  language: ReturnType<typeof useLanguage>,
+  t: ReturnType<typeof useT>,
+  hour24: boolean,
+): string {
+  const shown = formatPartialDate(date, language, t);
+  const time = exactTime(hit);
+  if (!time) return shown;
+  return `${shown} · ${formatTime(time, hour24)}`;
 }
 
 function minorStep(span: number): number | null {
@@ -825,6 +899,7 @@ function ticks(
   const step = tickStep(span);
   for (const time of stepTimes(bounds, step)) {
     if (time < bounds.start || time > bounds.end) continue;
+    if (days <= 3 && isUtcMidnight(time)) continue;
     items.push({
       key: String(time),
       at: ratio(time, axis),
@@ -832,6 +907,36 @@ function ticks(
     });
   }
   return thinTicks(items);
+}
+
+function dayTicks(
+  bounds: Span,
+  axis: Span,
+  language: string,
+): { key: string; at: number; label: string }[] {
+  const days = (bounds.end - bounds.start) / DAY_MS;
+  if (days <= 0 || days > 3) return [];
+  const items: { key: string; at: number; label: string }[] = [];
+  const first = new Date(bounds.start);
+  let time = Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), first.getUTCDate());
+  if (time < bounds.start) time += DAY_MS;
+  for (; time <= bounds.end; time += DAY_MS) {
+    items.push({
+      key: `day:${time}`,
+      at: ratio(time, axis),
+      label: new Intl.DateTimeFormat(language, {
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+      }).format(time),
+    });
+  }
+  return items;
+}
+
+function isUtcMidnight(time: number): boolean {
+  const date = new Date(time);
+  return date.getUTCHours() === 0 && date.getUTCMinutes() === 0 && date.getUTCSeconds() === 0;
 }
 
 function tickStep(span: number): number {
@@ -870,6 +975,53 @@ function tickLabel(time: number, days: number, language: string, hour24: boolean
     }).format(time);
   }
   return String(new Date(time).getUTCFullYear());
+}
+
+function fineTicks(
+  bounds: Span,
+  axis: Span,
+  width: number,
+  language: string,
+  hour24: boolean,
+): { key: string; at: number; label: string }[] {
+  if (width <= 0) return [];
+  const span = axis.end - axis.start;
+  if (span <= 0) return [];
+  const px = (step: number) => (width * step) / span;
+  const items: { key: string; at: number; label: string }[] = [];
+  const add = (step: number, label: (time: number) => string, skip: (time: number) => boolean) => {
+    const start = Math.ceil(bounds.start / step) * step;
+    for (let time = start; time <= bounds.end; time += step) {
+      if (skip(time)) continue;
+      items.push({ key: `${step}:${time}`, at: ratio(time, axis), label: label(time) });
+    }
+  };
+  const days = (bounds.end - bounds.start) / DAY_MS;
+  if (days > 3 && px(HOUR_MS) >= 22) {
+    add(
+      HOUR_MS,
+      (time) => hourLabel(time, language, hour24),
+      (time) => new Date(time).getUTCHours() === 0 && new Date(time).getUTCMinutes() === 0,
+    );
+  }
+  const minuteStep =
+    px(15 * MINUTE_MS) >= 16 ? 15 * MINUTE_MS : px(30 * MINUTE_MS) >= 18 ? 30 * MINUTE_MS : null;
+  if (minuteStep !== null && px(HOUR_MS) >= 36) {
+    add(
+      minuteStep,
+      (time) => `:${String(new Date(time).getUTCMinutes()).padStart(2, "0")}`,
+      (time) => new Date(time).getUTCMinutes() === 0,
+    );
+  }
+  return items;
+}
+
+function hourLabel(time: number, language: string, hour24: boolean): string {
+  return new Intl.DateTimeFormat(language, {
+    hour: "numeric",
+    hour12: !hour24,
+    timeZone: "UTC",
+  }).format(time);
 }
 
 function thinTicks(
@@ -943,16 +1095,6 @@ function ratio(time: number, axis: Span): number {
   const span = axis.end - axis.start;
   if (span <= 0) return 0;
   return Math.min(1, Math.max(0, (time - axis.start) / span));
-}
-
-function dayFromMs(time: number): PartialDate {
-  const date = new Date(time);
-  return {
-    precision: "day",
-    year: date.getUTCFullYear(),
-    month: date.getUTCMonth() + 1,
-    day: date.getUTCDate(),
-  };
 }
 
 function yearOf(time: number): number {

@@ -127,6 +127,7 @@ settings-tab-keywords = Parole chiave
 settings-theme-dark = Scuro
 settings-theme-light = Chiaro
 settings-open-tab = All'apertura di un album o di un evento
+settings-off-timeline-tab = All'apertura di un album fuori dalla timeline
 settings-profile-tab = All'apertura di un profilo
 settings-profile-name = Nome del profilo
 settings-save = Salva
@@ -713,6 +714,7 @@ picture-age-days =
 picture-age-weeks-days = { $weeks }, { $days }
 settings-reset = Ripristina
 settings-open-tab-tip = La prima scheda mostrata quando si apre un album o un evento.
+settings-off-timeline-tab-tip = La prima scheda mostrata quando si apre un album fuori dalla timeline.
 settings-profile-tab-tip = La prima scheda mostrata quando si apre il profilo di una persona.
 settings-tree-zoom-tip = La rotella può ingrandire verso il cursore, o lasciare fermo il centro dell'albero.
 settings-tree-view-tip = La vista con cui si apre la pagina dell'albero genealogico.
@@ -881,6 +883,8 @@ album-move-new = Crea un nuovo album
 album-move-sub = Crea un sottoalbum
 album-move-parent = Album padre
 collection-people-empty = Nessuno è indicato in queste foto.
+collection-people-rescan = Cerca di nuovo i volti
+collection-people-rescan-tip = Cerca di nuovo i volti nelle foto di questo album o evento. I volti già trovati restano.
 collection-person-tags = { $count ->
     [one] { $count } volta
    *[other] { $count } volte
