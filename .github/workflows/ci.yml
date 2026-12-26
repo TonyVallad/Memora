@@ -21,6 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Free Linux disk space
+        if: runner.os == 'Linux'
+        # A full disk made the Rust cache save an empty archive, and later Linux
+        # runs restored that empty cache and compiled everything again.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - name: Install Linux system dependencies
         if: runner.os == 'Linux'
         run: |
