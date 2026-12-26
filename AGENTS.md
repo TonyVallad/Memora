@@ -83,7 +83,7 @@ Run from the repository root. Prerequisites: Rust (stable, 1.94+), Node 24+, pnp
 | UI lint | `pnpm lint` |
 | UI format | `pnpm format` |
 
-CI (`.github/workflows/ci.yml`) runs all checks on Windows and Linux; run them locally before finishing a task.
+CI (`.github/workflows/ci.yml`) runs the UI checks and the Rust checks in parallel on Windows and Linux; run them locally before finishing a task.
 
 ## Project layout
 

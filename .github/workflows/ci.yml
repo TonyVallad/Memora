@@ -10,8 +10,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Check (${{ matrix.os }})
+  ui:
+    name: UI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: UI format check
+        run: pnpm format:check
+
+      - name: UI lint
+        run: pnpm lint
+
+      - name: UI build (includes typecheck)
+        run: pnpm -C ui build
+
+  rust:
+    name: Rust (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -26,7 +56,10 @@ jobs:
         # A full disk made the Rust cache save an empty archive, and later Linux
         # runs restored that empty cache and compiled everything again.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
+          if [ "$avail_kb" -lt 20971520 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
           df -h /
 
       - name: Install Linux system dependencies
@@ -35,19 +68,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf unzip
 
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
         with:
+          # Keep the cache key used by the previous single check job.
+          shared-key: check
           # A failed compile should still keep the dependency build, or the next run starts over.
           cache-on-failure: true
 
@@ -57,18 +85,6 @@ jobs:
             crates/memora-core/.models
             crates/memora-core/.geo
           key: bundled-data-${{ hashFiles('crates/memora-core/build.rs') }}
-
-      - name: Install UI dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: UI format check
-        run: pnpm format:check
-
-      - name: UI lint
-        run: pnpm lint
-
-      - name: UI build (includes typecheck)
-        run: pnpm -C ui build
 
       - name: Rust format check
         run: cargo fmt --all -- --check
