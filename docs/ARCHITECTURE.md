@@ -147,4 +147,4 @@ Editing writes the files first, then updates the database in one transaction. If
 - Use `std::path` / platform-neutral path handling only; never hard-code separators or drive letters.
 - File names are sanitized for both Windows and Linux rules.
 - The UI is tested on both webviews: WebView2 (Windows) and WebKitGTK (Linux), since rendering can differ slightly.
-- CI checks the UI and the Rust workspace in parallel on Windows and Linux. Rust dependency builds are cached between runs. Linux runners free unused disk space when less than 20 GB is free, so a full disk cannot save an empty cache.
+- CI checks the UI and the Rust workspace in parallel on Windows and Linux. Rust dependency builds are cached between runs. Linux runners free unused disk space when less than 8 GB is free, so a full disk cannot save an empty cache.

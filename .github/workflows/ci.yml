@@ -56,8 +56,10 @@ jobs:
         # A full disk made the Rust cache save an empty archive, and later Linux
         # runs restored that empty cache and compiled everything again.
         run: |
-          avail_kb=$(df -Pk / | awk 'NR==2 {print $4}')
-          if [ "$avail_kb" -lt 20971520 ]; then
+          avail_kb=$(df --output=avail -k / | awk 'END {print $1}')
+          echo "Free space: ${avail_kb} KB"
+          # 8 GB is enough for the dependency cache and the compile.
+          if [ "${avail_kb:-0}" -lt 8388608 ]; then
             sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           fi
           df -h /
