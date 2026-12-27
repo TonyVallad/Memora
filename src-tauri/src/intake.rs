@@ -255,12 +255,18 @@ pub fn skip_imported_name(state: State<'_, AppState>, id: Uuid) -> CommandResult
 }
 
 #[tauri::command]
-pub fn import_faces(state: State<'_, AppState>, batch_id: Uuid) -> CommandResult<ImportFaces> {
-    let inner = state.lock();
-    let library = inner.library()?;
-    let faces = intake::batch_faces(library.conn(), batch_id)?;
+pub async fn import_faces(
+    state: State<'_, AppState>,
+    batch_id: Uuid,
+) -> CommandResult<ImportFaces> {
+    let access = state.lock().library_access()?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let faces = run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| intake::batch_faces(&access.conn, batch_id))
+    })
+    .await?;
     Ok(ImportFaces {
-        thumbnails_dir: library.thumbnails_dir().display().to_string(),
+        thumbnails_dir,
         faces: faces.suggested,
         untagged: faces.untagged,
         confirmed: faces.confirmed,

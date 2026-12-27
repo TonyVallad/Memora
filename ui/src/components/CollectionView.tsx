@@ -16,6 +16,7 @@ import {
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
+import { usePickerHold } from "../pickerHold";
 import { useAction } from "../useAction";
 import { BulkDateDialog } from "./BulkDateDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -858,6 +859,7 @@ function CollectionPeople({
     groups: CollectionFaceGroups;
   } | null>(null);
   const [reload, setReload] = useState(0);
+  const { holding, onPicker } = usePickerHold();
   const [focus, setFocus] = useState<string | null>(null);
   const [marks, setMarks] = useState<{
     personId: string;
@@ -870,6 +872,7 @@ function CollectionPeople({
       : null;
 
   useEffect(() => {
+    if (holding) return;
     let live = true;
     api.collectionFaces(eventId, albumId).then(
       (rows) => {
@@ -880,7 +883,7 @@ function CollectionPeople({
     return () => {
       live = false;
     };
-  }, [eventId, albumId, libraryVersion, reload]);
+  }, [eventId, albumId, libraryVersion, reload, holding]);
 
   useEffect(() => {
     if (faces === null) {
@@ -1054,7 +1057,10 @@ function CollectionPeople({
           faceDir={dir}
           peopleDir={dir}
           margin={1.6}
+          albumId={albumId}
+          eventId={eventId}
           onOpen={onOpenPerson}
+          onPickerOpen={onPicker}
           onChanged={() => {
             setReload((current) => current + 1);
             refresh();

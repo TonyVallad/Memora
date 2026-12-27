@@ -869,6 +869,14 @@ export interface CollectionFaces {
   untagged: FaceView[][];
 }
 
+export type TagPickerScope = "album" | "event" | "import";
+
+export interface TagPickerPeople {
+  scope: TagPickerScope;
+  tagged: PersonSummary[];
+  matches: PersonSummary[];
+}
+
 export interface PersonSummary {
   id: string;
   displayName: string;
@@ -1253,6 +1261,9 @@ export const api = {
   dismissNearDuplicatesAmong: (pictureIds: string[]) =>
     invoke<number>("dismiss_near_duplicates_among", { pictureIds }),
   listPeople: () => invoke<WithThumbs<PersonSummary[]>>("list_people"),
+  tagPickerPeople: (faceIds: string[], albumId: string | null, eventId: string | null) =>
+    invoke<WithThumbs<TagPickerPeople>>("tag_picker_people", { faceIds, albumId, eventId }),
+  searchPeople: (query: string) => invoke<WithThumbs<PersonSummary[]>>("search_people", { query }),
   preferredTagPeople: (pictureId: string) =>
     invoke<string[]>("preferred_tag_people", { pictureId }),
   getPerson: (id: string) => invoke<Person>("get_person", { id }),

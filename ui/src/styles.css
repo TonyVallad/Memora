@@ -5471,6 +5471,24 @@ button.picker-close:hover:not(:disabled) {
   overflow: auto;
 }
 
+.tree-picker-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.tree-picker-scroll .tree-picker-grid {
+  flex: none;
+  overflow: visible;
+}
+
+.picker-group h2 {
+  margin: 0.75rem 0 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .picker-bar,
 .picker-search-row,
 .tree-picker > input {

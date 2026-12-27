@@ -4,7 +4,7 @@
 //! `PersonInImage` is written on every version. Suggestions stay in the database until
 //! someone confirms or rejects them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use image::metadata::Orientation;
@@ -25,6 +25,7 @@ use crate::time::now_unix;
 
 const MAX_NAME_LEN: usize = 80;
 const CANDIDATES: usize = 3;
+const PICKER_MATCHES: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -538,6 +539,88 @@ pub fn collection_faces(
     })
 }
 
+/// Where a tagging picker looks for people already tagged nearby.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TagPickerScope {
+    Album,
+    Event,
+    Import,
+}
+
+/// People shown when a tagging picker opens, before the rest are searched.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagPickerPeople {
+    pub scope: TagPickerScope,
+    pub tagged: Vec<PersonSummary>,
+    pub matches: Vec<PersonSummary>,
+}
+
+/// People already tagged in the album, event, or import, then up to five best matches.
+/// `album_id` or `event_id` selects that collection. Otherwise the face's picture decides.
+pub fn tag_picker_people(
+    conn: &Connection,
+    face_ids: &[Uuid],
+    album_id: Option<Uuid>,
+    event_id: Option<Uuid>,
+) -> Result<TagPickerPeople> {
+    let (scope, pictures) = tag_picker_scope(conn, face_ids, album_id, event_id)?;
+    let picture_set: HashSet<Uuid> = pictures.iter().copied().collect();
+    let tagged_ids = tagged_people_in(conn, &picture_set)?;
+    let tagged_set: HashSet<Uuid> = tagged_ids.iter().copied().collect();
+    let match_ids = picker_best_matches(conn, face_ids, &tagged_set)?;
+    tracing::debug!(
+        faces = face_ids.len(),
+        tagged = tagged_ids.len(),
+        matches = match_ids.len(),
+        ?scope,
+        "tag picker people"
+    );
+    Ok(TagPickerPeople {
+        scope,
+        tagged: summaries_in_order(conn, &tagged_ids)?,
+        matches: summaries_in_order(conn, &match_ids)?,
+    })
+}
+
+/// People whose name or nickname contains `query`. An empty query returns nobody.
+pub fn search_people(conn: &Connection, query: &str) -> Result<Vec<PersonSummary>> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(
+        "SELECT p.id, p.display_name, p.given_name, p.family_name, p.nicknames
+         FROM person p
+         ORDER BY p.display_name COLLATE NOCASE",
+    )?;
+    let rows = statement.query_map([], |row| {
+        let nicknames: String = row.get(4)?;
+        Ok((
+            uuid_cell(row, 0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, Option<String>>(2)?,
+            row.get::<_, Option<String>>(3)?,
+            parse_nicknames(&nicknames),
+        ))
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let (id, display_name, given_name, family_name, nicknames) = row?;
+        if person_name_matches(
+            &display_name,
+            given_name.as_deref(),
+            family_name.as_deref(),
+            &nicknames,
+            &needle,
+        ) {
+            ids.push(id);
+        }
+    }
+    summaries_in_order(conn, &ids)
+}
+
 /// Confirmed people on other pictures in the same album or the same import batch.
 /// Used to put those names first when tagging a face.
 pub fn preferred_tag_people(conn: &Connection, picture_id: Uuid) -> Result<Vec<Uuid>> {
@@ -577,6 +660,207 @@ pub fn preferred_tag_people(conn: &Connection, picture_id: Uuid) -> Result<Vec<U
     }
     tracing::debug!(%picture_id, count = ids.len(), "preferred tag people");
     Ok(ids)
+}
+
+fn tag_picker_scope(
+    conn: &Connection,
+    face_ids: &[Uuid],
+    album_id: Option<Uuid>,
+    event_id: Option<Uuid>,
+) -> Result<(TagPickerScope, Vec<Uuid>)> {
+    if event_id.is_some() || album_id.is_some() {
+        let scope = if event_id.is_some() {
+            TagPickerScope::Event
+        } else {
+            TagPickerScope::Album
+        };
+        return Ok((scope, collection_picture_ids(conn, event_id, album_id)?));
+    }
+    let Some(face_id) = face_ids.first() else {
+        return Ok((TagPickerScope::Import, Vec::new()));
+    };
+    let picture_id = picture_of_face(conn, *face_id)?;
+    let (album, event): (Option<String>, String) = conn.query_row(
+        "SELECT album_id, event_id FROM picture WHERE id = ?1",
+        params![picture_id.to_string()],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if let Some(album) = album {
+        let album = parse_id(album)?;
+        return Ok((
+            TagPickerScope::Album,
+            collection_picture_ids(conn, None, Some(album))?,
+        ));
+    }
+    let in_import: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM import_item WHERE picture_id = ?1)",
+        params![picture_id.to_string()],
+        |row| row.get(0),
+    )?;
+    if in_import {
+        let pictures = nearby_picture_ids(conn, picture_id)?;
+        return Ok((TagPickerScope::Import, pictures.into_iter().collect()));
+    }
+    let event = parse_id(event)?;
+    Ok((
+        TagPickerScope::Event,
+        collection_picture_ids(conn, Some(event), None)?,
+    ))
+}
+
+fn tagged_people_in(conn: &Connection, pictures: &HashSet<Uuid>) -> Result<Vec<Uuid>> {
+    if pictures.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare(
+        "SELECT f.person_id, f.picture_id, p.display_name
+         FROM face f
+         JOIN person p ON p.id = f.person_id
+         WHERE f.status = 'confirmed' AND f.person_id IS NOT NULL",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut seen: HashMap<Uuid, HashSet<Uuid>> = HashMap::new();
+    let mut names: HashMap<Uuid, String> = HashMap::new();
+    for row in rows {
+        let (person, picture, name) = row?;
+        let person = parse_id(person)?;
+        let picture = parse_id(picture)?;
+        if !pictures.contains(&picture) {
+            continue;
+        }
+        seen.entry(person).or_default().insert(picture);
+        names.entry(person).or_insert(name);
+    }
+    let mut ranked: Vec<(Uuid, usize, String)> = seen
+        .into_iter()
+        .map(|(id, pictures)| {
+            let name = names.remove(&id).unwrap_or_default();
+            (id, pictures.len(), name)
+        })
+        .collect();
+    ranked.sort_by(|left, right| {
+        right
+            .1
+            .cmp(&left.1)
+            .then_with(|| left.2.to_lowercase().cmp(&right.2.to_lowercase()))
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    Ok(ranked.into_iter().map(|(id, _, _)| id).collect())
+}
+
+fn picker_best_matches(
+    conn: &Connection,
+    face_ids: &[Uuid],
+    tagged: &HashSet<Uuid>,
+) -> Result<Vec<Uuid>> {
+    if face_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let known = confirmed_embeddings(conn)?;
+    let rejected = rejection_embeddings(conn)?;
+    let mut best: HashMap<Uuid, f32> = HashMap::new();
+    for face_id in face_ids {
+        let picture_id = picture_of_face(conn, *face_id)?;
+        let taken = confirmed_person_ids_on_picture(conn, picture_id)?;
+        for (person, score) in face_match_scores(conn, *face_id, picture_id, &known, &rejected)? {
+            if tagged.contains(&person) || taken.contains(&person) {
+                continue;
+            }
+            best.entry(person)
+                .and_modify(|current| *current = current.max(score))
+                .or_insert(score);
+        }
+    }
+    let mut ranked: Vec<(Uuid, f32)> = best.into_iter().collect();
+    ranked.sort_by(|left, right| {
+        right
+            .1
+            .partial_cmp(&left.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    ranked.truncate(PICKER_MATCHES);
+    Ok(ranked.into_iter().map(|(id, _)| id).collect())
+}
+
+fn face_match_scores(
+    conn: &Connection,
+    face_id: Uuid,
+    picture_id: Uuid,
+    known: &[(Uuid, Vec<f32>)],
+    rejected: &[(Uuid, Vec<f32>)],
+) -> Result<Vec<(Uuid, f32)>> {
+    let embedding: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT embedding FROM face WHERE id = ?1",
+            params![face_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(bytes) = embedding
+        && let Some(values) = unpack_embedding(&bytes)
+    {
+        let available = known_excluding_picture(conn, known, picture_id)?;
+        let ranked = group::rank(&values, &available, rejected, available.len());
+        return Ok(ranked
+            .into_iter()
+            .map(|item| (item.person_id, item.score))
+            .collect());
+    }
+    let mut statement = conn.prepare(
+        "SELECT person_id, score FROM face_candidate WHERE face_id = ?1 ORDER BY score DESC",
+    )?;
+    let rows = statement.query_map(params![face_id.to_string()], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, f32>(1)?))
+    })?;
+    let mut scores = Vec::new();
+    for row in rows {
+        let (person, score) = row?;
+        scores.push((parse_id(person)?, score));
+    }
+    Ok(scores)
+}
+
+fn summaries_in_order(conn: &Connection, ids: &[Uuid]) -> Result<Vec<PersonSummary>> {
+    let mut people = Vec::with_capacity(ids.len());
+    for id in ids {
+        if let Some(summary) = load_summary(conn, *id)? {
+            people.push(summary);
+        }
+    }
+    Ok(people)
+}
+
+fn person_name_matches(
+    display_name: &str,
+    given_name: Option<&str>,
+    family_name: Option<&str>,
+    nicknames: &[String],
+    needle: &str,
+) -> bool {
+    let joined = [given_name.unwrap_or(""), family_name.unwrap_or("")]
+        .into_iter()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let fields = [
+        display_name,
+        joined.as_str(),
+        given_name.unwrap_or(""),
+        family_name.unwrap_or(""),
+    ];
+    fields
+        .into_iter()
+        .chain(nicknames.iter().map(String::as_str))
+        .any(|field| field.trim().to_lowercase().contains(needle))
 }
 
 pub fn faces_for_picture(conn: &Connection, picture_id: Uuid) -> Result<Vec<FaceView>> {
@@ -639,9 +923,11 @@ pub fn confirm_face(
     face_id: Uuid,
     person_id: Uuid,
 ) -> Result<FaceView> {
-    confirm_faces(root, conn, &[face_id], person_id)?;
-    tracing::info!(%face_id, %person_id, "face confirmed");
-    face_view(conn, face_id)
+    crate::db::retry_busy(|| {
+        confirm_faces(root, conn, &[face_id], person_id)?;
+        tracing::info!(%face_id, %person_id, "face confirmed");
+        face_view(conn, face_id)
+    })
 }
 
 /// Confirms several faces as the same person. Unselected faces of that person
@@ -653,70 +939,74 @@ pub fn confirm_faces(
     face_ids: &[Uuid],
     person_id: Uuid,
 ) -> Result<()> {
-    if face_ids.is_empty() {
-        return Ok(());
-    }
-    if !person_exists(conn, person_id)? {
-        return Err(CoreError::PersonNotFound(person_id));
-    }
-    let mut pictures: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
-    for face_id in face_ids {
-        let picture = picture_of_face(conn, *face_id)?;
-        conn.execute(
-            "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
-            params![face_id.to_string(), person_id.to_string()],
-        )?;
-        if let Some((_, kept)) = pictures.iter_mut().find(|(id, _)| *id == picture) {
-            kept.push(*face_id);
-        } else {
-            pictures.push((picture, vec![*face_id]));
+    crate::db::retry_busy(|| {
+        if face_ids.is_empty() {
+            return Ok(());
         }
-    }
-    for (picture, kept) in &pictures {
-        clear_person_suggestions_on_picture(conn, *picture, person_id, kept)?;
-    }
-    let picture_ids: Vec<Uuid> = pictures.iter().map(|(id, _)| *id).collect();
-    progress::each(&picture_ids, |picture| {
-        write_picture_people(root, conn, *picture)
-    })?;
-    ensure_profile_face(conn, person_id, face_ids[0])?;
-    tracing::info!(%person_id, faces = face_ids.len(), "faces confirmed together");
-    crate::album_people::refresh(conn)?;
-    Ok(())
+        if !person_exists(conn, person_id)? {
+            return Err(CoreError::PersonNotFound(person_id));
+        }
+        let mut pictures: Vec<(Uuid, Vec<Uuid>)> = Vec::new();
+        for face_id in face_ids {
+            let picture = picture_of_face(conn, *face_id)?;
+            conn.execute(
+                "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
+                params![face_id.to_string(), person_id.to_string()],
+            )?;
+            if let Some((_, kept)) = pictures.iter_mut().find(|(id, _)| *id == picture) {
+                kept.push(*face_id);
+            } else {
+                pictures.push((picture, vec![*face_id]));
+            }
+        }
+        for (picture, kept) in &pictures {
+            clear_person_suggestions_on_picture(conn, *picture, person_id, kept)?;
+        }
+        let picture_ids: Vec<Uuid> = pictures.iter().map(|(id, _)| *id).collect();
+        progress::each(&picture_ids, |picture| {
+            write_picture_people(root, conn, *picture)
+        })?;
+        ensure_profile_face(conn, person_id, face_ids[0])?;
+        tracing::info!(%person_id, faces = face_ids.len(), "faces confirmed together");
+        crate::album_people::refresh(conn)?;
+        Ok(())
+    })
 }
 
 pub fn reject_suggestion(conn: &Connection, face_id: Uuid) -> Result<FaceView> {
-    let (picture, person, embedding) = conn
-        .query_row(
-            "SELECT picture_id, person_id, embedding FROM face WHERE id = ?1",
+    crate::db::retry_busy(|| {
+        let (picture, person, embedding) = conn
+            .query_row(
+                "SELECT picture_id, person_id, embedding FROM face WHERE id = ?1",
+                params![face_id.to_string()],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<Vec<u8>>>(2)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or(CoreError::FaceNotFound(face_id))?;
+        if let (Some(person), Some(embedding)) = (person, embedding) {
+            conn.execute(
+                "INSERT INTO suggestion_rejection (id, person_id, embedding) VALUES (?1, ?2, ?3)",
+                params![Uuid::new_v4().to_string(), person, embedding],
+            )?;
+            conn.execute(
+                "DELETE FROM face_candidate WHERE face_id = ?1 AND person_id = ?2",
+                params![face_id.to_string(), person],
+            )?;
+        }
+        conn.execute(
+            "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
             params![face_id.to_string()],
-            |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                    row.get::<_, Option<Vec<u8>>>(2)?,
-                ))
-            },
-        )
-        .optional()?
-        .ok_or(CoreError::FaceNotFound(face_id))?;
-    if let (Some(person), Some(embedding)) = (person, embedding) {
-        conn.execute(
-            "INSERT INTO suggestion_rejection (id, person_id, embedding) VALUES (?1, ?2, ?3)",
-            params![Uuid::new_v4().to_string(), person, embedding],
         )?;
-        conn.execute(
-            "DELETE FROM face_candidate WHERE face_id = ?1 AND person_id = ?2",
-            params![face_id.to_string(), person],
-        )?;
-    }
-    conn.execute(
-        "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
-        params![face_id.to_string()],
-    )?;
-    tracing::info!(%face_id, picture = %picture, "face suggestion rejected");
-    crate::album_people::refresh(conn)?;
-    face_view(conn, face_id)
+        tracing::info!(%face_id, picture = %picture, "face suggestion rejected");
+        crate::album_people::refresh(conn)?;
+        face_view(conn, face_id)
+    })
 }
 
 /// Rejects several suggestions. Each face is remembered as not that person.
@@ -731,16 +1021,18 @@ pub fn reject_faces(conn: &Connection, face_ids: &[Uuid]) -> Result<()> {
 /// Remembers that these faces are not `person_id`, including unknown faces that only
 /// had that person as a below-threshold candidate.
 pub fn reject_faces_as(conn: &Connection, face_ids: &[Uuid], person_id: Uuid) -> Result<()> {
-    for face_id in face_ids {
-        reject_face_as(conn, *face_id, person_id)?;
-    }
-    tracing::info!(
-        faces = face_ids.len(),
-        %person_id,
-        "face candidates rejected together"
-    );
-    crate::album_people::refresh(conn)?;
-    Ok(())
+    crate::db::retry_busy(|| {
+        for face_id in face_ids {
+            reject_face_as(conn, *face_id, person_id)?;
+        }
+        tracing::info!(
+            faces = face_ids.len(),
+            %person_id,
+            "face candidates rejected together"
+        );
+        crate::album_people::refresh(conn)?;
+        Ok(())
+    })
 }
 
 fn reject_face_as(conn: &Connection, face_id: Uuid, person_id: Uuid) -> Result<()> {
@@ -779,29 +1071,33 @@ fn reject_face_as(conn: &Connection, face_id: Uuid, person_id: Uuid) -> Result<(
 }
 
 pub fn clear_face(root: &Path, conn: &Connection, face_id: Uuid) -> Result<FaceView> {
-    let picture = picture_of_face(conn, face_id)?;
-    conn.execute(
-        "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
-        params![face_id.to_string()],
-    )?;
-    write_picture_people(root, conn, picture)?;
-    crate::album_people::refresh(conn)?;
-    face_view(conn, face_id)
+    crate::db::retry_busy(|| {
+        let picture = picture_of_face(conn, face_id)?;
+        conn.execute(
+            "UPDATE face SET person_id = NULL, status = 'unknown', confidence = NULL WHERE id = ?1",
+            params![face_id.to_string()],
+        )?;
+        write_picture_people(root, conn, picture)?;
+        crate::album_people::refresh(conn)?;
+        face_view(conn, face_id)
+    })
 }
 
 pub fn remove_face(root: &Path, conn: &Connection, face_id: Uuid) -> Result<()> {
-    let picture = picture_of_face(conn, face_id)?;
-    let removed = conn.execute(
-        "DELETE FROM face WHERE id = ?1",
-        params![face_id.to_string()],
-    )?;
-    if removed == 0 {
-        return Err(CoreError::FaceNotFound(face_id));
-    }
-    write_picture_people(root, conn, picture)?;
-    crate::album_people::refresh(conn)?;
-    tracing::info!(%face_id, "face removed");
-    Ok(())
+    crate::db::retry_busy(|| {
+        let picture = picture_of_face(conn, face_id)?;
+        let removed = conn.execute(
+            "DELETE FROM face WHERE id = ?1",
+            params![face_id.to_string()],
+        )?;
+        if removed == 0 {
+            return Err(CoreError::FaceNotFound(face_id));
+        }
+        write_picture_people(root, conn, picture)?;
+        crate::album_people::refresh(conn)?;
+        tracing::info!(%face_id, "face removed");
+        Ok(())
+    })
 }
 
 pub fn add_manual_face(
@@ -974,10 +1270,7 @@ fn ensure_face_candidates(conn: &Connection, face: &mut FaceView) -> Result<()> 
     let rejected = rejection_embeddings(conn)?;
     let ranked = group::rank(&values, &available, &rejected, CANDIDATES);
     for item in &ranked {
-        conn.execute(
-            "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
-            params![face.id.to_string(), item.person_id.to_string(), item.score],
-        )?;
+        upsert_candidate(conn, face.id, item.person_id, item.score)?;
     }
     face.candidates = candidates(conn, face.id)?;
     if face.confidence.is_none() {
@@ -992,29 +1285,31 @@ pub fn name_faces(
     face_ids: &[Uuid],
     person_id: Uuid,
 ) -> Result<()> {
-    if !person_exists(conn, person_id)? {
-        return Err(CoreError::PersonNotFound(person_id));
-    }
-    let mut pictures = Vec::new();
-    for face_id in face_ids {
-        let picture = picture_of_face(conn, *face_id)?;
-        conn.execute(
-            "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
-            params![face_id.to_string(), person_id.to_string()],
-        )?;
-        if !pictures.contains(&picture) {
-            pictures.push(picture);
+    crate::db::retry_busy(|| {
+        if !person_exists(conn, person_id)? {
+            return Err(CoreError::PersonNotFound(person_id));
         }
-    }
-    progress::each(&pictures, |picture| {
-        write_picture_people(root, conn, *picture)
-    })?;
-    if let Some(face_id) = face_ids.first() {
-        ensure_profile_face(conn, person_id, *face_id)?;
-    }
-    tracing::info!(%person_id, faces = face_ids.len(), "faces named together");
-    crate::album_people::refresh(conn)?;
-    Ok(())
+        let mut pictures = Vec::new();
+        for face_id in face_ids {
+            let picture = picture_of_face(conn, *face_id)?;
+            conn.execute(
+                "UPDATE face SET person_id = ?2, status = 'confirmed' WHERE id = ?1",
+                params![face_id.to_string(), person_id.to_string()],
+            )?;
+            if !pictures.contains(&picture) {
+                pictures.push(picture);
+            }
+        }
+        progress::each(&pictures, |picture| {
+            write_picture_people(root, conn, *picture)
+        })?;
+        if let Some(face_id) = face_ids.first() {
+            ensure_profile_face(conn, person_id, *face_id)?;
+        }
+        tracing::info!(%person_id, faces = face_ids.len(), "faces named together");
+        crate::album_people::refresh(conn)?;
+        Ok(())
+    })
 }
 
 /// Uses this face as the profile picture when the person does not have one yet.
@@ -1054,7 +1349,7 @@ pub fn match_known_faces_near(
     picture_id: Uuid,
     report: impl FnMut(u32, u32),
 ) -> Result<u32> {
-    let scope = nearby_picture_ids(conn, picture_id)?;
+    let scope = crate::db::retry_busy(|| nearby_picture_ids(conn, picture_id))?;
     tracing::debug!(
         %picture_id,
         pictures = scope.len(),
@@ -1068,10 +1363,10 @@ fn match_known_faces_scoped(
     picture_ids: Option<&std::collections::HashSet<Uuid>>,
     mut report: impl FnMut(u32, u32),
 ) -> Result<u32> {
-    let threshold = settings::face_match_threshold(conn)?;
-    let known = confirmed_embeddings(conn)?;
-    let rejected = rejection_embeddings(conn)?;
-    let unknown = unknown_faces_for_match(conn, picture_ids)?;
+    let threshold = crate::db::retry_busy(|| settings::face_match_threshold(conn))?;
+    let known = crate::db::retry_busy(|| confirmed_embeddings(conn))?;
+    let rejected = crate::db::retry_busy(|| rejection_embeddings(conn))?;
+    let unknown = crate::db::retry_busy(|| unknown_faces_for_match(conn, picture_ids))?;
     let total = u32::try_from(unknown.len()).unwrap_or(u32::MAX);
     let people = known
         .iter()
@@ -1089,36 +1384,40 @@ fn match_known_faces_scoped(
     report(0, total);
     let mut suggested = 0u32;
     for (index, (face_id, picture_id, embedding)) in unknown.into_iter().enumerate() {
-        let available = known_excluding_picture(conn, &known, picture_id)?;
-        let ranked = group::rank(&embedding, &available, &rejected, CANDIDATES);
-        conn.execute(
-            "DELETE FROM face_candidate WHERE face_id = ?1",
-            params![face_id.to_string()],
-        )?;
-        for item in &ranked {
-            conn.execute(
-                "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
-                params![face_id.to_string(), item.person_id.to_string(), item.score],
+        let became_suggestion = crate::db::retry_busy(|| {
+            let available = known_excluding_picture(conn, &known, picture_id)?;
+            let ranked = group::rank(&embedding, &available, &rejected, CANDIDATES);
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM face_candidate WHERE face_id = ?1",
+                params![face_id.to_string()],
             )?;
-        }
-        if let Some(best) = ranked
-            .first()
-            .filter(|item| item.score >= threshold)
-            .cloned()
-        {
-            let changed = conn.execute(
-                "UPDATE face SET person_id = ?2, status = 'suggested', confidence = ?3
-                 WHERE id = ?1 AND status = 'unknown'",
-                params![face_id.to_string(), best.person_id.to_string(), best.score],
-            )?;
-            if changed == 1 {
-                suggested += 1;
+            for item in &ranked {
+                upsert_candidate(&tx, face_id, item.person_id, item.score)?;
             }
-        } else if let Some(best) = ranked.first() {
-            conn.execute(
-                "UPDATE face SET confidence = ?2 WHERE id = ?1 AND status = 'unknown'",
-                params![face_id.to_string(), best.score],
-            )?;
+            let mut became = false;
+            if let Some(best) = ranked
+                .first()
+                .filter(|item| item.score >= threshold)
+                .cloned()
+            {
+                let changed = tx.execute(
+                    "UPDATE face SET person_id = ?2, status = 'suggested', confidence = ?3
+                     WHERE id = ?1 AND status = 'unknown'",
+                    params![face_id.to_string(), best.person_id.to_string(), best.score],
+                )?;
+                became = changed == 1;
+            } else if let Some(best) = ranked.first() {
+                tx.execute(
+                    "UPDATE face SET confidence = ?2 WHERE id = ?1 AND status = 'unknown'",
+                    params![face_id.to_string(), best.score],
+                )?;
+            }
+            tx.commit()?;
+            Ok(became)
+        })?;
+        if became_suggestion {
+            suggested += 1;
         }
         report(u32::try_from(index + 1).unwrap_or(total), total);
     }
@@ -1256,11 +1555,17 @@ pub(crate) fn store_detected(conn: &Connection, face: StoredFace<'_>) -> Result<
         ],
     )?;
     for item in &ranked {
-        conn.execute(
-            "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)",
-            params![face.id.to_string(), item.person_id.to_string(), item.score],
-        )?;
+        upsert_candidate(conn, face.id, item.person_id, item.score)?;
     }
+    Ok(())
+}
+
+fn upsert_candidate(conn: &Connection, face_id: Uuid, person_id: Uuid, score: f32) -> Result<()> {
+    conn.execute(
+        "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, ?3)
+         ON CONFLICT(face_id, person_id) DO UPDATE SET score = excluded.score",
+        params![face_id.to_string(), person_id.to_string(), score],
+    )?;
     Ok(())
 }
 
@@ -2822,5 +3127,175 @@ mod tests {
             Some(crate::dates::PictureAge::Years { years: 9 })
         );
         assert_eq!(faces[0].person_name.as_deref(), Some("Alice"));
+    }
+
+    fn insert_picture(conn: &Connection, picture: Uuid, event: Uuid, album: Option<Uuid>) {
+        conn.execute(
+            "INSERT INTO picture (id, event_id, album_id, imported_at) VALUES (?1, ?2, ?3, 0)",
+            params![
+                picture.to_string(),
+                event.to_string(),
+                album.map(|id| id.to_string())
+            ],
+        )
+        .unwrap();
+        if let Some(album) = album {
+            conn.execute(
+                "INSERT INTO album_picture (album_id, picture_id) VALUES (?1, ?2)",
+                params![album.to_string(), picture.to_string()],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn tag_picker_lists_album_people_by_tag_count_then_five_matches() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        let album = id(2);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO album (id, name, created_at) VALUES (?1, 'Trip', 0)",
+            params![album.to_string()],
+        )
+        .unwrap();
+        let pictures = [id(10), id(11), id(12), id(13)];
+        insert_picture(&conn, pictures[0], event, Some(album));
+        insert_picture(&conn, pictures[1], event, Some(album));
+        insert_picture(&conn, pictures[2], event, Some(album));
+        insert_picture(&conn, pictures[3], event, None);
+
+        let alice = id(20);
+        let bob = id(21);
+        insert_person(&conn, alice, "Alice");
+        insert_person(&conn, bob, "Bob");
+        insert_embedded_face(
+            &conn,
+            id(30),
+            pictures[0],
+            Some(alice),
+            "confirmed",
+            &embedding(1.0, 0.0),
+        );
+        insert_embedded_face(
+            &conn,
+            id(31),
+            pictures[1],
+            Some(alice),
+            "confirmed",
+            &embedding(1.0, 0.0),
+        );
+        insert_embedded_face(
+            &conn,
+            id(32),
+            pictures[2],
+            Some(bob),
+            "confirmed",
+            &embedding(0.2, 1.0),
+        );
+
+        let outsiders = [
+            (id(40), "Cara", 0.99),
+            (id(41), "Dan", 0.90),
+            (id(42), "Eve", 0.80),
+            (id(43), "Fay", 0.70),
+            (id(44), "Gus", 0.60),
+            (id(45), "Hal", 0.10),
+        ];
+        for (index, (person, name, score)) in outsiders.iter().enumerate() {
+            insert_person(&conn, *person, name);
+            insert_embedded_face(
+                &conn,
+                id(50 + index as u128),
+                pictures[3],
+                Some(*person),
+                "confirmed",
+                &embedding(*score, (1.0 - score * score).sqrt()),
+            );
+        }
+        let unknown = id(60);
+        insert_embedded_face(
+            &conn,
+            unknown,
+            pictures[2],
+            None,
+            "unknown",
+            &embedding(1.0, 0.0),
+        );
+
+        let listed = tag_picker_people(&conn, &[unknown], Some(album), None).unwrap();
+        assert_eq!(listed.scope, TagPickerScope::Album);
+        assert_eq!(
+            listed
+                .tagged
+                .iter()
+                .map(|person| person.id)
+                .collect::<Vec<_>>(),
+            vec![alice, bob]
+        );
+        assert_eq!(listed.matches.len(), 5);
+        assert_eq!(
+            listed
+                .matches
+                .iter()
+                .map(|person| person.id)
+                .collect::<Vec<_>>(),
+            outsiders[..5]
+                .iter()
+                .map(|(person, _, _)| *person)
+                .collect::<Vec<_>>()
+        );
+        assert!(!listed.matches.iter().any(|person| person.id == alice));
+        assert!(!listed.matches.iter().any(|person| person.id == id(45)));
+
+        let found = search_people(&conn, "ali").unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].id, alice);
+        assert!(search_people(&conn, "   ").unwrap().is_empty());
+    }
+
+    #[test]
+    fn tag_picker_uses_the_event_when_the_picture_has_no_album() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let first = id(10);
+        let second = id(11);
+        insert_picture(&conn, first, event, None);
+        insert_picture(&conn, second, event, None);
+        let alice = id(20);
+        insert_person(&conn, alice, "Alice");
+        insert_face(&conn, id(30), first, alice, "confirmed");
+        let unknown = id(31);
+        conn.execute(
+            "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash,
+             file_hash, file_size, created_at) VALUES (?1, ?2, 'u', 'original', 1, 'jpeg', 'h', 'f', 1, 0)",
+            params![id(70).to_string(), second.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO face (id, picture_id, version_id, x, y, width, height, status, source, created_at)
+             VALUES (?1, ?2, ?3, 0.1, 0.1, 0.2, 0.2, 'unknown', 'detected', 0)",
+            params![unknown.to_string(), second.to_string(), id(70).to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO face_candidate (face_id, person_id, score) VALUES (?1, ?2, 0.2)",
+            params![unknown.to_string(), alice.to_string()],
+        )
+        .unwrap();
+
+        let listed = tag_picker_people(&conn, &[unknown], None, None).unwrap();
+        assert_eq!(listed.scope, TagPickerScope::Event);
+        assert_eq!(listed.tagged[0].id, alice);
+        assert!(listed.matches.is_empty());
     }
 }

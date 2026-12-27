@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { api, type FaceView, type PersonSummary } from "../api";
 import { useT } from "../i18n";
@@ -26,11 +26,14 @@ export function FaceActionRow({
   selected = true,
   batchDecide = false,
   rematch = true,
+  albumId = null,
+  eventId = null,
   onToggleSelected,
   onOpen,
   onChanged,
   onNamed,
   onHighlightFace,
+  onPickerOpen,
 }: {
   face: FaceView;
   people: PersonSummary[];
@@ -48,36 +51,22 @@ export function FaceActionRow({
   batchDecide?: boolean;
   /** When false, tagging does not start a known-face match; the parent decides when to match. */
   rematch?: boolean;
+  albumId?: string | null;
+  eventId?: string | null;
   onToggleSelected?: () => void;
   onOpen: (id: string) => void;
   onChanged: () => void;
   /** Called after this face is named. Import Faces uses it to count untagged tags. */
   onNamed?: () => void;
   onHighlightFace?: (id: string | null) => void;
+  onPickerOpen?: (open: boolean) => void;
 }) {
   const t = useT();
   const { refresh, faces: faceJobs } = useImport();
   const { run, busy } = useAction();
   const [tagging, setTagging] = useState(false);
-  const [preferIds, setPreferIds] = useState<string[]>([]);
   const [hiddenId, setHiddenId] = useState<string | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
-
-  useEffect(() => {
-    if (!tagging) return;
-    let cancelled = false;
-    void api
-      .preferredTagPeople(face.pictureId)
-      .then((ids) => {
-        if (!cancelled) setPreferIds(ids);
-      })
-      .catch(() => {
-        if (!cancelled) setPreferIds([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tagging, face.pictureId]);
   const stored = offeredPerson(face);
   const offered = stored && stored.id !== hiddenId ? stored : null;
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
@@ -223,7 +212,10 @@ export function FaceActionRow({
         <PersonPicker
           people={people}
           thumbnailsDir={peopleDir}
-          preferIds={preferIds}
+          tagFaceIds={[face.id]}
+          albumId={albumId}
+          eventId={eventId}
+          onOpenChange={onPickerOpen}
           onClose={() => setTagging(false)}
           onPick={(id) =>
             void run(async () => {

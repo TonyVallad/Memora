@@ -9,6 +9,7 @@ mod gallery;
 mod genealogy;
 mod import_job;
 mod intake;
+mod logging;
 mod map;
 mod organize;
 mod people;
@@ -16,7 +17,6 @@ mod rescan_job;
 mod state;
 
 use tauri::Manager;
-use tracing::Level;
 
 use crate::face_job::FaceJobs;
 use crate::file_job::FileJobs;
@@ -27,12 +27,11 @@ use crate::state::AppState;
 const CONFIG_FILE: &str = "config.json";
 
 pub fn run() {
-    init_tracing();
-    tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Memora");
-
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            logging::init(app.path().app_log_dir().ok().as_deref());
+            tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Memora");
             let config_path = app.path().app_config_dir()?.join(CONFIG_FILE);
             tracing::debug!(path = %config_path.display(), "app config location");
             app.manage(AppState::load(config_path));
@@ -146,6 +145,8 @@ pub fn run() {
             face_job::get_face_scan_progress,
             file_job::get_file_write_progress,
             people::list_people,
+            people::tag_picker_people,
+            people::search_people,
             people::preferred_tag_people,
             people::get_person,
             people::save_person,
@@ -236,13 +237,4 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Memora");
-}
-
-fn init_tracing() {
-    let level = if cfg!(debug_assertions) {
-        Level::DEBUG
-    } else {
-        Level::INFO
-    };
-    tracing_subscriber::fmt().with_max_level(level).init();
 }

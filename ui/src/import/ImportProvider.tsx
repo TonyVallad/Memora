@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -258,15 +259,26 @@ function useRescan(onFinished: () => void): RescanState {
 function useFaceScan(onFinished: () => void): FaceScanState {
   const [progress, setProgress] = useState<FaceScanProgress | null>(null);
   const [error, setError] = useState<CommandError | null>(null);
+  const jobKind = useRef<FaceScanProgress["kind"] | null>(null);
+  const libraryScan = useRef(false);
+  const scanAgain = useRef(false);
   useEffect(() => {
     void api.getFaceScanProgress().then((current) => {
-      if (current) setProgress(current);
+      if (current) {
+        jobKind.current = current.kind;
+        setProgress(current);
+      }
     });
   }, []);
 
-  const handleProgress = useCallback((next: FaceScanProgress) => setProgress(next), []);
+  const handleProgress = useCallback((next: FaceScanProgress) => {
+    jobKind.current = next.kind;
+    setProgress(next);
+  }, []);
   const beginMatch = useCallback(
     async (pictureId?: string | null): Promise<"started" | "busy" | "failed"> => {
+      libraryScan.current = false;
+      jobKind.current = "match";
       setError(null);
       setProgress((current) => current ?? { kind: "match", total: 0, processed: 0 });
       try {
@@ -283,18 +295,10 @@ function useFaceScan(onFinished: () => void): FaceScanState {
     [],
   );
 
-  const handleFinished = useCallback(
-    (result: FaceScanFinished) => {
-      setProgress(null);
-      onFinished();
-      if ("Err" in result) setError(result.Err);
-    },
-    [onFinished],
-  );
-  useTauriEvent(FACE_SCAN_PROGRESS_EVENT, handleProgress);
-  useTauriEvent(FACE_SCAN_FINISHED_EVENT, handleFinished);
-
-  const start = useCallback(async () => {
+  const beginScan = useCallback(async (again: boolean) => {
+    if (!again) scanAgain.current = false;
+    libraryScan.current = true;
+    jobKind.current = "scan";
     setError(null);
     setProgress((current) => current ?? { kind: "scan", total: 0, processed: 0 });
     try {
@@ -306,8 +310,35 @@ function useFaceScan(onFinished: () => void): FaceScanState {
     }
   }, []);
 
+  const start = useCallback(async () => {
+    await beginScan(false);
+  }, [beginScan]);
+
+  const handleFinished = useCallback(
+    (result: FaceScanFinished) => {
+      const finishedScan = jobKind.current === "scan" && libraryScan.current;
+      jobKind.current = null;
+      setProgress(null);
+      onFinished();
+      if ("Err" in result) {
+        setError(result.Err);
+        return;
+      }
+      if (!finishedScan || scanAgain.current) return;
+      scanAgain.current = true;
+      void api.unscannedFaces().then((count) => {
+        if (count > 0) void beginScan(true);
+      });
+    },
+    [beginScan, onFinished],
+  );
+  useTauriEvent(FACE_SCAN_PROGRESS_EVENT, handleProgress);
+  useTauriEvent(FACE_SCAN_FINISHED_EVENT, handleFinished);
+
   const startCollectionRescan = useCallback(
     async (albumId: string | null, eventId: string | null) => {
+      libraryScan.current = false;
+      jobKind.current = "scan";
       setError(null);
       setProgress((current) => current ?? { kind: "scan", total: 0, processed: 0 });
       try {

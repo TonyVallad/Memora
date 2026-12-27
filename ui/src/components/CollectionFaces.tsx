@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { api, type FaceView, type PersonSummary } from "../api";
 import { useT } from "../i18n";
@@ -19,8 +19,11 @@ export function CollectionFaces({
   faceDir,
   peopleDir,
   margin,
+  albumId = null,
+  eventId = null,
   onOpen,
   onChanged,
+  onPickerOpen,
 }: {
   suggested: FaceView[];
   untagged: FaceView[][];
@@ -28,8 +31,11 @@ export function CollectionFaces({
   faceDir: string;
   peopleDir: string;
   margin: number;
+  albumId?: string | null;
+  eventId?: string | null;
   onOpen: (id: string) => void;
   onChanged: () => void;
+  onPickerOpen?: (open: boolean) => void;
 }) {
   const t = useT();
   const { faces: faceSize } = usePreviewSizes();
@@ -145,6 +151,9 @@ export function CollectionFaces({
                           onOpen={onOpen}
                           onChanged={onChanged}
                           rematch={false}
+                          albumId={albumId}
+                          eventId={eventId}
+                          onPickerOpen={onPickerOpen}
                         />
                       ))}
                     </div>
@@ -178,6 +187,9 @@ export function CollectionFaces({
                   onToggle={toggle}
                   onOpen={onOpen}
                   onChanged={onChanged}
+                  onPickerOpen={onPickerOpen}
+                  albumId={albumId}
+                  eventId={eventId}
                   run={run}
                 />
               ))}
@@ -200,6 +212,9 @@ function UntaggedGroup({
   onToggle,
   onOpen,
   onChanged,
+  onPickerOpen,
+  albumId,
+  eventId,
   run,
 }: {
   faces: FaceView[];
@@ -212,32 +227,17 @@ function UntaggedGroup({
   onToggle: (id: string) => void;
   onOpen: (id: string) => void;
   onChanged: () => void;
+  onPickerOpen?: (open: boolean) => void;
+  albumId: string | null;
+  eventId: string | null;
   run: (action: () => Promise<void>) => Promise<void>;
 }) {
   const t = useT();
   const [tagging, setTagging] = useState(false);
-  const [preferIds, setPreferIds] = useState<string[]>([]);
   const selected = faces.filter((face) => !skipped.has(face.id));
   const selectable = faces.length > 1;
-  const preferPicture = selected[0]?.pictureId;
   const offered = groupBestMatch(faces);
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
-
-  useEffect(() => {
-    if (!tagging || !preferPicture) return;
-    let cancelled = false;
-    void api
-      .preferredTagPeople(preferPicture)
-      .then((ids) => {
-        if (!cancelled) setPreferIds(ids);
-      })
-      .catch(() => {
-        if (!cancelled) setPreferIds([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tagging, preferPicture]);
 
   return (
     <section className="import-face-group">
@@ -322,6 +322,9 @@ function UntaggedGroup({
             onOpen={onOpen}
             onChanged={onChanged}
             rematch={false}
+            albumId={albumId}
+            eventId={eventId}
+            onPickerOpen={onPickerOpen}
           />
         ))}
       </div>
@@ -329,7 +332,10 @@ function UntaggedGroup({
         <PersonPicker
           people={people}
           thumbnailsDir={peopleDir}
-          preferIds={preferIds}
+          tagFaceIds={selected.map((face) => face.id)}
+          albumId={albumId}
+          eventId={eventId}
+          onOpenChange={onPickerOpen}
           onClose={() => setTagging(false)}
           onPick={(id) =>
             void run(async () => {

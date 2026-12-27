@@ -38,6 +38,7 @@ import {
   usePreviewSizes,
 } from "../previewSize";
 import { findNamedPerson, joinedName, personLabel } from "../personLabel";
+import { usePickerHold } from "../pickerHold";
 import { useAction } from "../useAction";
 import { ConfirmDialog, UnsavedDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
@@ -656,12 +657,14 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
   const [faces, setFaces] = useState<FaceView[] | null>(null);
   const [dir, setDir] = useState("");
   const { run, error } = useAction();
+  const { holding, onPicker } = usePickerHold();
 
   useEffect(() => {
     void startMatch();
   }, [startMatch]);
 
   useEffect(() => {
+    if (holding) return;
     let current = true;
     void run(async () => {
       const view = await api.reviewFaces();
@@ -672,7 +675,7 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
     return () => {
       current = false;
     };
-  }, [run, libraryVersion]);
+  }, [run, libraryVersion, holding]);
 
   const { people, thumbnailsDir: peopleDir } = usePeople();
   const { faces: faceSize } = usePreviewSizes();
@@ -701,6 +704,7 @@ function Review({ onOpen, margin }: { onOpen: (id: string) => void; margin: numb
             margin={margin}
             onOpen={onOpen}
             onChanged={() => refresh()}
+            onPickerOpen={onPicker}
           />
         ))}
       </div>
@@ -715,8 +719,10 @@ function AloneFaces({ margin, onOpen }: { margin: number; onOpen: (id: string) =
   const [faces, setFaces] = useState<FaceView[] | null>(null);
   const [dir, setDir] = useState("");
   const { run, error } = useAction();
+  const { holding, onPicker } = usePickerHold();
 
   useEffect(() => {
+    if (holding) return;
     let current = true;
     void run(async () => {
       const view = await api.aloneFaces();
@@ -727,7 +733,7 @@ function AloneFaces({ margin, onOpen }: { margin: number; onOpen: (id: string) =
     return () => {
       current = false;
     };
-  }, [run, libraryVersion]);
+  }, [run, libraryVersion, holding]);
 
   if (error) return <ErrorText error={error} />;
   if (!faces) return <p className="muted">{t("loading")}</p>;
@@ -740,6 +746,7 @@ function AloneFaces({ margin, onOpen }: { margin: number; onOpen: (id: string) =
       margin={margin}
       onOpen={onOpen}
       onChanged={() => refresh()}
+      onPickerOpen={onPicker}
     />
   );
 }

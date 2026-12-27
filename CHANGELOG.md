@@ -6,6 +6,12 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-27
+
+- Tagging, rejecting, and removing a face stay available while a match or scan runs, and a brief database lock is retried. The tagging picker opens with people already tagged nearby, then up to five best matches, and loads the rest only when searching. An open picker stays open if the face list refreshes.
+- Import Faces waits until the face scan or match finishes before loading suggestions, and a brief database lock while loading or opening the library is retried.
+- A face scan keeps going when one picture fails, retries that picture, and leaves it for the next scan. Logs are written to a file as well as the console.
+
 ## 2026-12-26
 
 - Timeline leaves out undated pictures. Settings chooses which tab a Not on timeline album opens on, Gallery by default. When the graph has room, small dark-grey labels mark hours, and 30 or 15 minutes.

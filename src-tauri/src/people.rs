@@ -5,7 +5,7 @@ use memora_core::align;
 use memora_core::faces;
 use memora_core::people::{
     self, Attention, CollectionFaces, FaceBox, FaceView, Person, PersonDraft, PersonSummary,
-    PersonTogether,
+    PersonTogether, TagPickerPeople,
 };
 use memora_core::settings::{self, FaceSettings};
 use serde::{Deserialize, Serialize};
@@ -51,12 +51,60 @@ fn with_thumbs<T>(state: &crate::state::Inner, items: T) -> CommandResult<WithTh
 }
 
 #[tauri::command]
-pub fn list_people(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<PersonSummary>>> {
-    let inner = state.lock();
-    let library = inner.library()?;
-    memora_core::display_crops::ensure(library.root(), library.conn())?;
-    let people = people::list_people(library.conn())?;
-    with_thumbs(&inner, people)
+pub async fn list_people(
+    state: State<'_, AppState>,
+) -> CommandResult<WithThumbs<Vec<PersonSummary>>> {
+    let access = library_access(&state)?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let people = run_blocking(access, |access| {
+        memora_core::db::retry_busy(|| {
+            memora_core::display_crops::ensure(&access.root, &access.conn)?;
+            people::list_people(&access.conn)
+        })
+    })
+    .await?;
+    Ok(WithThumbs {
+        thumbnails_dir,
+        items: people,
+    })
+}
+
+#[tauri::command]
+pub async fn tag_picker_people(
+    state: State<'_, AppState>,
+    face_ids: Vec<Uuid>,
+    album_id: Option<Uuid>,
+    event_id: Option<Uuid>,
+) -> CommandResult<WithThumbs<TagPickerPeople>> {
+    let access = library_access(&state)?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let people = run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| {
+            people::tag_picker_people(&access.conn, &face_ids, album_id, event_id)
+        })
+    })
+    .await?;
+    Ok(WithThumbs {
+        thumbnails_dir,
+        items: people,
+    })
+}
+
+#[tauri::command]
+pub async fn search_people(
+    state: State<'_, AppState>,
+    query: String,
+) -> CommandResult<WithThumbs<Vec<PersonSummary>>> {
+    let access = library_access(&state)?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let people = run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| people::search_people(&access.conn, &query))
+    })
+    .await?;
+    Ok(WithThumbs {
+        thumbnails_dir,
+        items: people,
+    })
 }
 
 #[tauri::command]
@@ -174,26 +222,28 @@ pub fn untagged_faces(
 }
 
 #[tauri::command]
-pub fn collection_faces(
+pub async fn collection_faces(
     state: State<'_, AppState>,
     event_id: Option<Uuid>,
     album_id: Option<Uuid>,
 ) -> CommandResult<CollectionFaces> {
-    let inner = state.lock();
-    Ok(people::collection_faces(
-        inner.library()?.conn(),
-        event_id,
-        album_id,
-    )?)
+    let access = library_access(&state)?;
+    run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| people::collection_faces(&access.conn, event_id, album_id))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn picture_faces(state: State<'_, AppState>, picture_id: Uuid) -> CommandResult<Vec<FaceView>> {
-    let inner = state.lock();
-    Ok(people::faces_for_picture(
-        inner.library()?.conn(),
-        picture_id,
-    )?)
+pub async fn picture_faces(
+    state: State<'_, AppState>,
+    picture_id: Uuid,
+) -> CommandResult<Vec<FaceView>> {
+    let access = library_access(&state)?;
+    run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| people::faces_for_picture(&access.conn, picture_id))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -263,29 +313,34 @@ pub async fn confirm_faces(
 }
 
 #[tauri::command]
-pub fn reject_face(state: State<'_, AppState>, face_id: Uuid) -> CommandResult<FaceView> {
-    let inner = state.lock();
-    Ok(people::reject_suggestion(inner.library()?.conn(), face_id)?)
+pub async fn reject_face(state: State<'_, AppState>, face_id: Uuid) -> CommandResult<FaceView> {
+    let access = library_access(&state)?;
+    run_blocking(access, move |access| {
+        people::reject_suggestion(&access.conn, face_id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reject_faces(state: State<'_, AppState>, face_ids: Vec<Uuid>) -> CommandResult<()> {
-    let inner = state.lock();
-    Ok(people::reject_faces(inner.library()?.conn(), &face_ids)?)
+pub async fn reject_faces(state: State<'_, AppState>, face_ids: Vec<Uuid>) -> CommandResult<()> {
+    let access = library_access(&state)?;
+    run_blocking(access, move |access| {
+        people::reject_faces(&access.conn, &face_ids)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn reject_faces_as(
+pub async fn reject_faces_as(
     state: State<'_, AppState>,
     face_ids: Vec<Uuid>,
     person_id: Uuid,
 ) -> CommandResult<()> {
-    let inner = state.lock();
-    Ok(people::reject_faces_as(
-        inner.library()?.conn(),
-        &face_ids,
-        person_id,
-    )?)
+    let access = library_access(&state)?;
+    run_blocking(access, move |access| {
+        people::reject_faces_as(&access.conn, &face_ids, person_id)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -358,10 +413,17 @@ pub async fn name_faces(
 }
 
 #[tauri::command]
-pub fn review_faces(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<FaceView>>> {
-    let inner = state.lock();
-    let faces = people::review(inner.library()?.conn())?;
-    with_thumbs(&inner, faces)
+pub async fn review_faces(state: State<'_, AppState>) -> CommandResult<WithThumbs<Vec<FaceView>>> {
+    let access = library_access(&state)?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let faces = run_blocking(access, |access| {
+        memora_core::db::retry_busy(|| people::review(&access.conn))
+    })
+    .await?;
+    Ok(WithThumbs {
+        thumbnails_dir,
+        items: faces,
+    })
 }
 
 #[tauri::command]
@@ -483,6 +545,10 @@ pub fn set_face_settings(state: State<'_, AppState>, value: FaceSettings) -> Com
     settings::set_face_settings(library.conn(), value)?;
     memora_core::display_crops::ensure(library.root(), library.conn())?;
     Ok(())
+}
+
+fn library_access(state: &AppState) -> CommandResult<LibraryAccess> {
+    state.lock().library_access()
 }
 
 fn prepare(

@@ -38,6 +38,7 @@ import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { SizeSlider, faceReviewStyle, usePreviewSizes } from "../previewSize";
 import { pictureUrl, thumbnailUrl } from "../thumbnails";
+import { usePickerHold } from "../pickerHold";
 import { useAction } from "../useAction";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
@@ -137,12 +138,12 @@ export function Viewer({
   const [faces, setFaces] = useState<FaceView[]>([]);
   const [selectedFace, setSelectedFace] = useState<string | null>(null);
   const [tagFace, setTagFace] = useState<string | null>(null);
+  const { holding, onPicker } = usePickerHold();
   const [highlightedPerson, setHighlightedPerson] = useState<string | null>(null);
   const [highlightedFace, setHighlightedFace] = useState<string | null>(null);
   const [drawFace, setDrawFace] = useState(false);
   const { run: runFace, busy: faceBusy, error: faceError } = useAction();
   const { run: runRotate, busy: rotateBusy } = useAction();
-  const [prefer, setPrefer] = useState<{ pictureId: string; ids: string[] } | null>(null);
   const chooseFace = (id: string | null) => {
     setSelectedFace(id);
     if (id) setTagFace(id);
@@ -151,7 +152,6 @@ export function Viewer({
   const { run: runAlign, busy: alignBusy, error: alignError } = useAction();
   const picture = pictures[Math.min(index, Math.max(pictures.length - 1, 0))];
   const pictureId = picture?.id ?? "";
-  const preferIds = tagFace && pictureId && prefer?.pictureId === pictureId ? prefer.ids : [];
   const [zoomPicture, setZoomPicture] = useState(pictureId);
   if (pictureId && zoomPicture !== pictureId) {
     setZoomPicture(pictureId);
@@ -256,7 +256,7 @@ export function Viewer({
   }, [picture, libraryVersion]);
 
   useEffect(() => {
-    if (!pictureId) return;
+    if (!pictureId || holding || tagFace) return;
     let cancelled = false;
     api
       .pictureFaces(pictureId)
@@ -267,23 +267,7 @@ export function Viewer({
     return () => {
       cancelled = true;
     };
-  }, [pictureId, libraryVersion, faceJobs.progress?.processed]);
-
-  useEffect(() => {
-    if (!tagFace || !pictureId) return;
-    let cancelled = false;
-    void api
-      .preferredTagPeople(pictureId)
-      .then((ids) => {
-        if (!cancelled) setPrefer({ pictureId, ids });
-      })
-      .catch(() => {
-        if (!cancelled) setPrefer({ pictureId, ids: [] });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tagFace, pictureId]);
+  }, [pictureId, libraryVersion, holding, tagFace]);
 
   useEffect(() => {
     if (!details || details.versions.length < 2) return;
@@ -835,6 +819,7 @@ export function Viewer({
             onOpenPerson={onOpenPerson}
             onHighlightPerson={setHighlightedPerson}
             onHighlightFace={setHighlightedFace}
+            onPickerOpen={onPicker}
           />
         )}
         {alignOpen && (
@@ -879,7 +864,7 @@ export function Viewer({
         <PersonPicker
           people={people}
           thumbnailsDir={peopleDir || thumbnailsDir}
-          preferIds={preferIds}
+          tagFaceIds={[tagFace]}
           onClose={() => setTagFace(null)}
           onPick={(id) =>
             void runFace(async () => {
@@ -1594,6 +1579,7 @@ function PicturePeoplePanel({
   onOpenPerson,
   onHighlightPerson,
   onHighlightFace,
+  onPickerOpen,
 }: {
   pictureId: string;
   faces: FaceView[];
@@ -1605,6 +1591,7 @@ function PicturePeoplePanel({
   onOpenPerson: (id: string) => void;
   onHighlightPerson: (id: string | null) => void;
   onHighlightFace: (id: string | null) => void;
+  onPickerOpen?: (open: boolean) => void;
 }) {
   const t = useT();
   const { people } = usePeople();
@@ -1774,6 +1761,7 @@ function PicturePeoplePanel({
             onOpen={onOpenPerson}
             onChanged={onChanged}
             onHighlightFace={onHighlightFace}
+            onPickerOpen={onPickerOpen}
             preview={false}
           />
         </section>
@@ -1790,6 +1778,7 @@ export function UntaggedFaces({
   onOpen,
   onChanged,
   onHighlightFace,
+  onPickerOpen,
   preview = true,
   margin = 1.6,
 }: {
@@ -1799,6 +1788,7 @@ export function UntaggedFaces({
   onOpen: (id: string) => void;
   onChanged: () => void;
   onHighlightFace?: (id: string | null) => void;
+  onPickerOpen?: (open: boolean) => void;
   preview?: boolean;
   margin?: number;
 }) {
@@ -1819,6 +1809,7 @@ export function UntaggedFaces({
           onOpen={onOpen}
           onChanged={onChanged}
           onHighlightFace={onHighlightFace}
+          onPickerOpen={onPickerOpen}
         />
       ))}
     </div>

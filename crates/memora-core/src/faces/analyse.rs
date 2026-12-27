@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use rusqlite::Connection;
 use uuid::Uuid;
@@ -18,6 +20,8 @@ const MAX_WORKERS: usize = 4;
 
 const REGION_MATCH_IOU: f64 = 0.4;
 
+const PICTURE_RETRIES: u32 = 3;
+
 /// Detects faces, adopts file regions, and marks the version scanned.
 /// Returns whether names from the file were stored and should be written back.
 pub fn scan_version(root: &Path, conn: &Connection, version: &PendingVersion) -> Result<bool> {
@@ -31,7 +35,7 @@ fn scan_version_with(
     version: &PendingVersion,
 ) -> Result<bool> {
     let path = people::library_path(root, &version.path);
-    let bytes = std::fs::read(&path).map_err(|error| CoreError::io(&path, error))?;
+    let bytes = read_picture(&path)?;
     let file_faces = metadata::read(&bytes).faces;
     let Some(format) = parse_format(&version.format) else {
         crate::db::retry_busy(|| people::mark_scanned(conn, version.id))?;
@@ -51,6 +55,7 @@ fn scan_version_with(
     let adopted =
         crate::db::retry_busy(|| store_scan(conn, version, &file_faces, &found, width, height))?;
     tracing::debug!(
+        path = %version.path,
         version = %version.id,
         detected = found.len(),
         file_regions = file_faces.len(),
@@ -155,11 +160,15 @@ pub fn scan_library(
     let next = AtomicUsize::new(0);
     let processed = AtomicUsize::new(0);
     let failure = Mutex::new(None);
+    let failed = AtomicUsize::new(0);
+    let started = AtomicUsize::new(0);
     std::thread::scope(|scope| {
         for _ in 0..workers {
             let pending = Arc::clone(&pending);
             let database = database.clone();
             let failure = &failure;
+            let failed = &failed;
+            let started = &started;
             let report = &report;
             let next = &next;
             let processed = &processed;
@@ -167,47 +176,35 @@ pub fn scan_library(
                 let worker_conn = match crate::db::open(&database) {
                     Ok(conn) => conn,
                     Err(error) => {
-                        *failure.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(error);
-                        cancel.store(true, Ordering::Relaxed);
+                        tracing::error!(%error, "face scan worker could not open the database");
+                        remember_failure(failure, error);
                         return;
                     }
                 };
                 let engine = match faces::fresh_engine() {
                     Ok(engine) => engine,
                     Err(error) => {
-                        *failure.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(error);
-                        cancel.store(true, Ordering::Relaxed);
+                        tracing::error!(%error, "face scan worker could not load the models");
+                        remember_failure(failure, error);
                         return;
                     }
                 };
+                started.fetch_add(1, Ordering::Relaxed);
                 while !cancel.load(Ordering::Relaxed) {
                     let index = next.fetch_add(1, Ordering::Relaxed);
                     let Some(version) = pending.get(index) else {
                         break;
                     };
-                    match scan_version_with(&engine, root, &worker_conn, version) {
-                        Ok(adopted) => {
-                            if adopted
-                                && let Err(error) = crate::db::retry_busy(|| {
-                                    people::write_picture_people(
-                                        root,
-                                        &worker_conn,
-                                        version.picture_id,
-                                    )
-                                })
-                            {
-                                *failure.lock().unwrap_or_else(|poison| poison.into_inner()) =
-                                    Some(error);
-                                cancel.store(true, Ordering::Relaxed);
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            *failure.lock().unwrap_or_else(|poison| poison.into_inner()) =
-                                Some(error);
-                            cancel.store(true, Ordering::Relaxed);
-                            break;
-                        }
+                    if let Err(error) =
+                        scan_one_picture(&engine, root, &worker_conn, version, cancel)
+                    {
+                        tracing::error!(
+                            path = %version.path,
+                            %error,
+                            "face scan failed on a picture"
+                        );
+                        failed.fetch_add(1, Ordering::Relaxed);
+                        remember_failure(failure, error);
                     }
                     let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
                     report(u32::try_from(done).unwrap_or(total), total);
@@ -215,13 +212,96 @@ pub fn scan_library(
             });
         }
     });
+    let failed = failed.load(Ordering::Relaxed);
+    let started = started.load(Ordering::Relaxed);
     if let Some(error) = failure
         .into_inner()
         .unwrap_or_else(|poison| poison.into_inner())
     {
-        return Err(error);
+        if started == 0 || processed.load(Ordering::Relaxed) == failed {
+            return Err(error);
+        }
+        tracing::warn!(failed, "face scan left pictures for the next run");
     }
     Ok(())
+}
+
+fn scan_one_picture(
+    engine: &Engine,
+    root: &Path,
+    conn: &Connection,
+    version: &PendingVersion,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let mut attempt = 0;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match scan_version_with(engine, root, conn, version) {
+            Ok(adopted) => {
+                if adopted {
+                    crate::db::retry_busy(|| {
+                        people::write_picture_people(root, conn, version.picture_id)
+                    })?;
+                }
+                return Ok(());
+            }
+            Err(error) if attempt < PICTURE_RETRIES && retry_picture(&error) => {
+                attempt += 1;
+                tracing::warn!(
+                    path = %version.path,
+                    attempt,
+                    %error,
+                    "face scan picture failed, retrying"
+                );
+                thread::sleep(Duration::from_millis(80 * u64::from(attempt)));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn remember_failure(failure: &Mutex<Option<CoreError>>, error: CoreError) {
+    let mut slot = failure.lock().unwrap_or_else(|poison| poison.into_inner());
+    if slot.is_none() {
+        *slot = Some(error);
+    }
+}
+
+fn retry_picture(error: &CoreError) -> bool {
+    crate::db::is_busy(error)
+        || matches!(error, CoreError::Io { source, .. } if transient_io(source))
+}
+
+fn read_picture(path: &Path) -> Result<Vec<u8>> {
+    let mut attempt = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) if attempt < PICTURE_RETRIES && transient_io(&error) => {
+                attempt += 1;
+                tracing::warn!(
+                    path = %path.display(),
+                    attempt,
+                    %error,
+                    "picture read failed, retrying"
+                );
+                thread::sleep(Duration::from_millis(80 * u64::from(attempt)));
+            }
+            Err(error) => return Err(CoreError::io(path, error)),
+        }
+    }
+}
+
+fn transient_io(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::PermissionDenied
+    ) || matches!(error.raw_os_error(), Some(32 | 33))
 }
 
 /// Looks again for faces on this picture. Faces already stored are kept.
@@ -278,7 +358,12 @@ pub fn rescan_collection(
             tracing::info!("collection face rescan cancelled");
             break;
         }
-        added += rescan_picture(root, conn, *picture_id)?;
+        match rescan_picture(root, conn, *picture_id) {
+            Ok(count) => added += count,
+            Err(error) => {
+                tracing::error!(picture_id = %picture_id, %error, "face rescan failed on a picture");
+            }
+        }
         report(u32::try_from(index + 1).unwrap_or(total), total);
     }
     tracing::info!(added, "collection face rescan finished");
@@ -517,5 +602,13 @@ mod tests {
         let head = (0.0, 0.0, 0.15, 0.15);
         let face = (0.7, 0.7, 0.1, 0.1);
         assert!(box_distance(head, face).is_none());
+    }
+
+    #[test]
+    fn a_locked_picture_file_is_retried() {
+        let locked = std::io::Error::from_raw_os_error(32);
+        assert!(super::transient_io(&locked));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert!(!super::transient_io(&missing));
     }
 }

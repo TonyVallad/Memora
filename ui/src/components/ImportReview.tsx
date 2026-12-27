@@ -13,6 +13,7 @@ import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { SizeSlider, faceReviewStyle, usePreviewSizes } from "../previewSize";
 import { groupBestMatch, groupSuggestedFaces } from "../suggestedFaces";
+import { usePickerHold } from "../pickerHold";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
 import { AddPersonIcon } from "./AddPersonIcon";
@@ -233,6 +234,7 @@ function SuggestStep({
   const [untagged, setUntagged] = useState<FaceView[][]>([]);
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set());
   const [reload, setReload] = useState(0);
+  const { holding, onPicker } = usePickerHold();
   const scanning = faces.progress?.kind === "scan";
   const matching = faces.progress?.kind === "match";
   const startIfPending = faces.startIfPending;
@@ -270,6 +272,7 @@ function SuggestStep({
   }, [startIfPending, jobRunning]);
 
   useEffect(() => {
+    if (holding || jobRunning || !scanChecked) return;
     let cancelled = false;
     void api
       .importFaces(review.batchId)
@@ -292,7 +295,7 @@ function SuggestStep({
     return () => {
       cancelled = true;
     };
-  }, [review.batchId, review.pictures, scanning, reload]);
+  }, [review.batchId, review.pictures, jobRunning, scanChecked, reload, holding]);
 
   useEffect(() => {
     let cancelled = false;
@@ -451,6 +454,7 @@ function SuggestStep({
                         onOpen={onOpen}
                         onChanged={changed}
                         rematch={false}
+                        onPickerOpen={onPicker}
                       />
                     ))}
                   </div>
@@ -483,6 +487,7 @@ function SuggestStep({
                       onOpen={onOpen}
                       onChanged={changed}
                       onNamed={namedUntagged}
+                      onPickerOpen={onPicker}
                       run={run}
                     />
                   ))}
@@ -718,6 +723,7 @@ function UntaggedGroup({
   onOpen,
   onChanged,
   onNamed,
+  onPickerOpen,
   run,
 }: {
   faces: FaceView[];
@@ -730,33 +736,16 @@ function UntaggedGroup({
   onOpen: (id: string) => void;
   onChanged: () => void;
   onNamed: (count: number) => void;
+  onPickerOpen?: (open: boolean) => void;
   run: (action: () => Promise<void>) => Promise<void>;
 }) {
   const t = useT();
   const { refresh } = useImport();
   const [tagging, setTagging] = useState(false);
-  const [preferIds, setPreferIds] = useState<string[]>([]);
   const selected = faces.filter((face) => !skipped.has(face.id));
   const selectable = faces.length > 1;
-  const preferPicture = selected[0]?.pictureId;
   const offered = groupBestMatch(faces);
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
-
-  useEffect(() => {
-    if (!tagging || !preferPicture) return;
-    let cancelled = false;
-    void api
-      .preferredTagPeople(preferPicture)
-      .then((ids) => {
-        if (!cancelled) setPreferIds(ids);
-      })
-      .catch(() => {
-        if (!cancelled) setPreferIds([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [tagging, preferPicture]);
 
   return (
     <section className="import-face-group">
@@ -846,6 +835,7 @@ function UntaggedGroup({
             onChanged={onChanged}
             onNamed={() => onNamed(1)}
             rematch={false}
+            onPickerOpen={onPickerOpen}
           />
         ))}
       </div>
@@ -853,7 +843,8 @@ function UntaggedGroup({
         <PersonPicker
           people={people}
           thumbnailsDir={peopleDir}
-          preferIds={preferIds}
+          tagFaceIds={selected.map((face) => face.id)}
+          onOpenChange={onPickerOpen}
           onClose={() => setTagging(false)}
           onPick={(id) =>
             void run(async () => {

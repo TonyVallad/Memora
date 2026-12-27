@@ -555,10 +555,12 @@ pub fn schema_version() -> u32 {
 }
 
 pub fn open(path: &Path) -> Result<Connection> {
-    let mut conn = Connection::open(path)?;
-    configure(&conn)?;
-    migrate(&mut conn)?;
-    Ok(conn)
+    retry_busy(|| {
+        let mut conn = Connection::open(path)?;
+        configure(&conn)?;
+        migrate(&mut conn)?;
+        Ok(conn)
+    })
 }
 
 #[cfg(test)]
@@ -570,9 +572,10 @@ pub(crate) fn open_in_memory() -> Result<Connection> {
 }
 
 fn configure(conn: &Connection) -> Result<()> {
+    // Wait for a lock before changing the journal, which can itself need that lock.
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.busy_timeout(BUSY_TIMEOUT)?;
     Ok(())
 }
 
@@ -667,6 +670,28 @@ mod tests {
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .unwrap();
         assert_eq!(version, schema_version());
+    }
+
+    #[test]
+    fn open_waits_for_a_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let holder = open(&path).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let started = std::time::Instant::now();
+        let waiter = std::thread::spawn({
+            let path = path.clone();
+            move || open(&path)
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        holder.execute_batch("COMMIT;").unwrap();
+        waiter.join().unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        let timeout: i64 = open(&path)
+            .unwrap()
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout, BUSY_TIMEOUT.as_millis() as i64);
     }
 
     #[test]

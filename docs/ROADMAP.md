@@ -35,7 +35,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Library lock (only one Memora instance per library)
 - [x] User profiles: create the first profile at first launch, profile picker at launch, switch from the header, create/rename/delete
 - [x] Language and theme stored per user profile
-- [ ] Log to a file in release builds (no console window there)
+- [x] Log to a file in release builds (no console window there)
 
 **Done when**: the app starts on Windows (and builds on Linux in CI), asks for a library folder and a first profile on first launch, and each profile remembers its own language and theme.
 
@@ -91,13 +91,13 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 
 - [x] Choose face detection and recognition models (check licenses)
 - [x] Face detection on import and on demand, as a background job
-- [x] Face scan looks only at originals, on several pictures at a time, and tagging stays available while a scan or a match is running
+- [x] Face scan looks only at originals, on several pictures at a time, and tagging stays available while a scan or a match is running. A picture that fails is retried and left for the next scan; the rest of the library is still scanned
 - [x] Face boxes are stored on the original and shown on other versions through the alignment; a verso shows none. A face crop of a favorite uses that alignment. Opening a picture with a verso puts the favorite on the left and the verso on the right
 - [x] Face embeddings, matching against known people, confidence threshold setting
 - [x] Suggestions (confirm / reject / remove face), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar. A red bin beside Tag manually deletes a wrong detection after confirmation. A person confirmed on a picture is not suggested for other faces on that picture
 - [x] Clustering of unknown faces (configurable seed), naming a whole cluster
 - [x] Manual face boxes
-- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the same person search used to recenter the tree. People already confirmed in the same album or import batch are listed first. Tagging someone matches other unnamed faces in the background
+- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the tagging person search: people already tagged nearby, then up to five best matches, with the rest loaded when searching. Tagging someone matches other unnamed faces in the background
 - [x] Batch review screen
 - [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
 - [x] Read existing face regions from imported files. A single name string can be read either way around, and import asks whether to add that person or merge them, field by field. A detected face inside an imported box is the one that is kept
@@ -165,6 +165,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Album and event People tabs group sure suggestions by person and leftover untagged faces by resemblance; tagging during a match does not queue another match; a match button runs when faces remain
 - [x] On an album or event People tab, matching waits until every suggestion is confirmed or rejected, and tagging leftover untagged faces does not start a match. The match button scans the remaining unnamed faces. A person with no picture shows the default portrait.
 - [x] An album or event People tab can rescan faces on those pictures, and can start a match while unnamed faces remain.
+- [x] Tagging stays available during a match or scan. The tagging picker shows people already tagged in the album, event, or import, then up to five best matches, and loads other people only when searching. The family tree and “me” pickers keep the full list.
 - [x] Import Review viewer: People panel open by default; all face boxes visible while open; crop hover highlights the box on the photo; wider resizable People panel (profile-remembered width)
 - [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
 - [x] Delete one picture, or an album or an event. Deleting an album or an event can leave its pictures in the library, or delete those pictures too, only after a confirmation that names what will be removed. Library files only; import sources stay untouched

@@ -150,7 +150,8 @@ fn run(
         tracing::info!("face scan cancelled");
     }
     memora_core::db::retry_busy(|| memora_core::album_people::refresh(conn))?;
-    tracing::info!("face scan finished");
+    let left = memora_core::db::retry_busy(|| people::unscanned_count(conn))?;
+    tracing::info!(left, "face scan finished");
     Ok(())
 }
 
