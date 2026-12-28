@@ -603,6 +603,7 @@ mod tests {
             let paths = LibraryPaths {
                 root: &self.library,
                 thumbnails_dir: &self.thumbnails,
+                video_root: None,
             };
             rescan(&paths, &mut self.conn, &AtomicBool::new(false), &mut |_| {}).unwrap()
         }

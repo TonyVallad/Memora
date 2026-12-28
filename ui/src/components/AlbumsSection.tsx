@@ -16,7 +16,7 @@ import {
   type UserProfile,
 } from "../api";
 import { albumSectionTitle, buildAlbumSections } from "../albumGroups";
-import { formatAlbumDateRange, formatPartialDate, fromDateDraft, toDateDraft } from "../dates";
+import { formatAlbumDateRange, fromDateDraft, toDateDraft } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { cardStyle, SizeSlider, usePreviewSizes } from "../previewSize";
@@ -419,7 +419,6 @@ function AlbumPage({
   offTimelineTab,
 }: Props & { albumId: string; onBack: () => void; onOpenAlbum: (id: string) => void }) {
   const t = useT();
-  const language = useLanguage();
   const { refresh, libraryVersion } = useImport();
   const [album, setAlbum] = useState<AlbumDetails | null>(null);
   const [events, setEvents] = useState<GalleryEvent[]>([]);
@@ -471,12 +470,8 @@ function AlbumPage({
   if (!album) return <p className="muted">{t("loading")}</p>;
 
   const linked = events.find((event) => event.id === album.eventId) ?? null;
-  const albumStart = album.start ? formatPartialDate(album.start, language, t) : null;
-  const albumEnd = album.end ? formatPartialDate(album.end, language, t) : null;
-  const dates =
-    albumStart && albumEnd
-      ? `${albumStart} – ${albumEnd}`
-      : (albumStart ?? (linked?.date ? formatPartialDate(linked.date, language, t) : null));
+  const rangeStart = album.displayStart ?? linked?.date ?? null;
+  const rangeEnd = album.displayEnd ?? album.displayStart ?? linked?.end ?? linked?.date ?? null;
 
   return (
     <div className="collection-page open">
@@ -484,7 +479,11 @@ function AlbumPage({
         kind="album"
         title={album.name}
         description={album.description}
-        dates={dates}
+        rangeStart={rangeStart}
+        rangeEnd={rangeEnd}
+        rangeStartTime={album.displayStart ? album.startTime : null}
+        rangeEndTime={album.displayStart ? album.endTime : null}
+        datesForced={album.dateMode === "manual" && album.start !== null}
         cover={album.cover}
         thumbnailsDir={dir}
         hits={hits}

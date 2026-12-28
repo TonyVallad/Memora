@@ -207,6 +207,59 @@ pub fn edit_pictures_date(
     Ok(summary)
 }
 
+/// One picture's date and time, written into the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PictureDateWrite {
+    pub picture_id: Uuid,
+    pub date: PartialDate,
+    pub time: Option<TimeOfDay>,
+}
+
+/// Writes a date and time on each picture. A picture whose date and time already match is left alone.
+pub fn write_picture_dates(
+    root: &Path,
+    conn: &mut Connection,
+    writes: &[PictureDateWrite],
+) -> Result<BulkEditSummary> {
+    if writes.is_empty() {
+        return Ok(BulkEditSummary::default());
+    }
+    for write in writes {
+        if !is_valid_date(write.date) {
+            return Err(CoreError::InvalidDate);
+        }
+    }
+    let mode = settings::metadata_writing(conn)?.write_mode();
+    let by_id: std::collections::HashMap<Uuid, PictureDateWrite> = writes
+        .iter()
+        .map(|write| (write.picture_id, *write))
+        .collect();
+    let ids: Vec<Uuid> = writes.iter().map(|write| write.picture_id).collect();
+    tracing::info!(pictures = ids.len(), "picture date writes started");
+    let summary = apply_to_pictures(
+        root,
+        conn,
+        &ids,
+        |details| {
+            let write = by_id.get(&details.id)?;
+            if details.date == Some(write.date) && details.time == write.time {
+                return None;
+            }
+            Some(MetadataPatch {
+                date: FieldChange::Set(DateTaken {
+                    date: write.date,
+                    time: write.time,
+                }),
+                ..MetadataPatch::default()
+            })
+        },
+        mode,
+    );
+    crate::album_people::refresh(conn)?;
+    tracing::info!(?summary, "picture date writes finished");
+    Ok(summary)
+}
+
 /// Renames and/or re-dates an event. Pictures dated like the event (or undated) follow the
 /// new date; the event folder is renamed to match.
 pub fn edit_event(
@@ -564,6 +617,9 @@ fn write_files(
     };
     let mut written = Vec::new();
     for version in versions {
+        if crate::video::relative_path(&version.path).is_some() {
+            continue;
+        }
         let path = layout::library_path(root, &version.path);
         match metadata::write(&path, metadata, mode) {
             Ok(result) => written.push(FileWrite {
@@ -664,6 +720,7 @@ fn rename_folder(
     if moved {
         std::fs::rename(from, to).map_err(|e| CoreError::io(from, e))?;
     }
+    rename_video_folder(conn, &event.folder, folder)?;
     let mut record = || -> Result<()> {
         let tx = conn.transaction()?;
         catalog::update_event(&tx, event.id, key, folder)?;
@@ -679,6 +736,22 @@ fn rename_folder(
     })
 }
 
+fn rename_video_folder(conn: &Connection, old_folder: &str, new_folder: &str) -> Result<()> {
+    let Some(video_root) = crate::settings::video_library(conn)? else {
+        return Ok(());
+    };
+    let from = layout::library_path(&video_root, old_folder);
+    let to = layout::library_path(&video_root, new_folder);
+    if !from.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| CoreError::io(parent, error))?;
+    }
+    std::fs::rename(&from, &to).map_err(|error| CoreError::io(&from, error))?;
+    Ok(())
+}
+
 /// Moves the event's picture files (and their sidecars) one by one, for folders that also
 /// hold other events (the plain `Undated` folder).
 fn move_files(
@@ -688,19 +761,37 @@ fn move_files(
     key: &EventKey,
     folder: &str,
 ) -> Result<()> {
+    let video_root = crate::settings::video_library(conn)?;
     let target = layout::library_path(root, folder);
     std::fs::create_dir_all(&target).map_err(|e| CoreError::io(&target, e))?;
     let mut moves: Vec<(Uuid, String)> = Vec::new();
     for picture_id in catalog::event_picture_ids(conn, event.id)? {
         for version in catalog::versions(conn, picture_id)? {
-            let source = layout::library_path(root, &version.path);
+            let video = crate::video::relative_path(&version.path);
+            let media_root = if video.is_some() {
+                video_root.as_deref().unwrap_or(root)
+            } else {
+                root
+            };
+            let Some(source) = crate::video::media_file(root, video_root.as_deref(), &version.path)
+            else {
+                continue;
+            };
+            let target_dir = layout::library_path(media_root, folder);
+            std::fs::create_dir_all(&target_dir).map_err(|e| CoreError::io(&target_dir, e))?;
             let name = source
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("picture");
-            let name = layout::unique_file_name(name, |n| target.join(n).exists());
-            move_with_sidecars(&source, &target.join(&name))?;
-            moves.push((version.id, format!("{folder}/{name}")));
+            let name = layout::unique_file_name(name, |n| target_dir.join(n).exists());
+            move_with_sidecars(&source, &target_dir.join(&name))?;
+            let relative = format!("{folder}/{name}");
+            let stored = if video.is_some() {
+                crate::video::stored_path(&relative)
+            } else {
+                relative
+            };
+            moves.push((version.id, stored));
         }
     }
     let tx = conn.transaction()?;
@@ -783,6 +874,7 @@ mod tests {
         let paths = LibraryPaths {
             root: &library,
             thumbnails_dir: &thumbnails,
+            video_root: None,
         };
         run_import(
             &paths,
@@ -816,6 +908,7 @@ mod tests {
         let paths = LibraryPaths {
             root: &library,
             thumbnails_dir: &thumbnails,
+            video_root: None,
         };
         rescan::rescan(&paths, &mut conn, &AtomicBool::new(false), &mut |_| {}).unwrap();
         Fixture {

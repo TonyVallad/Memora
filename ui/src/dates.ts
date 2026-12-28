@@ -1,5 +1,16 @@
-import type { Language, PartialDate, TimeOfDay } from "./api";
+import type { DateOrder, Language, PartialDate, TimeOfDay } from "./api";
 import type { Translate } from "./i18n";
+
+let activeDateOrder: DateOrder = "dayFirst";
+
+/** Dates everywhere follow the profile's day-first or month-first setting. */
+export function setActiveDateOrder(order: DateOrder): void {
+  activeDateOrder = order === "monthFirst" ? "monthFirst" : "dayFirst";
+}
+
+export function dateOrder(): DateOrder {
+  return activeDateOrder;
+}
 
 export type DatePrecision = "unknown" | "day" | "month" | "year" | "decade";
 export const DATE_PRECISIONS: DatePrecision[] = ["day", "month", "year", "decade", "unknown"];
@@ -107,13 +118,22 @@ export function formatTime(time: TimeOfDay, hour24 = true): string {
   return `${hour}:${pad(time.minute)}:${pad(time.second)} ${suffix}`;
 }
 
+function monthName(year: number, month: number, day: number, language: Language): string {
+  return new Intl.DateTimeFormat(language, { month: "long", timeZone: "UTC" }).format(
+    Date.UTC(year, month - 1, day),
+  );
+}
+
+function formatDay(date: Extract<PartialDate, { precision: "day" }>, language: Language): string {
+  const month = monthName(date.year, date.month, date.day, language);
+  if (activeDateOrder === "monthFirst") return `${month} ${date.day}, ${date.year}`;
+  return `${date.day} ${month} ${date.year}`;
+}
+
 /** Birth date on a tree card: `14 March 1981` when the day is known. */
 export function formatTreeBirthDate(date: PartialDate, language: Language, t: Translate): string {
   if (date.precision !== "day") return formatPartialDate(date, language, t);
-  const month = new Intl.DateTimeFormat(language, { month: "long", timeZone: "UTC" }).format(
-    Date.UTC(date.year, date.month - 1, date.day),
-  );
-  return `${date.day} ${month} ${date.year}`;
+  return formatDay(date, language);
 }
 
 export function formatPartialDate(
@@ -124,21 +144,52 @@ export function formatPartialDate(
   if (!date) return t("date-undated");
   switch (date.precision) {
     case "day":
-      return new Intl.DateTimeFormat(language, { dateStyle: "long", timeZone: "UTC" }).format(
-        Date.UTC(date.year, date.month - 1, date.day),
-      );
-    case "month":
-      return new Intl.DateTimeFormat(language, {
-        year: "numeric",
-        month: "long",
-        timeZone: "UTC",
-      }).format(Date.UTC(date.year, date.month - 1, 1));
+      return formatDay(date, language);
+    case "month": {
+      const month = monthName(date.year, date.month, 1, language);
+      return `${month} ${date.year}`;
+    }
     case "year":
       return String(date.year);
     case "decade":
       // Passed as a string so Fluent doesn't format it as "1,950".
       return t("date-decade", { decade: String(date.decade) });
   }
+}
+
+/** Compact album or event range. Shared month and year are written once. */
+export function formatDateRange(
+  start: PartialDate | null,
+  end: PartialDate | null,
+  language: Language,
+  t: Translate,
+): string {
+  if (!start && !end) return "";
+  if (!start) return formatPartialDate(end, language, t);
+  if (!end || samePartialDate(start, end)) return formatPartialDate(start, language, t);
+  if (start.precision === "day" && end.precision === "day") {
+    const startMonth = monthName(start.year, start.month, start.day, language);
+    const endMonth = monthName(end.year, end.month, end.day, language);
+    if (start.year === end.year && start.month === end.month) {
+      if (activeDateOrder === "monthFirst") {
+        return `${startMonth} ${start.day} → ${end.day}, ${start.year}`;
+      }
+      return `${start.day} → ${end.day} ${startMonth} ${start.year}`;
+    }
+    if (start.year === end.year) {
+      if (activeDateOrder === "monthFirst") {
+        return `${startMonth} ${start.day} → ${endMonth} ${end.day}, ${start.year}`;
+      }
+      return `${start.day} ${startMonth} → ${end.day} ${endMonth} ${start.year}`;
+    }
+  }
+  return `${formatPartialDate(start, language, t)} → ${formatPartialDate(end, language, t)}`;
+}
+
+export function sameDay(start: PartialDate | null, end: PartialDate | null): boolean {
+  if (!start) return false;
+  if (!end) return start.precision === "day";
+  return samePartialDate(start, end) && start.precision === "day";
 }
 
 /** Albums list heading for a start month, such as `December 2026`. */
@@ -157,10 +208,7 @@ export function formatAlbumDateRange(
   language: Language,
   t: Translate,
 ): string {
-  if (!start && !end) return "";
-  if (!start) return formatPartialDate(end, language, t);
-  if (!end || samePartialDate(start, end)) return formatPartialDate(start, language, t);
-  return `${formatPartialDate(start, language, t)} - ${formatPartialDate(end, language, t)}`;
+  return formatDateRange(start, end, language, t);
 }
 
 function samePartialDate(left: PartialDate, right: PartialDate): boolean {

@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { api, type FaceView, type PersonSummary } from "../api";
 import { useT } from "../i18n";
 import { faceReviewStyle, usePreviewSizes } from "../previewSize";
-import { groupBestMatch, groupSuggestedFaces } from "../suggestedFaces";
+import { groupSuggestedFaces, offeredPerson } from "../suggestedFaces";
 import { useAction } from "../useAction";
 import { AddPersonIcon } from "./AddPersonIcon";
 import { CheckIcon, CrossIcon, FaceActionRow } from "./FaceActionRow";
@@ -236,7 +236,7 @@ function UntaggedGroup({
   const [tagging, setTagging] = useState(false);
   const selected = faces.filter((face) => !skipped.has(face.id));
   const selectable = faces.length > 1;
-  const offered = groupBestMatch(faces);
+  const offered = faces[0] ? offeredPerson(faces[0]) : null;
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
 
   return (

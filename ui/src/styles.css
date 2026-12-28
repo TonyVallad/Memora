@@ -640,6 +640,13 @@ button.nav-item.nav-import.active {
   object-fit: contain;
 }
 
+.import-album-dates {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
 .import-date-force {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
@@ -1640,6 +1647,49 @@ button.nav-item.nav-import.active {
   color: var(--text-muted);
   font-size: 0.85em;
   text-align: center;
+}
+
+.thumb-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.thumb-frame .thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.video-mark {
+  position: absolute;
+  left: 0.3rem;
+  bottom: 0.25rem;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: calc(100% - 0.6rem);
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1;
+  text-shadow: 0 0 3px #000;
+  pointer-events: none;
+}
+
+.video-play {
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 0.35rem 0 0.35rem 0.55rem;
+  border-color: transparent transparent transparent #fff;
+  flex: none;
+}
+
+.video-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .recent-grid .tile {
@@ -4858,11 +4908,21 @@ button.suggest-chip {
   font-size: 0.72rem;
 }
 
-.collection-ends {
+.collection-range {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
+  flex-direction: column;
+  gap: 0.1rem;
   margin: 0.15rem 0 0;
+}
+
+.collection-range-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.collection-range-times {
+  display: block;
 }
 
 .timeline-tick.fine {

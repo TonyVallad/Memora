@@ -325,8 +325,10 @@ pub fn parse_folder_dates(folder_name: &str) -> FolderDates {
     }
 }
 
-/// True when every dated picture overlaps the folder start, or the folder start–end range.
-/// Undated pictures are ignored. No dated pictures means the dates do not correspond.
+/// True when the earliest dated picture falls inside the folder start, and every
+/// dated picture falls inside the folder start or the folder start–end range.
+/// A later first picture does not match just because it is after the start.
+/// Undated pictures are ignored. No folder start, or no dated pictures, does not correspond.
 pub fn pictures_match_folder_dates(
     folder_start: Option<PartialDate>,
     folder_end: Option<PartialDate>,
@@ -336,14 +338,15 @@ pub fn pictures_match_folder_dates(
         return false;
     };
     let end = folder_end.unwrap_or(start);
-    let mut saw_date = false;
-    for date in picture_dates.iter().flatten() {
-        saw_date = true;
-        if !periods_overlap(*date, start, end) {
-            return false;
-        }
+    let mut dated: Vec<PartialDate> = picture_dates.iter().flatten().copied().collect();
+    if dated.is_empty() {
+        return false;
     }
-    saw_date
+    dated.sort_by_key(|date| date.sort_key(None));
+    if !periods_overlap(dated[0], start, start) {
+        return false;
+    }
+    dated.iter().all(|date| periods_overlap(*date, start, end))
 }
 
 fn periods_overlap(picture: PartialDate, start: PartialDate, end: PartialDate) -> bool {
@@ -552,6 +555,24 @@ mod tests {
             }),
             None,
             &[Some(day(2021, 11, 2))]
+        ));
+        assert!(pictures_match_folder_dates(
+            Some(PartialDate::Month {
+                year: 2024,
+                month: 4
+            }),
+            None,
+            &[Some(day(2024, 4, 10))]
+        ));
+        assert!(!pictures_match_folder_dates(
+            Some(day(2024, 4, 1)),
+            Some(day(2024, 4, 30)),
+            &[Some(day(2024, 4, 10))]
+        ));
+        assert!(!pictures_match_folder_dates(
+            Some(start),
+            Some(end),
+            &[Some(day(2021, 11, 15)), Some(day(2021, 11, 17))]
         ));
     }
 

@@ -2,7 +2,7 @@ import { useT } from "../i18n";
 import { BackButton } from "../previewSize";
 import { NavIcon } from "./NavIcon";
 
-export const IMPORT_PHASES = ["versions", "organize", "dates", "suggest", "tag", "people"] as const;
+export const IMPORT_PHASES = ["versions", "organize", "suggest", "tag", "people"] as const;
 
 export type ImportPhase = (typeof IMPORT_PHASES)[number];
 

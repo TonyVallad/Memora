@@ -8,7 +8,7 @@ import {
   type MapStyle,
   type SearchHit,
 } from "../api";
-import { formatPartialDate } from "../dates";
+import { formatPartialDate, sameDay } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { cardStyle, SizeSlider, usePreviewSizes } from "../previewSize";
@@ -156,7 +156,7 @@ function EventPage({
     };
   }, [run, event.id, libraryVersion]);
 
-  const dates = eventDates(event, language, t);
+  const times = eventDayTimes(event, hits);
   return (
     <div className="collection-page open">
       {error && <ErrorText error={error} />}
@@ -164,7 +164,10 @@ function EventPage({
         kind="event"
         title={eventTitle(event, language, t)}
         description={event.description}
-        dates={dates}
+        rangeStart={event.date}
+        rangeEnd={event.end ?? event.date}
+        rangeStartTime={times[0]}
+        rangeEndTime={times[1]}
         cover={eventCover(event.pictures, event.coverPictureId)}
         thumbnailsDir={dir}
         hits={hits}
@@ -284,14 +287,21 @@ function eventTitle(
   return date || t("date-undated");
 }
 
-function eventDates(
+function eventDayTimes(
   event: GalleryEvent,
-  language: ReturnType<typeof useLanguage>,
-  t: ReturnType<typeof useT>,
-): string | null {
-  if (!event.date && !event.end) return null;
-  const start = event.date ? formatPartialDate(event.date, language, t) : "";
-  const end = event.end ? formatPartialDate(event.end, language, t) : "";
-  if (start && end && start !== end) return `${start} – ${end}`;
-  return start || end || null;
+  hits: SearchHit[],
+): [SearchHit["time"], SearchHit["time"]] {
+  if (!sameDay(event.date, event.end ?? event.date)) return [null, null];
+  const timed = hits
+    .filter((hit) => hit.time && hit.date?.precision === "day")
+    .slice()
+    .sort((left, right) => timeKey(left).localeCompare(timeKey(right)));
+  return [timed[0]?.time ?? null, timed[timed.length - 1]?.time ?? null];
+}
+
+function timeKey(hit: SearchHit): string {
+  const date = hit.date;
+  const time = hit.time;
+  if (!date || date.precision !== "day" || !time) return "";
+  return `${date.year}-${date.month}-${date.day}T${time.hour}:${time.minute}:${time.second}`;
 }

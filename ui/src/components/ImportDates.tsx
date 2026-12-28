@@ -1,79 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { api, type PartialDate, type PlanDateView, type TimeOfDay } from "../api";
 import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
-import { useAction } from "../useAction";
-import { ErrorText } from "./ErrorText";
-import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
 import { PartialDatePicker } from "./PartialDatePicker";
 
-/** Checks picture dates against folder dates, then applies the album plan. */
-export function ImportDates({
-  batchId,
-  onBack,
-  onContinue,
-  onGo,
-}: {
-  batchId: string;
-  onBack: () => void;
-  onContinue: () => void;
-  onGo: (phase: ImportPhase) => void;
-}) {
-  const t = useT();
-  const { run, busy, error } = useAction();
-  const [albums, setAlbums] = useState<PlanDateView[] | null>(null);
-
-  const reload = () => {
-    void run(async () => {
-      const board = await api.importDateBoard(batchId);
-      setAlbums(board.albums);
-    });
-  };
-
-  useEffect(() => {
-    void run(async () => {
-      const board = await api.importDateBoard(batchId);
-      setAlbums(board.albums);
-    });
-  }, [batchId, run]);
-
-  return (
-    <div className="import-step">
-      <div className="import-step-body">
-        <h3>{t("import-dates")}</h3>
-        <ErrorText error={error} />
-        {albums === null ? (
-          <p className="muted">{t("loading")}</p>
-        ) : (
-          albums.map((album) => (
-            <DateCard
-              key={`${album.id}:${album.dateMode}:${JSON.stringify(album.start)}:${JSON.stringify(album.end)}:${JSON.stringify(album.startTime)}:${JSON.stringify(album.endTime)}`}
-              batchId={batchId}
-              album={album}
-              onSaved={reload}
-            />
-          ))
-        )}
-      </div>
-      <ImportStepBar
-        onBack={onBack}
-        actionLabel={t("import-continue")}
-        actionDisabled={busy || albums === null}
-        onAction={() =>
-          void run(async () => {
-            await api.applyImportPlan(batchId);
-            onContinue();
-          })
-        }
-        current="dates"
-        onGo={onGo}
-      />
-    </div>
-  );
-}
-
-function DateCard({
+/** Date check and file-date choices for one import album. */
+export function ImportAlbumDates({
   batchId,
   album,
   onSaved,
@@ -89,14 +22,33 @@ function DateCard({
   const [end, setEnd] = useState<PartialDate | null>(album.end ?? album.folderEnd);
   const [startTime, setStartTime] = useState(timeText(album.startTime));
   const [endTime, setEndTime] = useState(timeText(album.endTime));
+  const [clearTimes, setClearTimes] = useState(album.clearTimes);
+  const [fileMode, setFileMode] = useState(album.fileDateMode);
+  const [fileDate, setFileDate] = useState<PartialDate | null>(
+    album.fileDate ?? album.folderStart ?? album.pictureStart,
+  );
 
-  const save = (
-    nextMode: string,
-    nextStart: PartialDate | null,
-    nextEnd: PartialDate | null,
-    nextStartTime: string,
-    nextEndTime: string,
-  ) => {
+  const save = (next: {
+    mode?: string;
+    start?: PartialDate | null;
+    end?: PartialDate | null;
+    startTime?: string;
+    endTime?: string;
+    clearTimes?: boolean;
+    fileMode?: string;
+    fileDate?: PartialDate | null;
+    clearDayDates?: boolean;
+    dayPictureIds?: string[];
+    dayDate?: PartialDate | null;
+  }) => {
+    const nextMode = next.mode ?? mode;
+    const nextStart = next.start === undefined ? start : next.start;
+    const nextEnd = next.end === undefined ? end : next.end;
+    const nextStartTime = next.startTime ?? startTime;
+    const nextEndTime = next.endTime ?? endTime;
+    const nextClear = next.clearTimes ?? clearTimes;
+    const nextFileMode = next.fileMode ?? fileMode;
+    const nextFileDate = next.fileDate === undefined ? fileDate : next.fileDate;
     void api
       .setImportAlbumDates(batchId, {
         id: album.id,
@@ -105,107 +57,163 @@ function DateCard({
         end: nextMode === "manual" ? nextEnd : null,
         startTime: nextMode === "manual" ? parseTime(nextStartTime) : null,
         endTime: nextMode === "manual" ? parseTime(nextEndTime) : null,
+        clearTimes: nextClear,
+        fileDateMode: nextFileMode,
+        fileDate: nextFileMode === "force" ? nextFileDate : null,
+        clearDayDates: next.clearDayDates ?? false,
+        dayPictureIds: next.dayPictureIds ?? [],
+        dayDate: next.dayDate ?? null,
       })
       .then(onSaved);
   };
 
-  if (album.existing) {
-    return (
-      <section className="panel">
-        <h4>{album.name}</h4>
-        <p className="muted">{t("import-dates-existing")}</p>
-      </section>
-    );
-  }
-
   return (
-    <section className="panel">
-      <h4>{album.name}</h4>
-      <p className="muted">
-        {album.correspond ? t("import-dates-match") : t("import-dates-differ")}
-      </p>
-      {album.folderStart && (
-        <p className="muted">
-          {t("import-dates-folder", {
-            date: rangeText(album.folderStart, album.folderEnd, language, t),
-          })}
-        </p>
+    <div className="import-album-dates">
+      {!album.existing && (
+        <>
+          <p className="muted">
+            {album.correspond ? t("import-dates-match") : t("import-dates-differ")}
+          </p>
+          {album.folderStart && (
+            <p className="muted">
+              {t("import-dates-folder", {
+                date: rangeText(album.folderStart, album.folderEnd, language, t),
+              })}
+            </p>
+          )}
+          {album.pictureStart && (
+            <p className="muted">
+              {t("import-dates-pictures", {
+                date: rangeText(album.pictureStart, album.pictureEnd, language, t),
+              })}
+            </p>
+          )}
+          <label className="field">
+            <span>{t("import-album-date-mode")}</span>
+            <select
+              value={mode}
+              onChange={(event) => {
+                const next = event.target.value;
+                const nextStart = start ?? album.folderStart ?? album.pictureStart;
+                const nextEnd = end ?? album.folderEnd ?? album.pictureEnd ?? nextStart;
+                setMode(next);
+                setStart(nextStart);
+                setEnd(nextEnd);
+                save({ mode: next, start: nextStart, end: nextEnd });
+              }}
+            >
+              <option value="from_pictures">{t("import-album-date-from-pictures")}</option>
+              <option value="manual">{t("import-album-date-force")}</option>
+              <option value="unknown">{t("import-album-date-unknown")}</option>
+            </select>
+          </label>
+          {mode === "manual" && (
+            <div className="import-date-force">
+              <label className="field">
+                <span>{t("import-dates-start")}</span>
+                <PartialDatePicker
+                  value={start}
+                  onChange={(value) => {
+                    setStart(value);
+                    save({ start: value });
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>{t("import-dates-start-time")}</span>
+                <input
+                  type="time"
+                  step={1}
+                  value={startTime}
+                  onChange={(event) => {
+                    setStartTime(event.target.value);
+                    save({ startTime: event.target.value });
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>{t("import-dates-end")}</span>
+                <PartialDatePicker
+                  value={end}
+                  onChange={(value) => {
+                    setEnd(value);
+                    save({ end: value });
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span>{t("import-dates-end-time")}</span>
+                <input
+                  type="time"
+                  step={1}
+                  value={endTime}
+                  onChange={(event) => {
+                    setEndTime(event.target.value);
+                    save({ endTime: event.target.value });
+                  }}
+                />
+              </label>
+            </div>
+          )}
+        </>
       )}
-      {album.pictureStart && (
-        <p className="muted">
-          {t("import-dates-pictures", {
-            date: rangeText(album.pictureStart, album.pictureEnd, language, t),
-          })}
-        </p>
-      )}
+      {album.existing && <p className="muted">{t("import-dates-existing")}</p>}
+      <p className="muted">{t("import-dates-midnight", { count: album.midnightCount })}</p>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={clearTimes}
+          onChange={(event) => {
+            setClearTimes(event.target.checked);
+            save({ clearTimes: event.target.checked });
+          }}
+        />
+        <span>{t("import-dates-clear-times")}</span>
+      </label>
       <label className="field">
-        <span>{t("import-album-date-mode")}</span>
+        <span>{t("import-dates-files")}</span>
         <select
-          value={mode}
+          value={fileMode}
           onChange={(event) => {
             const next = event.target.value;
-            const nextStart = start ?? album.folderStart ?? album.pictureStart;
-            const nextEnd = end ?? album.folderEnd ?? album.pictureEnd ?? nextStart;
-            setMode(next);
-            setStart(nextStart);
-            setEnd(nextEnd);
-            save(next, nextStart, nextEnd, startTime, endTime);
+            setFileMode(next);
+            save({ fileMode: next, clearDayDates: true });
           }}
         >
-          <option value="from_pictures">{t("import-album-date-from-pictures")}</option>
-          <option value="manual">{t("import-album-date-force")}</option>
-          <option value="unknown">{t("import-album-date-unknown")}</option>
+          <option value="keep">{t("import-dates-files-keep")}</option>
+          <option value="force">{t("import-dates-files-force")}</option>
         </select>
       </label>
-      {mode === "manual" && (
-        <div className="import-date-force">
-          <label className="field">
-            <span>{t("import-dates-start")}</span>
-            <PartialDatePicker
-              value={start}
-              onChange={(value) => {
-                setStart(value);
-                save(mode, value, end, startTime, endTime);
-              }}
-            />
-          </label>
-          <label className="field">
-            <span>{t("import-dates-start-time")}</span>
-            <input
-              type="time"
-              step={1}
-              value={startTime}
-              onChange={(event) => {
-                setStartTime(event.target.value);
-                save(mode, start, end, event.target.value, endTime);
-              }}
-            />
-          </label>
-          <label className="field">
-            <span>{t("import-dates-end")}</span>
-            <PartialDatePicker
-              value={end}
-              onChange={(value) => {
-                setEnd(value);
-                save(mode, start, value, startTime, endTime);
-              }}
-            />
-          </label>
-          <label className="field">
-            <span>{t("import-dates-end-time")}</span>
-            <input
-              type="time"
-              step={1}
-              value={endTime}
-              onChange={(event) => {
-                setEndTime(event.target.value);
-                save(mode, start, end, startTime, event.target.value);
-              }}
-            />
-          </label>
-        </div>
+      {fileMode === "force" && (
+        <label className="field">
+          <span>{t("import-dates-files-date")}</span>
+          <PartialDatePicker
+            value={fileDate}
+            onChange={(value) => {
+              setFileDate(value);
+              save({ fileDate: value, clearDayDates: true });
+            }}
+          />
+        </label>
       )}
-    </section>
+      {album.days.map((day) => (
+        <label className="field" key={day.date ? JSON.stringify(day.date) : "undated"}>
+          <span>
+            {t("import-dates-day", {
+              date: day.date ? formatPartialDate(day.date, language, t) : t("date-undated"),
+              count: day.pictureIds.length,
+            })}
+          </span>
+          <PartialDatePicker
+            value={day.forcedDate}
+            onChange={(value) => {
+              if (!value) return;
+              save({ dayPictureIds: day.pictureIds, dayDate: value });
+            }}
+          />
+        </label>
+      ))}
+    </div>
   );
 }
 

@@ -80,6 +80,7 @@ pub fn start_rescan(
             let paths = LibraryPaths {
                 root: &access.root,
                 thumbnails_dir: &access.thumbnails_dir,
+                video_root: None,
             };
             let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
             let mut last_phase = None;

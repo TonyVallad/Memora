@@ -61,6 +61,12 @@ pub struct AlbumDetails {
     pub date_mode: String,
     pub start: Option<crate::dates::PartialDate>,
     pub end: Option<crate::dates::PartialDate>,
+    /// Start shown under the album name: the album dates, or the first home picture.
+    pub display_start: Option<crate::dates::PartialDate>,
+    /// End shown under the album name: the album dates, or the last home picture.
+    pub display_end: Option<crate::dates::PartialDate>,
+    pub start_time: Option<crate::dates::TimeOfDay>,
+    pub end_time: Option<crate::dates::TimeOfDay>,
     pub pictures: Vec<Uuid>,
     /// Whole events whose pictures are part of the album.
     pub events: Vec<Uuid>,
@@ -632,7 +638,8 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                 place_location, place_city, place_region, place_country,
                 parent_id, date_mode,
                 start_precision, start_year, start_month, start_day,
-                end_precision, end_year, end_month, end_day, on_timeline
+                end_precision, end_year, end_month, end_day, on_timeline,
+                start_time, end_time
          FROM album WHERE id = ?1",
         params![id.to_string()],
         |row| {
@@ -653,6 +660,8 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                 catalog::date_from_row(row, 13)?,
                 catalog::date_from_row(row, 17)?,
                 row.get::<_, i64>(21)? != 0,
+                row.get::<_, Option<String>>(22)?,
+                row.get::<_, Option<String>>(23)?,
             ))
         },
     )
@@ -676,8 +685,23 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
             start,
             end,
             on_timeline,
+            start_time,
+            end_time,
         )| {
             let cover_picture_id = cover_picture_id.as_deref().map(parse_id).transpose()?;
+            let mode = layout::AlbumDateMode::parse(&date_mode).unwrap_or(layout::AlbumDateMode::Unknown);
+            let (first, last) = crate::album_cache::home_date_bounds(conn, id)?;
+            let (display_start, display_end) =
+                layout::album_display_range(mode, start, end, first, last);
+            let (start_time, end_time) = album_display_times(
+                conn,
+                id,
+                mode,
+                display_start,
+                display_end,
+                start_time.as_deref(),
+                end_time.as_deref(),
+            )?;
             let mut details = AlbumDetails {
                 id,
                 name,
@@ -686,6 +710,10 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
                 date_mode,
                 start,
                 end,
+                display_start,
+                display_end,
+                start_time,
+                end_time,
                 pictures: Vec::new(),
                 events: Vec::new(),
                 description,
@@ -712,6 +740,51 @@ pub fn album(conn: &Connection, id: Uuid) -> Result<AlbumDetails> {
             Ok(details)
         },
     )
+}
+
+fn album_display_times(
+    conn: &Connection,
+    id: Uuid,
+    mode: layout::AlbumDateMode,
+    start: Option<crate::dates::PartialDate>,
+    end: Option<crate::dates::PartialDate>,
+    stored_start: Option<&str>,
+    stored_end: Option<&str>,
+) -> Result<(
+    Option<crate::dates::TimeOfDay>,
+    Option<crate::dates::TimeOfDay>,
+)> {
+    if start.is_none() || start != end.or(start) {
+        return Ok((None, None));
+    }
+    if mode == layout::AlbumDateMode::Manual {
+        return Ok((
+            stored_start.and_then(crate::dates::TimeOfDay::parse),
+            stored_end.and_then(crate::dates::TimeOfDay::parse),
+        ));
+    }
+    let first = home_picture_time(conn, id, true)?;
+    let last = home_picture_time(conn, id, false)?;
+    Ok((first, last))
+}
+
+fn home_picture_time(
+    conn: &Connection,
+    album_id: Uuid,
+    earliest: bool,
+) -> Result<Option<crate::dates::TimeOfDay>> {
+    let order = if earliest { "ASC" } else { "DESC" };
+    let sql = format!(
+        "SELECT taken_time FROM picture
+         WHERE album_id = ?1 AND date_year IS NOT NULL
+         ORDER BY sort_key {order}, id {order}
+         LIMIT 1"
+    );
+    let taken: Option<String> = conn
+        .query_row(&sql, params![album_id.to_string()], |row| row.get(0))
+        .optional()?
+        .flatten();
+    Ok(taken.as_deref().and_then(crate::dates::TimeOfDay::parse))
 }
 
 /// Adds pictures to an album without removing the ones already there.
@@ -954,8 +1027,15 @@ pub fn delete_pictures(
         if !catalog::picture_exists(conn, *id)? {
             continue;
         }
+        let video_root = crate::settings::video_library(conn)?;
         for version in catalog::versions(conn, *id)? {
-            remove_library_file(root, &version.path);
+            if let Some(relative) = crate::video::relative_path(&version.path) {
+                if let Some(video_root) = video_root.as_deref() {
+                    remove_library_file(video_root, relative);
+                }
+            } else {
+                remove_library_file(root, &version.path);
+            }
             let thumb = thumbnails::thumbnail_path(thumbnails_dir, version.id);
             let _ = std::fs::remove_file(thumb);
         }

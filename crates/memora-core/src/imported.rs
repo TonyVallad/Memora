@@ -49,6 +49,9 @@ pub fn remember_file_people(root: &Path, conn: &Connection, batch_id: Uuid) -> R
     let versions = batch_versions(conn, batch_id)?;
     let mut stored = 0u32;
     for version in &versions {
+        if crate::video::relative_path(&version.path).is_some() {
+            continue;
+        }
         let path = layout::library_path(root, &version.path);
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,

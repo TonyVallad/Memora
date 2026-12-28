@@ -6,6 +6,7 @@ import { LibraryProblem } from "./components/LibraryProblem";
 import { LibrarySetup } from "./components/LibrarySetup";
 import { MainLayout } from "./components/MainLayout";
 import { ProfilePicker } from "./components/ProfilePicker";
+import { setActiveDateOrder } from "./dates";
 import { I18nProvider, resolveLanguage, useT } from "./i18n";
 
 /** Loads the status, opening the only profile directly when there is just one. */
@@ -39,6 +40,7 @@ export function App() {
   }, []);
 
   const activeProfile = findActiveProfile(status);
+  setActiveDateOrder(activeProfile?.dateOrder ?? "dayFirst");
   const language = resolveLanguage(activeProfile?.language ?? null, navigator.languages);
   const theme = activeProfile?.theme ?? "dark";
 

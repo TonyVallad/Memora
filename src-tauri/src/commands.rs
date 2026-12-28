@@ -202,6 +202,20 @@ pub fn set_clock_24h(
 }
 
 #[tauri::command]
+pub fn set_date_order(
+    state: State<'_, AppState>,
+    id: Uuid,
+    date_order: String,
+) -> CommandResult<UserProfile> {
+    let inner = state.lock();
+    Ok(profiles::set_date_order(
+        inner.library()?.conn(),
+        id,
+        &date_order,
+    )?)
+}
+
+#[tauri::command]
 pub fn set_preview_size(
     state: State<'_, AppState>,
     id: Uuid,

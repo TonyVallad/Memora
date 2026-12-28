@@ -15,7 +15,8 @@ export function galleryThumbId(hit: SearchHit, showFavorite: boolean): string {
 }
 
 export function fileNameFromPath(path: string): string {
-  const parts = path.replace(/\\/g, "/").split("/");
+  const relative = path.startsWith("video:") ? path.slice("video:".length) : path;
+  const parts = relative.replace(/\\/g, "/").split("/");
   return parts[parts.length - 1] || path;
 }
 
@@ -349,7 +350,13 @@ export function PictureGallery({
           <button
             type="button"
             className="gallery-list-main"
-            onClick={() => (selecting && onToggle ? onToggle(hit.id) : onOpen(index, sorted))}
+            onClick={() =>
+              selecting && onToggle
+                ? onToggle(hit.id)
+                : hit.video
+                  ? undefined
+                  : onOpen(index, sorted)
+            }
           >
             <span className="gallery-list-thumb">
               {hit.needsAlignment ? <AlignMark /> : null}
@@ -407,7 +414,9 @@ export function PictureGallery({
         <button
           type="button"
           className={chosen ? "tile selected" : "tile"}
-          onClick={() => (selecting && onToggle ? onToggle(hit.id) : onOpen(index, sorted))}
+          onClick={() =>
+            selecting && onToggle ? onToggle(hit.id) : hit.video ? undefined : onOpen(index, sorted)
+          }
         >
           {hit.hasThumbnail ? (
             <PictureHover

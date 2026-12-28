@@ -1,3 +1,4 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
 import {
@@ -10,6 +11,7 @@ import {
   type Language,
   type MetadataWriting,
   type PersonSummary,
+  type DateOrder,
   type Theme,
   type SiblingOrder,
   type TreeView,
@@ -117,6 +119,7 @@ export function SettingsSection({
               disabled={importRunning || rescan.progress !== null}
               onOpened={onChanged}
             />
+            <VideoLibrarySetting disabled={importRunning || rescan.progress !== null} />
           </section>
           <section>
             <h3>{t("settings-metadata")}</h3>
@@ -166,6 +169,37 @@ export function SettingsSection({
       )}
 
       {tab === "keywords" && <KeywordSettings />}
+    </div>
+  );
+}
+
+function VideoLibrarySetting({ disabled }: { disabled: boolean }) {
+  const t = useT();
+  const { libraryVersion } = useImport();
+  const [path, setPath] = useState<string | null>(null);
+  const { run, error } = useAction();
+
+  useEffect(() => {
+    void run(async () => setPath(await api.getVideoLibrary()));
+  }, [run, libraryVersion]);
+
+  return (
+    <div className="field">
+      <span>{t("settings-video-library")}</span>
+      <code>{path ?? t("settings-video-library-none")}</code>
+      <p className="muted">{t("settings-video-library-hint")}</p>
+      <ErrorText error={error} />
+      <button
+        disabled={disabled}
+        onClick={() =>
+          void open({ directory: true, multiple: false }).then((selected) => {
+            if (typeof selected !== "string") return;
+            void run(async () => setPath(await api.setVideoLibrary(selected)));
+          })
+        }
+      >
+        {t("settings-video-library-choose")}
+      </button>
     </div>
   );
 }
@@ -666,6 +700,22 @@ function PersonalSettings({
             }
           />
           <span>{t("settings-clock-24h")}</span>
+        </label>
+        <label className="field" title={t("settings-date-order-tip")}>
+          <span>{t("settings-date-order")}</span>
+          <select
+            value={profile.dateOrder ?? "dayFirst"}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setDateOrder(profile.id, e.target.value as DateOrder);
+                await onChanged();
+              })
+            }
+          >
+            <option value="dayFirst">{t("settings-date-order-day")}</option>
+            <option value="monthFirst">{t("settings-date-order-month")}</option>
+          </select>
         </label>
         <label className="field" title={t("settings-picture-gap-tip")}>
           <span>{t("settings-picture-gap")}</span>

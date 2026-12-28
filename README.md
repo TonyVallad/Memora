@@ -12,7 +12,9 @@ Built with Rust, Tauri, React and TypeScript. Windows first, Linux soon after.
 
 ## Install and run
 
-These steps clone the repository and start Memora from source. There is no packaged installer yet.
+To install a Windows build on another computer, follow [INSTALL.md](INSTALL.md).
+
+These steps clone the repository and start Memora from source.
 
 ### Prerequisites
 
@@ -20,6 +22,7 @@ These steps clone the repository and start Memora from source. There is no packa
 - [Rust](https://www.rust-lang.org/tools/install) stable, 1.94 or newer
 - [Node.js](https://nodejs.org/) 24 or newer
 - pnpm 10 (`corepack enable`, then `corepack prepare pnpm@10 --activate`)
+- [ffmpeg](https://ffmpeg.org/) on the PATH, optional, for video thumbnails
 
 On Windows, also install:
 
@@ -53,7 +56,7 @@ The first start compiles the app, so it takes longer. That compile downloads the
 2. Create the first user profile. The profile remembers language, theme, and other personal settings.
 3. Use Import to copy pictures into the library.
 
-A release build, and where the Windows and Linux artifacts are written, is described in [docs/RELEASE.md](docs/RELEASE.md).
+A release build, and where the Windows and Linux artifacts are written, is described in [docs/RELEASE.md](docs/RELEASE.md). Installing that Windows build is described in [INSTALL.md](INSTALL.md).
 
 ## Status
 
@@ -64,6 +67,7 @@ See the [roadmap](docs/ROADMAP.md) for what is next, and the [changelog](CHANGEL
 - [Product specification](docs/SPEC.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Roadmap](docs/ROADMAP.md)
+- [Install on another computer](INSTALL.md)
 - [Release builds](docs/RELEASE.md)
 - [Changelog](CHANGELOG.md)
 - [Agent guidelines](AGENTS.md)

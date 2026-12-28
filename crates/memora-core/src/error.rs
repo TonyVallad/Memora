@@ -130,6 +130,14 @@ pub enum CoreError {
 
     #[error("library reorganize cannot run: {0}")]
     ReorganizeBlocked(String),
+
+    #[error("choose a video library folder before importing videos")]
+    VideoLibraryMissing,
+
+    #[error(
+        "the video library folder cannot be inside the picture library, or the other way around"
+    )]
+    VideoLibraryOverlap,
 }
 
 impl CoreError {

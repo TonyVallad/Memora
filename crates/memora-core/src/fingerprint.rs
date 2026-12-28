@@ -13,6 +13,21 @@ pub fn file_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+/// File hash read in chunks, so a large video is not loaded into memory.
+pub fn file_hash_path(path: &std::path::Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
 /// Image hash computed from the file structure, when the format allows it.
 /// Returns `None` when the decoded pixels must be hashed instead (TIFF) or the structure
 /// can't be parsed.

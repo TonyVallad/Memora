@@ -19,38 +19,6 @@ export function offeredPerson(face: FaceView): SuggestedPerson | null {
   return { id: candidate.personId, name: candidate.name };
 }
 
-/** Best match for a group of similar untagged faces, if any candidate exists. */
-export function groupBestMatch(faces: FaceView[]): SuggestedPerson | null {
-  const votes = new Map<string, { name: string | null; count: number; score: number }>();
-  for (const face of faces) {
-    const candidate = face.candidates[0];
-    if (!candidate) continue;
-    const current = votes.get(candidate.personId);
-    if (current) {
-      current.count += 1;
-      current.score = Math.max(current.score, candidate.score);
-      if (!current.name) current.name = candidate.name;
-    } else {
-      votes.set(candidate.personId, {
-        name: candidate.name,
-        count: 1,
-        score: candidate.score,
-      });
-    }
-  }
-  let best: { id: string; name: string | null; count: number; score: number } | null = null;
-  for (const [id, vote] of votes) {
-    if (
-      !best ||
-      vote.count > best.count ||
-      (vote.count === best.count && vote.score > best.score)
-    ) {
-      best = { id, name: vote.name, count: vote.count, score: vote.score };
-    }
-  }
-  return best ? { id: best.id, name: best.name } : null;
-}
-
 /** Groups suggestions by person. Larger groups first; unnamed faces last. */
 export function groupSuggestedFaces(faces: FaceView[]): SuggestedGroup[] {
   const groups = new Map<string, SuggestedGroup>();

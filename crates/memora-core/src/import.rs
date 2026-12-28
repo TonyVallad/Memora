@@ -73,18 +73,40 @@ pub struct ImportFailure {
 pub struct ImportSummary {
     pub progress: ImportProgress,
     pub failures: Vec<ImportFailure>,
+    /// Files that are neither pictures nor videos.
+    pub skipped_files: Vec<SkippedFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedFile {
+    pub name: String,
+    pub path: String,
+    /// File modified time, seconds since the Unix epoch.
+    pub modified: Option<i64>,
+    pub size: u64,
 }
 
 /// Where the library lives, for an import run.
 pub struct LibraryPaths<'a> {
     pub root: &'a Path,
     pub thumbnails_dir: &'a Path,
+    /// Video library folder, when one has been chosen.
+    pub video_root: Option<&'a Path>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MediaKind {
+    Picture,
+    Video,
+}
+
+#[derive(Clone)]
 struct Candidate {
     path: PathBuf,
     /// Folder the user chose (or the file's own folder), limiting where folder hints come from.
     source_root: PathBuf,
+    kind: MediaKind,
 }
 
 struct Analyzed {
@@ -110,6 +132,10 @@ pub fn run_import(
 ) -> Result<ImportSummary> {
     let library_root = canonical(library.root)?;
     ensure_sources_outside_library(sources, &library_root)?;
+    let video_root = video_library_for_import(conn, library.video_root, &library_root)?;
+    if let Some(video_root) = video_root.as_deref() {
+        ensure_sources_outside_library(sources, video_root)?;
+    }
     tracing::info!(sources = sources.len(), "import started");
 
     let mut progress = ImportProgress {
@@ -123,11 +149,22 @@ pub fn run_import(
     };
     on_progress(&progress);
 
-    let (candidates, skipped) = scan(sources, &library_root);
+    let (candidates, skipped_files) = scan(sources, &library_root, video_root.as_deref());
+    if candidates
+        .iter()
+        .any(|candidate| candidate.kind == MediaKind::Video)
+        && video_root.is_none()
+    {
+        return Err(CoreError::VideoLibraryMissing);
+    }
     progress.total = candidates.len();
-    progress.skipped = skipped;
+    progress.skipped = skipped_files.len();
     progress.phase = ImportPhase::Importing;
-    tracing::debug!(found = candidates.len(), skipped, "scan finished");
+    tracing::debug!(
+        found = candidates.len(),
+        skipped = skipped_files.len(),
+        "scan finished"
+    );
     on_progress(&progress);
 
     let mut failures = Vec::new();
@@ -149,7 +186,17 @@ pub fn run_import(
 
     let next = AtomicUsize::new(0);
     let next = &next;
-    let candidates = &candidates;
+    let picture_candidates: Vec<Candidate> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == MediaKind::Picture)
+        .cloned()
+        .collect();
+    let video_candidates: Vec<Candidate> = candidates
+        .iter()
+        .filter(|candidate| candidate.kind == MediaKind::Video)
+        .cloned()
+        .collect();
+    let candidates = &picture_candidates;
 
     std::thread::scope(|scope| {
         let (sender, receiver) = mpsc::sync_channel::<AnalyzeResult>(worker_count * 2);
@@ -162,10 +209,7 @@ pub fn run_import(
                     let Some(candidate) = candidates.get(index) else {
                         break;
                     };
-                    let candidate = Candidate {
-                        path: candidate.path.clone(),
-                        source_root: candidate.source_root.clone(),
-                    };
+                    let candidate = candidate.clone();
                     let result = analyze(candidate, known_hashes);
                     if sender.send(result).is_err() {
                         break;
@@ -207,6 +251,32 @@ pub fn run_import(
         }
     });
 
+    for candidate in &video_candidates {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Some(video_root) = video_root.as_deref() else {
+            break;
+        };
+        match place_video(library, video_root, conn, candidate, &mut seen_hashes) {
+            Ok(Placed::Imported(picture)) => {
+                progress.imported += 1;
+                imported_pictures.push(picture);
+            }
+            Ok(Placed::Duplicate) => progress.duplicates += 1,
+            Err((path, reason)) => {
+                tracing::warn!(path = %path.display(), ?reason, "could not import video");
+                progress.failed += 1;
+                failures.push(ImportFailure {
+                    path: path.display().to_string(),
+                    reason,
+                });
+            }
+        }
+        progress.processed += 1;
+        on_progress(&progress);
+    }
+
     if !imported_pictures.is_empty()
         && let Some(batch_id) = intake::record(conn, &imported_pictures)?
     {
@@ -227,7 +297,32 @@ pub fn run_import(
         phase = ?progress.phase,
         "import finished"
     );
-    Ok(ImportSummary { progress, failures })
+    Ok(ImportSummary {
+        progress,
+        failures,
+        skipped_files,
+    })
+}
+
+fn video_library_for_import(
+    conn: &Connection,
+    configured: Option<&Path>,
+    picture_root: &Path,
+) -> Result<Option<PathBuf>> {
+    let Some(path) = configured
+        .map(Path::to_path_buf)
+        .or(crate::settings::video_library(conn)?)
+    else {
+        return Ok(None);
+    };
+    if !path.is_dir() {
+        return Err(CoreError::VideoLibraryMissing);
+    }
+    let video_root = canonical(&path)?;
+    if crate::video::folders_overlap(picture_root, &video_root) {
+        return Err(CoreError::VideoLibraryOverlap);
+    }
+    Ok(Some(video_root))
 }
 
 fn canonical(path: &Path) -> Result<PathBuf> {
@@ -244,22 +339,23 @@ fn ensure_sources_outside_library(sources: &[PathBuf], library_root: &Path) -> R
     Ok(())
 }
 
-/// Lists supported files. Folders inside the library and hidden folders are not entered.
-fn scan(sources: &[PathBuf], library_root: &Path) -> (Vec<Candidate>, usize) {
+/// Lists pictures and videos. Other files are recorded so the summary can name them.
+fn scan(
+    sources: &[PathBuf],
+    library_root: &Path,
+    video_root: Option<&Path>,
+) -> (Vec<Candidate>, Vec<SkippedFile>) {
     let mut candidates = Vec::new();
-    let mut skipped = 0;
+    let mut skipped = Vec::new();
 
     for source in sources {
         if source.is_file() {
-            if formats::has_supported_extension(source) {
-                let root = source.parent().unwrap_or(source).to_path_buf();
-                candidates.push(Candidate {
-                    path: source.clone(),
-                    source_root: root,
-                });
-            } else {
-                skipped += 1;
-            }
+            classify(
+                source,
+                source.parent().unwrap_or(source),
+                &mut candidates,
+                &mut skipped,
+            );
             continue;
         }
 
@@ -268,7 +364,7 @@ fn scan(sources: &[PathBuf], library_root: &Path) -> (Vec<Candidate>, usize) {
             .sort_by_file_name()
             .into_iter()
             .filter_entry(|entry| {
-                entry.depth() == 0 || !is_excluded_dir(entry.path(), library_root)
+                entry.depth() == 0 || !is_excluded_dir(entry.path(), library_root, video_root)
             });
         for entry in walker {
             let entry = match entry {
@@ -281,20 +377,47 @@ fn scan(sources: &[PathBuf], library_root: &Path) -> (Vec<Candidate>, usize) {
             if !entry.file_type().is_file() {
                 continue;
             }
-            if formats::has_supported_extension(entry.path()) {
-                candidates.push(Candidate {
-                    path: entry.into_path(),
-                    source_root: source.clone(),
-                });
-            } else {
-                skipped += 1;
-            }
+            classify(&entry.into_path(), source, &mut candidates, &mut skipped);
         }
     }
     (candidates, skipped)
 }
 
-fn is_excluded_dir(path: &Path, library_root: &Path) -> bool {
+fn classify(
+    path: &Path,
+    source_root: &Path,
+    candidates: &mut Vec<Candidate>,
+    skipped: &mut Vec<SkippedFile>,
+) {
+    let kind = if formats::has_supported_extension(path) {
+        Some(MediaKind::Picture)
+    } else if crate::video::has_video_extension(path) {
+        Some(MediaKind::Video)
+    } else {
+        None
+    };
+    if let Some(kind) = kind {
+        candidates.push(Candidate {
+            path: path.to_path_buf(),
+            source_root: source_root.to_path_buf(),
+            kind,
+        });
+        return;
+    }
+    let meta = path.metadata().ok();
+    skipped.push(SkippedFile {
+        name: path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("file")
+            .to_owned(),
+        path: path.display().to_string(),
+        modified: crate::video::file_modified_unix(path),
+        size: meta.map(|meta| meta.len()).unwrap_or(0),
+    });
+}
+
+fn is_excluded_dir(path: &Path, library_root: &Path, video_root: Option<&Path>) -> bool {
     if !path.is_dir() {
         return false;
     }
@@ -303,9 +426,9 @@ fn is_excluded_dir(path: &Path, library_root: &Path) -> bool {
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.starts_with('.'));
     hidden
-        || path
-            .canonicalize()
-            .is_ok_and(|p| p.starts_with(library_root))
+        || path.canonicalize().is_ok_and(|p| {
+            p.starts_with(library_root) || video_root.is_some_and(|root| p.starts_with(root))
+        })
 }
 
 /// Files whose structural hash is already in the library are not decoded: they will be
@@ -488,6 +611,133 @@ fn place(
     Ok(Placed::Imported(placed))
 }
 
+fn place_video(
+    library: &LibraryPaths<'_>,
+    video_root: &Path,
+    conn: &mut Connection,
+    candidate: &Candidate,
+    seen_hashes: &mut HashSet<String>,
+) -> std::result::Result<Placed, (PathBuf, FailureReason)> {
+    let source = candidate.path.clone();
+    let fail = |reason| (source.clone(), reason);
+    let file_hash =
+        fingerprint::file_hash_path(&source).map_err(|_| fail(FailureReason::Unreadable))?;
+    let image_hash = format!("video:{file_hash}");
+    let already_known =
+        catalog::image_hash_exists(conn, &image_hash).map_err(|_| fail(FailureReason::Database))?;
+    if already_known || !seen_hashes.insert(image_hash.clone()) {
+        tracing::debug!(path = %source.display(), "duplicate video skipped");
+        return Ok(Placed::Duplicate);
+    }
+    let hint = layout::folder_hint(&source, &candidate.source_root);
+    let file_name = source.file_name().and_then(|name| name.to_str());
+    let (taken_date, taken_time) = crate::video::video_taken(&source);
+    let date = layout::picture_date(taken_date, hint.as_ref(), file_name);
+    let folder = layout::loose_picture_folder(date);
+    let event = layout::EventKey {
+        date: date.map(|value| match value {
+            crate::dates::PartialDate::Day { year, .. }
+            | crate::dates::PartialDate::Month { year, .. } => {
+                crate::dates::PartialDate::Year { year }
+            }
+            other => other,
+        }),
+        label: None,
+    };
+    let destination_dir = folder
+        .split('/')
+        .fold(video_root.to_path_buf(), |path, part| path.join(part));
+    std::fs::create_dir_all(&destination_dir).map_err(|_| fail(FailureReason::CopyFailed))?;
+    let original_name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("video");
+    let stored_name =
+        layout::unique_file_name(&layout::sanitize_file_name(original_name), |name| {
+            destination_dir.join(name).exists()
+        });
+    let destination = destination_dir.join(&stored_name);
+    copy_verified_stream(&source, &destination, &file_hash).map_err(fail)?;
+
+    let picture_id = Uuid::new_v4();
+    let thumb_path = thumbnails::thumbnail_path(library.thumbnails_dir, picture_id);
+    let has_thumbnail = crate::video::write_thumbnail(&destination, &thumb_path);
+    let relative = format!("{folder}/{stored_name}");
+    let stored = crate::video::stored_path(&relative);
+    let source_text = source.display().to_string();
+    let format = crate::video::extension(&source).unwrap_or_else(|| "mp4".to_owned());
+    let file_size = destination.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let place = metadata::PlaceName {
+        location: None,
+        city: None,
+        region: None,
+        country: None,
+    };
+    let record = catalog::find_or_create_event(conn, &event, &folder).and_then(|event_id| {
+        let picture = NewPicture {
+            id: picture_id,
+            event_id,
+            date,
+            time: taken_time,
+            description: None,
+            gps: None,
+            place: &place,
+            camera_make: None,
+            camera_model: None,
+            keywords: &[],
+            has_thumbnail,
+        };
+        catalog::insert_video(
+            conn,
+            &picture,
+            &catalog::NewVideo {
+                path: &stored,
+                format: &format,
+                image_hash: &image_hash,
+                file_hash: &file_hash,
+                file_size,
+                source_path: Some(&source_text),
+                file_modified: metadata::file_stamp(&destination),
+            },
+        )
+    });
+    if let Err(error) = record {
+        tracing::error!(%error, path = %source.display(), "could not record video, rolling back copy");
+        let _ = std::fs::remove_file(&destination);
+        let _ = std::fs::remove_file(thumb_path);
+        return Err(fail(FailureReason::Database));
+    }
+    tracing::debug!(path = %stored, "video imported");
+    Ok(Placed::Imported(ImportedPicture {
+        picture_id,
+        source_id: candidate.source_root.display().to_string(),
+        folder: intake::relative_folder(&source, &candidate.source_root),
+    }))
+}
+
+/// Copies a large file without loading it, checks the copy's hash, then renames it into place.
+fn copy_verified_stream(
+    source: &Path,
+    destination: &Path,
+    expected_hash: &str,
+) -> std::result::Result<(), FailureReason> {
+    let file_name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("video");
+    let temporary = destination.with_file_name(format!(".{file_name}.memora-tmp"));
+    std::fs::copy(source, &temporary).map_err(|_| FailureReason::CopyFailed)?;
+    let copied = fingerprint::file_hash_path(&temporary).map_err(|_| FailureReason::CopyFailed)?;
+    if copied != expected_hash {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(FailureReason::CopyMismatch);
+    }
+    std::fs::rename(&temporary, destination).map_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+        FailureReason::CopyFailed
+    })
+}
+
 /// Copies through a temporary file, checks the copy's hash, then renames it into place.
 fn copy_verified(
     source: &Path,
@@ -555,6 +805,7 @@ mod tests {
         let paths = LibraryPaths {
             root: &f.library,
             thumbnails_dir: &f.thumbnails,
+            video_root: None,
         };
         run_import(
             &paths,
@@ -673,6 +924,7 @@ mod tests {
         let paths = LibraryPaths {
             root: &f.library,
             thumbnails_dir: &f.thumbnails,
+            video_root: None,
         };
         let result = run_import(
             &paths,
@@ -844,5 +1096,68 @@ mod tests {
         assert_eq!(albums.len(), 1);
         assert_eq!(albums[0].name, "Rome");
         assert_eq!(albums[0].event_id, Some(event_id));
+    }
+
+    #[test]
+    fn videos_need_a_video_library_and_other_files_are_listed() {
+        let mut f = fixture();
+        std::fs::write(f.source.join("clip.mp4"), b"not a real movie").unwrap();
+        std::fs::write(f.source.join("notes.txt"), "skip me").unwrap();
+
+        let paths = LibraryPaths {
+            root: &f.library,
+            thumbnails_dir: &f.thumbnails,
+            video_root: None,
+        };
+        let source = f.source.clone();
+        let missing = run_import(
+            &paths,
+            &mut f.conn,
+            &[source],
+            &AtomicBool::new(false),
+            &mut |_| {},
+        );
+        assert!(matches!(missing, Err(CoreError::VideoLibraryMissing)));
+
+        let videos = f.library.parent().unwrap().join("videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        crate::settings::choose_video_library(&f.conn, &f.library, &videos).unwrap();
+        let paths = LibraryPaths {
+            root: &f.library,
+            thumbnails_dir: &f.thumbnails,
+            video_root: Some(&videos),
+        };
+        let summary = run_import(
+            &paths,
+            &mut f.conn,
+            &[f.source.clone()],
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(summary.progress.imported, 1);
+        assert_eq!(summary.skipped_files.len(), 1);
+        assert_eq!(summary.skipped_files[0].name, "notes.txt");
+        assert!(summary.skipped_files[0].size > 0);
+        let stored: String = f
+            .conn
+            .query_row(
+                "SELECT path FROM version WHERE path LIKE 'video:%'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let relative = crate::video::relative_path(&stored).unwrap();
+        assert!(
+            videos
+                .join(relative.replace('/', std::path::MAIN_SEPARATOR_STR))
+                .is_file()
+        );
+        assert!(f.source.join("clip.mp4").is_file());
+        let kind: String = f
+            .conn
+            .query_row("SELECT kind FROM picture", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kind, "video");
     }
 }

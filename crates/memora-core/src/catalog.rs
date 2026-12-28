@@ -59,6 +59,8 @@ pub struct PictureThumb {
     pub primary_version_id: Option<Uuid>,
     /// Original version id — used when the gallery is set to show originals.
     pub original_version_id: Option<Uuid>,
+    pub video: bool,
+    pub file_name: Option<String>,
 }
 
 /// Loads a picture thumb with primary/original version ids for gallery display.
@@ -68,7 +70,9 @@ pub fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<PictureThumb>
                 (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
                 (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
                 (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
-                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1),
+                p.kind,
+                (SELECT path FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
          FROM picture p WHERE p.id = ?1",
         params![id.to_string()],
         |row| {
@@ -87,12 +91,24 @@ pub fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<PictureThumb>
                     .as_deref()
                     .map(parse_uuid)
                     .transpose()?,
+                video: row.get::<_, String>(5)? == "video",
+                file_name: file_name_of(row.get::<_, Option<String>>(6)?),
             })
         },
     )
     .optional()?
     .map(Ok)
     .transpose()
+}
+
+fn file_name_of(path: Option<String>) -> Option<String> {
+    let path = path?;
+    let relative = crate::video::relative_path(&path).unwrap_or(&path);
+    relative
+        .rsplit('/')
+        .next()
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -202,6 +218,76 @@ pub fn insert_picture_row(conn: &Connection, picture: &NewPicture<'_>) -> Result
     Ok(())
 }
 
+/// File record for a video. The path is stored with the `video:` prefix.
+pub struct NewVideo<'a> {
+    pub path: &'a str,
+    pub format: &'a str,
+    pub image_hash: &'a str,
+    pub file_hash: &'a str,
+    pub file_size: u64,
+    pub source_path: Option<&'a str>,
+    pub file_modified: Option<i64>,
+}
+
+/// Inserts a video and its file record. The stored path is relative to the video library.
+pub fn insert_video(
+    conn: &mut Connection,
+    picture: &NewPicture<'_>,
+    video: &NewVideo<'_>,
+) -> Result<()> {
+    let tx = conn.transaction()?;
+    let now = now_unix();
+    let date = picture.date;
+    tx.execute(
+        "INSERT INTO picture (id, event_id, date_precision, date_year, date_month, date_day, taken_time,
+                              sort_key, description, latitude, longitude, altitude, camera_make, camera_model,
+                              has_thumbnail, imported_at, place_location, place_city, place_region, place_country,
+                              kind)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, 'video')",
+        params![
+            picture.id.to_string(),
+            picture.event_id.to_string(),
+            date.map(|d| d.precision()),
+            date.map(|d| d.year()),
+            date.and_then(|d| d.month_value()),
+            date.and_then(|d| d.day_value()),
+            picture.time.map(time_text),
+            date.map(|d| d.sort_key(picture.time)),
+            picture.description,
+            picture.gps.map(|g| g.latitude),
+            picture.gps.map(|g| g.longitude),
+            picture.gps.and_then(|g| g.altitude),
+            picture.camera_make,
+            picture.camera_model,
+            picture.has_thumbnail,
+            now,
+            picture.place.location,
+            picture.place.city,
+            picture.place.region,
+            picture.place.country,
+        ],
+    )?;
+    tx.execute(
+        "INSERT INTO version (id, picture_id, path, kind, is_primary, format, image_hash, file_hash, file_size,
+                              width, height, orientation, source_path, created_at, file_modified, faces_scanned)
+         VALUES (?1, ?2, ?3, 'original', 1, ?4, ?5, ?6, ?7, NULL, NULL, NULL, ?8, ?9, ?10, 1)",
+        params![
+            Uuid::new_v4().to_string(),
+            picture.id.to_string(),
+            video.path,
+            video.format,
+            video.image_hash,
+            video.file_hash,
+            video.file_size as i64,
+            video.source_path,
+            now,
+            video.file_modified,
+        ],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Inserts a picture with its original version and keywords, in one transaction.
 pub fn insert_picture(
     conn: &mut Connection,
@@ -285,7 +371,9 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
                 (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1),
                 (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1),
                 (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
-                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1),
+                p.kind,
+                (SELECT path FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
          FROM event e
          LEFT JOIN picture p ON p.event_id = e.id
          WHERE p.id IS NOT NULL
@@ -319,6 +407,8 @@ pub fn gallery(conn: &Connection) -> Result<Vec<GalleryEvent>> {
                         .as_deref()
                         .map(parse_uuid)
                         .transpose()?,
+                    video: row.get::<_, Option<String>>(18)?.as_deref() == Some("video"),
+                    file_name: file_name_of(row.get(19)?),
                 })
             })
             .transpose()?;
@@ -352,7 +442,9 @@ pub fn recent_pictures(conn: &Connection, limit: u32) -> Result<Vec<PictureThumb
                 (SELECT width FROM version WHERE picture_id = p.id AND is_primary = 1),
                 (SELECT height FROM version WHERE picture_id = p.id AND is_primary = 1),
                 (SELECT id FROM version WHERE picture_id = p.id AND is_primary = 1 LIMIT 1),
-                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
+                (SELECT id FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1),
+                p.kind,
+                (SELECT path FROM version WHERE picture_id = p.id AND kind = 'original' LIMIT 1)
          FROM picture p ORDER BY p.imported_at DESC, p.sort_key DESC LIMIT ?1",
     )?;
     let pictures = stmt
@@ -372,6 +464,8 @@ pub fn recent_pictures(conn: &Connection, limit: u32) -> Result<Vec<PictureThumb
                     .as_deref()
                     .map(parse_uuid)
                     .transpose()?,
+                video: row.get::<_, String>(6)? == "video",
+                file_name: file_name_of(row.get(7)?),
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -818,10 +912,18 @@ pub fn update_event(conn: &Connection, id: Uuid, key: &EventKey, folder: &str) -
 pub fn move_version_paths(conn: &Connection, old_folder: &str, new_folder: &str) -> Result<usize> {
     let old_prefix = format!("{old_folder}/");
     let length = old_prefix.chars().count() as i64;
-    Ok(conn.execute(
+    let pictures = conn.execute(
         "UPDATE version SET path = ?2 || substr(path, ?3 + 1) WHERE substr(path, 1, ?3) = ?1",
         params![old_prefix, format!("{new_folder}/"), length],
-    )?)
+    )?;
+    let video_old = crate::video::stored_path(&old_prefix);
+    let video_new = crate::video::stored_path(&format!("{new_folder}/"));
+    let video_length = video_old.chars().count() as i64;
+    let videos = conn.execute(
+        "UPDATE version SET path = ?2 || substr(path, ?3 + 1) WHERE substr(path, 1, ?3) = ?1",
+        params![video_old, video_new, video_length],
+    )?;
+    Ok(pictures + videos)
 }
 
 pub fn set_version_path(conn: &Connection, version_id: Uuid, path: &str) -> Result<()> {
@@ -1108,7 +1210,8 @@ pub fn set_perceptual_hash(conn: &Connection, version_id: Uuid, hash: &str) -> R
 
 pub fn versions_without_perceptual_hash(conn: &Connection) -> Result<Vec<(Uuid, String)>> {
     let mut stmt = conn.prepare(
-        "SELECT id, path FROM version WHERE perceptual_hash IS NULL AND format != 'heic'",
+        "SELECT id, path FROM version
+         WHERE perceptual_hash IS NULL AND format != 'heic' AND path NOT LIKE 'video:%'",
     )?;
     let rows = stmt
         .query_map([], |row| {

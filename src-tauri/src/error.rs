@@ -33,6 +33,8 @@ pub enum CommandError {
     RelationshipExists,
     RelationshipInvalid,
     ReorganizeBlocked { message: String },
+    VideoLibraryMissing,
+    VideoLibraryOverlap,
     PictureNotFound,
     EventNotFound,
     EventFolderTaken { folder: String },
@@ -87,6 +89,8 @@ impl From<CoreError> for CommandError {
             CoreError::RelationshipExists => Self::RelationshipExists,
             CoreError::RelationshipInvalid => Self::RelationshipInvalid,
             CoreError::ReorganizeBlocked(message) => Self::ReorganizeBlocked { message },
+            CoreError::VideoLibraryMissing => Self::VideoLibraryMissing,
+            CoreError::VideoLibraryOverlap => Self::VideoLibraryOverlap,
             other => {
                 tracing::error!(error = %other, "command failed");
                 Self::Internal {

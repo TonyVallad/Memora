@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import {
   api,
@@ -13,7 +13,8 @@ import {
   type SearchHit,
   type TimeOfDay,
 } from "../api";
-import { useT } from "../i18n";
+import { formatDateRange, formatTime, sameDay } from "../dates";
+import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { BackButton, cardStyle, SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { usePickerHold } from "../pickerHold";
@@ -22,6 +23,7 @@ import { BulkDateDialog } from "./BulkDateDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
 import { dismissPreviews, PictureHover } from "./FaceCrop";
+import { fileNameFromPath } from "./PictureGallery";
 import { MapView } from "./MapSection";
 import { usePeople } from "./NameField";
 import { PersonName } from "./PersonName";
@@ -52,7 +54,12 @@ interface Props {
   kind: "album" | "event";
   title: string;
   description: string | null;
-  dates: string | null;
+  rangeStart: PartialDate | null;
+  rangeEnd: PartialDate | null;
+  rangeStartTime: TimeOfDay | null;
+  rangeEndTime: TimeOfDay | null;
+  /** Dates were set on the album, rather than taken from the pictures. */
+  datesForced?: boolean;
   cover: PictureThumb | null;
   thumbnailsDir: string;
   hits: SearchHit[];
@@ -88,7 +95,11 @@ export function CollectionView({
   kind,
   title,
   description,
-  dates,
+  rangeStart,
+  rangeEnd,
+  rangeStartTime,
+  rangeEndTime,
+  datesForced = false,
   cover,
   thumbnailsDir,
   hits,
@@ -119,7 +130,7 @@ export function CollectionView({
 }: Props) {
   const t = useT();
   const { cards } = usePreviewSizes();
-  const { refresh } = useImport();
+  const { refresh, libraryVersion } = useImport();
   const [tab, setTab] = useState<Tab>(initialTab);
   const [showNames, setShowNames] = useState(false);
   const [showFavorite, setShowFavorite] = useState(true);
@@ -137,14 +148,9 @@ export function CollectionView({
   const [coverPickOpen, setCoverPickOpen] = useState(false);
   const [galleryChromeHost, setGalleryChromeHost] = useState<HTMLDivElement | null>(null);
   const [groupByDate, setGroupByDate] = useState(true);
-  const [timelineEnds, setTimelineEnds] = useState<{ start: string; end: string } | null>(null);
+  const [hour24, setHour24] = useState(true);
   const { run, error, busy } = useAction();
-
-  const rememberEnds = useCallback((start: string, end: string) => {
-    setTimelineEnds((current) =>
-      current && current.start === start && current.end === end ? current : { start, end },
-    );
-  }, []);
+  const language = useLanguage();
 
   useEffect(() => {
     let cancelled = false;
@@ -155,12 +161,13 @@ export function CollectionView({
         setShowNames(found.galleryShowNames ?? false);
         setShowFavorite(found.galleryShowFavorite ?? true);
         setGroupByDate(found.galleryGroupByDate ?? true);
+        setHour24(found.clock24h ?? true);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [profileId]);
+  }, [profileId, libraryVersion]);
 
   useEffect(() => {
     if (tab !== "people") return;
@@ -227,14 +234,15 @@ export function CollectionView({
             <h3>{title}</h3>
             <span className="muted">{t("picture-count", { count: hits.length })}</span>
           </div>
-          {tab === "timeline" && timelineEnds ? (
-            <p className="collection-ends muted">
-              <span>{timelineEnds.start}</span>
-              <span>{timelineEnds.end}</span>
-            </p>
-          ) : (
-            dates && <p className="muted">{dates}</p>
-          )}
+          <CollectionRange
+            start={rangeStart}
+            end={rangeEnd}
+            startTime={rangeStartTime}
+            endTime={rangeEndTime}
+            forced={datesForced}
+            language={language}
+            hour24={hour24}
+          />
           {description && <p>{description}</p>}
         </div>
       </header>
@@ -439,6 +447,7 @@ export function CollectionView({
               groupByDate={groupByDate}
               preferChronological={kind === "album" || kind === "event"}
               onOpen={(index, sortedHits) => {
+                if (sortedHits[index]?.video) return;
                 setViewerHits(sortedHits);
                 setOpen(index);
               }}
@@ -454,8 +463,8 @@ export function CollectionView({
               albumId={albumId}
               eventId={eventId}
               showEnds={false}
-              onEnds={rememberEnds}
               onOpen={(id, shown) => {
+                if (shown.find((hit) => hit.id === id)?.video) return;
                 setViewerHits(shown);
                 setOpen(shown.findIndex((hit) => hit.id === id));
               }}
@@ -667,6 +676,61 @@ export function CoverPicker({
   );
 }
 
+function CollectionRange({
+  start,
+  end,
+  startTime,
+  endTime,
+  forced,
+  language,
+  hour24,
+}: {
+  start: PartialDate | null;
+  end: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
+  forced: boolean;
+  language: ReturnType<typeof useLanguage>;
+  hour24: boolean;
+}) {
+  const t = useT();
+  const text = formatDateRange(start, end, language, t);
+  if (!text) return null;
+  const showTimes = sameDay(start, end ?? start) && (startTime !== null || endTime !== null);
+  const times = showTimes ? rangeTimes(startTime, endTime, hour24) : null;
+  return (
+    <p className="collection-range muted">
+      <span className="collection-range-date">
+        {forced && (
+          <span
+            className="album-dates-set"
+            title={t("album-dates-from-album")}
+            aria-label={t("album-dates-from-album")}
+          >
+            <svg className="album-dates-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="4" y="5" width="16" height="15" rx="2" />
+              <path d="M8 3v4M16 3v4M4 10h16" />
+            </svg>
+          </span>
+        )}
+        {text}
+      </span>
+      {times && <span className="collection-range-times">{times}</span>}
+    </p>
+  );
+}
+
+function rangeTimes(
+  startTime: TimeOfDay | null,
+  endTime: TimeOfDay | null,
+  hour24: boolean,
+): string | null {
+  if (startTime && endTime)
+    return `${formatTime(startTime, hour24)} → ${formatTime(endTime, hour24)}`;
+  const only = startTime ?? endTime;
+  return only ? formatTime(only, hour24) : null;
+}
+
 function hitAsThumb(hit: SearchHit): PictureThumb {
   return {
     id: hit.id,
@@ -675,6 +739,8 @@ function hitAsThumb(hit: SearchHit): PictureThumb {
     height: hit.height,
     primaryVersionId: hit.primaryVersionId,
     originalVersionId: hit.originalVersionId,
+    video: hit.video,
+    fileName: fileNameFromPath(hit.path),
   };
 }
 

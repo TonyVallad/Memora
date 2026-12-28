@@ -226,9 +226,11 @@ function GalleryWithPanel({
               view={view}
               showFavorite={showFavorite}
               selectedPictureId={null}
-              onSelectPicture={(id) =>
-                setViewerIndex(pictures.findIndex((picture) => picture.id === id))
-              }
+              onSelectPicture={(id) => {
+                const picture = pictures.find((item) => item.id === id);
+                if (!picture || picture.video) return;
+                setViewerIndex(pictures.findIndex((item) => item.id === id));
+              }}
               onEditEvent={(id) => setSelection({ kind: "event", id, mode: "event" })}
               onDeleteEvent={(id) =>
                 void run(async () => {
@@ -246,7 +248,11 @@ function GalleryWithPanel({
               names={names}
               showFavorite={showFavorite}
               place="library"
-              onOpen={(id) => setViewerIndex(pictures.findIndex((picture) => picture.id === id))}
+              onOpen={(id) => {
+                const picture = pictures.find((item) => item.id === id);
+                if (!picture || picture.video) return;
+                setViewerIndex(pictures.findIndex((item) => item.id === id));
+              }}
               onRange={() => undefined}
             />
           )}

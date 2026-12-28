@@ -6,13 +6,12 @@ import {
   type FaceView,
   type ImportPicture,
   type ImportReview as Review,
-  type NearDuplicate,
   type SearchHit,
 } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { SizeSlider, faceReviewStyle, usePreviewSizes } from "../previewSize";
-import { groupBestMatch, groupSuggestedFaces } from "../suggestedFaces";
+import { groupSuggestedFaces, offeredPerson } from "../suggestedFaces";
 import { usePickerHold } from "../pickerHold";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
@@ -27,7 +26,6 @@ import { AlbumCover } from "./AlbumCover";
 import { CoverPicker } from "./CollectionView";
 import { ImportedPeople } from "./ImportedPeople";
 import { ImportAlbums } from "./ImportAlbums";
-import { ImportDates } from "./ImportDates";
 import { IMPORT_PHASES, ImportStepBar, type ImportPhase } from "./ImportStepBar";
 import { ImportVersions } from "./ImportVersions";
 import { Viewer } from "./Viewer";
@@ -60,9 +58,11 @@ export function ImportReview({
   const current = (
     review.phase === "recap"
       ? "people"
-      : IMPORT_PHASES.includes(review.phase as ImportPhase)
-        ? review.phase
-        : "versions"
+      : review.phase === "dates"
+        ? "organize"
+        : IMPORT_PHASES.includes(review.phase as ImportPhase)
+          ? review.phase
+          : "versions"
   ) as ImportPhase;
   const finish = () =>
     void run(async () => {
@@ -88,14 +88,6 @@ export function ImportReview({
           pictures={review.pictures}
           thumbnailsDir={thumbnailsDir}
           onBack={() => go("versions")}
-          onContinue={() => go("dates")}
-          onGo={go}
-        />
-      )}
-      {current === "dates" && (
-        <ImportDates
-          batchId={review.batchId}
-          onBack={() => go("organize")}
           onContinue={() => go("suggest")}
           onGo={go}
         />
@@ -106,7 +98,7 @@ export function ImportReview({
           thumbnailsDir={thumbnailsDir}
           onOpen={onOpenPerson}
           onChanged={onChanged}
-          onBack={() => go("dates")}
+          onBack={() => go("organize")}
           onContinue={() => go("tag")}
           onGo={go}
         />
@@ -152,55 +144,11 @@ function VersionsStep({
   onDone: () => void;
   onGo: (phase: ImportPhase) => void;
 }) {
-  const t = useT();
-  const { libraryVersion } = useImport();
-  const [nearItems, setNearItems] = useState<NearDuplicate[] | null>(null);
-  const idKey = pictures
-    .map((picture) => picture.id)
-    .slice()
-    .sort()
-    .join("\0");
-
-  useEffect(() => {
-    let cancelled = false;
-    const allowed = new Set(idKey === "" ? [] : idKey.split("\0"));
-    api
-      .nearDuplicates()
-      .then((view) => {
-        if (cancelled) return;
-        setNearItems(
-          view.items.filter((item) => allowed.has(item.pictureId) && allowed.has(item.otherId)),
-        );
-      })
-      .catch((error: unknown) => console.error("[near-duplicates]", error));
-    return () => {
-      cancelled = true;
-    };
-  }, [libraryVersion, idKey]);
-
-  if (nearItems === null) {
-    return (
-      <div className="import-step">
-        <div className="import-step-body">
-          <p className="muted">{t("loading")}</p>
-        </div>
-        <ImportStepBar
-          actionLabel={t("import-continue")}
-          onAction={onDone}
-          actionDisabled
-          current="versions"
-          onGo={onGo}
-        />
-      </div>
-    );
-  }
-
   return (
     <ImportVersions
       profileId={profileId}
       pictures={pictures}
       thumbnailsDir={thumbnailsDir}
-      nearItems={nearItems}
       onChanged={onChanged}
       onDone={onDone}
       onGo={onGo}
@@ -744,7 +692,7 @@ function UntaggedGroup({
   const [tagging, setTagging] = useState(false);
   const selected = faces.filter((face) => !skipped.has(face.id));
   const selectable = faces.length > 1;
-  const offered = groupBestMatch(faces);
+  const offered = faces[0] ? offeredPerson(faces[0]) : null;
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
 
   return (

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 export const LANGUAGES = ["en", "fr", "es", "it"] as const;
 export type Language = (typeof LANGUAGES)[number];
+export type DateOrder = "dayFirst" | "monthFirst";
 export type Theme = "light" | "dark";
 export type MapStyle = "map" | "satellite" | "dark" | "grey";
 export type CollectionTab = "gallery" | "timeline" | "map" | "people";
@@ -36,6 +37,8 @@ export interface UserProfile {
   pictureGap: number;
   /** Show times on a 24-hour clock. */
   clock24h: boolean;
+  /** Day first (`29 October 2011`) or month first (`October 29, 2011`). */
+  dateOrder: DateOrder;
   /** Tab shown when an album or an event opens. */
   collectionTab: CollectionTab;
   /** Tab shown when an album marked not on the timeline opens. */
@@ -152,6 +155,8 @@ export type CommandError =
   | { kind: "relationshipExists" }
   | { kind: "relationshipInvalid" }
   | { kind: "reorganizeBlocked"; message: string }
+  | { kind: "videoLibraryMissing" }
+  | { kind: "videoLibraryOverlap" }
   | { kind: "internal"; message: string };
 
 export interface FolderInspection {
@@ -175,6 +180,10 @@ export interface PictureThumb {
   primaryVersionId?: string | null;
   /** Original version — used when the gallery is set to show originals. */
   originalVersionId?: string | null;
+  /** True for a video kept in the video library. */
+  video?: boolean;
+  /** File name shown on a video tile. */
+  fileName?: string | null;
 }
 
 export interface GalleryEvent {
@@ -262,6 +271,11 @@ export interface AlbumDetails {
   dateMode: string;
   start: PartialDate | null;
   end: PartialDate | null;
+  /** Range shown under the album name, including dates taken from the pictures. */
+  displayStart: PartialDate | null;
+  displayEnd: PartialDate | null;
+  startTime: TimeOfDay | null;
+  endTime: TimeOfDay | null;
   pictures: string[];
   events: string[];
   description: string | null;
@@ -350,6 +364,8 @@ export interface SearchHit {
   /** True when a version other than the original or a verso is missing an alignment point. */
   needsAlignment: boolean;
   people: string[];
+  video: boolean;
+  fileName: string | null;
 }
 
 export type SearchSuggestion =
@@ -407,9 +423,18 @@ export interface ImportProgress {
 export type FailureReason =
   "unreadable" | "unsupportedFormat" | "copyFailed" | "copyMismatch" | "database";
 
+export interface SkippedFile {
+  name: string;
+  path: string;
+  /** Seconds since the Unix epoch, when the file date is known. */
+  modified: number | null;
+  size: number;
+}
+
 export interface ImportSummary {
   progress: ImportProgress;
   failures: { path: string; reason: FailureReason }[];
+  skippedFiles: SkippedFile[];
 }
 
 export interface ImportSuggestion {
@@ -464,6 +489,8 @@ export interface ImportPicture {
   height: number | null;
   primaryVersionId: string | null;
   originalVersionId: string | null;
+  video: boolean;
+  fileName: string | null;
   versions: VersionInfo[];
 }
 
@@ -503,6 +530,19 @@ export interface PlanDateView {
   end: PartialDate | null;
   startTime: TimeOfDay | null;
   endTime: TimeOfDay | null;
+  pictureStartTime: TimeOfDay | null;
+  pictureEndTime: TimeOfDay | null;
+  midnightCount: number;
+  clearTimes: boolean;
+  fileDateMode: string;
+  fileDate: PartialDate | null;
+  days: PlanDayView[];
+}
+
+export interface PlanDayView {
+  date: PartialDate | null;
+  pictureIds: string[];
+  forcedDate: PartialDate | null;
 }
 
 export interface ImportDateBoard {
@@ -525,6 +565,12 @@ export interface PlanDateEdit {
   end: PartialDate | null;
   startTime: TimeOfDay | null;
   endTime: TimeOfDay | null;
+  clearTimes: boolean;
+  fileDateMode: string;
+  fileDate: PartialDate | null;
+  clearDayDates: boolean;
+  dayPictureIds: string[];
+  dayDate: PartialDate | null;
 }
 
 export interface ImportReview {
@@ -585,6 +631,20 @@ export const PICTURE_EXTENSIONS = [
   "webp",
   "heic",
   "heif",
+];
+
+/** Must match the video extensions in `memora-core/src/video.rs`. */
+export const VIDEO_EXTENSIONS = [
+  "mp4",
+  "m4v",
+  "mov",
+  "avi",
+  "mkv",
+  "webm",
+  "3gp",
+  "wmv",
+  "mpg",
+  "mpeg",
 ];
 
 export interface TimeOfDay {
@@ -1206,6 +1266,8 @@ export const api = {
   setPictureGap: (id: string, gap: number) => invoke<UserProfile>("set_picture_gap", { id, gap }),
   setClock24h: (id: string, clock24h: boolean) =>
     invoke<UserProfile>("set_clock_24h", { id, clock24h }),
+  setDateOrder: (id: string, dateOrder: DateOrder) =>
+    invoke<UserProfile>("set_date_order", { id, dateOrder }),
   getPictureDetails: (id: string) => invoke<PictureDetails>("get_picture_details", { id }),
   editPicture: (id: string, patch: MetadataPatch) =>
     invoke<PictureDetails>("edit_picture", { id, patch }),
@@ -1216,6 +1278,8 @@ export const api = {
     invoke<EventEditResult>("edit_event", { eventId, change }),
   getMetadataWriting: () => invoke<MetadataWriting>("get_metadata_writing"),
   setMetadataWriting: (value: MetadataWriting) => invoke<void>("set_metadata_writing", { value }),
+  getVideoLibrary: () => invoke<string | null>("get_video_library"),
+  setVideoLibrary: (path: string) => invoke<string>("set_video_library", { path }),
   checkLibraryChanges: () => invoke<LibraryChanges>("check_library_changes"),
   startRescan: () => invoke<void>("start_rescan"),
   cancelRescan: () => invoke<void>("cancel_rescan"),

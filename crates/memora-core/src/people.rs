@@ -499,7 +499,7 @@ pub struct CollectionFaces {
     pub untagged: Vec<Vec<FaceView>>,
 }
 
-/// Faces still to tag in one album or event: sure suggestions, then unknown faces grouped by resemblance.
+/// Faces still to tag in one album or event: sure suggestions, then unknown faces grouped by best match.
 pub fn collection_faces(
     conn: &Connection,
     event_id: Option<Uuid>,
@@ -1196,54 +1196,65 @@ pub fn unknown_groups(conn: &Connection) -> Result<Vec<Vec<FaceBox>>> {
     Ok(result)
 }
 
-/// Unknown faces on these pictures, grouped by resemblance. Singletons are kept.
+/// Unknown faces on these pictures, grouped by the person with the highest match score.
+/// Faces with no match stay together at the end. Larger groups come first.
 pub fn unknown_groups_among(
     conn: &Connection,
     picture_ids: &HashSet<Uuid>,
 ) -> Result<Vec<Vec<FaceView>>> {
-    let loaded = unknown_embeddings_among(conn, Some(picture_ids))?;
-    let threshold = settings::face_match_threshold(conn)?;
-    let seed = settings::face_cluster_seed(conn)?;
-    let clustered = group::cluster(
-        &loaded
-            .iter()
-            .map(|(id, embedding)| (*id, embedding.clone()))
-            .collect::<Vec<_>>(),
-        threshold,
-        seed,
+    let mut faces = unknown_faces_among(conn, picture_ids)?;
+    for face in &mut faces {
+        ensure_face_candidates(conn, face)?;
+    }
+    let face_count = faces.len();
+    let mut by_person: Vec<(Uuid, String, Vec<FaceView>)> = Vec::new();
+    let mut unmatched = Vec::new();
+    for face in faces {
+        let Some(candidate) = face.candidates.first() else {
+            unmatched.push(face);
+            continue;
+        };
+        let person_id = candidate.person_id;
+        let name = candidate.name.clone();
+        if let Some((_, _, group)) = by_person.iter_mut().find(|(id, _, _)| *id == person_id) {
+            group.push(face);
+        } else {
+            by_person.push((person_id, name, vec![face]));
+        }
+    }
+    for (_, _, group) in &mut by_person {
+        group.sort_by(|left, right| {
+            let left_score = left
+                .candidates
+                .first()
+                .map(|item| item.score)
+                .unwrap_or(0.0);
+            let right_score = right
+                .candidates
+                .first()
+                .map(|item| item.score)
+                .unwrap_or(0.0);
+            right_score
+                .partial_cmp(&left_score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+    }
+    by_person.sort_by(|left, right| {
+        right
+            .2
+            .len()
+            .cmp(&left.2.len())
+            .then_with(|| left.1.to_lowercase().cmp(&right.1.to_lowercase()))
+    });
+    let mut result: Vec<Vec<FaceView>> = by_person.into_iter().map(|(_, _, group)| group).collect();
+    if !unmatched.is_empty() {
+        result.push(unmatched);
+    }
+    tracing::debug!(
+        faces = face_count,
+        groups = result.len(),
+        "unknown faces grouped by best match"
     );
-    tracing::info!(
-        seed,
-        threshold,
-        faces = loaded.len(),
-        clusters = clustered.len(),
-        model_detector = "yunet-2023mar",
-        model_recognizer = "sface-2021dec",
-        "unknown faces clustered for import"
-    );
-    let mut seen = HashSet::new();
-    let mut result = Vec::new();
-    for group in clustered {
-        let mut faces = Vec::new();
-        for face_id in group {
-            seen.insert(face_id);
-            faces.push(face_view(conn, face_id)?);
-        }
-        if !faces.is_empty() {
-            result.push(faces);
-        }
-    }
-    for face in unknown_faces_among(conn, picture_ids)? {
-        if seen.insert(face.id) {
-            result.push(vec![face]);
-        }
-    }
-    for group in &mut result {
-        for face in group {
-            ensure_face_candidates(conn, face)?;
-        }
-    }
-    result.sort_by_key(|group| std::cmp::Reverse(group.len()));
     Ok(result)
 }
 
@@ -1330,7 +1341,8 @@ fn ensure_profile_face(conn: &Connection, person_id: Uuid, face_id: Uuid) -> Res
 pub fn unscanned_count(conn: &Connection) -> Result<u32> {
     let count: i64 = conn.query_row(
         "SELECT COUNT(*) FROM version
-         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'",
+         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'
+           AND picture_id IN (SELECT id FROM picture WHERE kind != 'video')",
         [],
         |row| row.get(0),
     )?;
@@ -1607,7 +1619,8 @@ pub struct PendingVersion {
 pub fn pending_versions(conn: &Connection) -> Result<Vec<PendingVersion>> {
     let mut statement = conn.prepare(
         "SELECT id, picture_id, path, format, orientation FROM version
-         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'",
+         WHERE kind = 'original' AND faces_scanned = 0 AND format != 'heic'
+           AND picture_id IN (SELECT id FROM picture WHERE kind != 'video')",
     )?;
     let rows = statement.query_map([], |row| {
         Ok(PendingVersion {
@@ -2964,7 +2977,7 @@ mod tests {
     }
 
     #[test]
-    fn import_unknown_faces_are_grouped_by_resemblance() {
+    fn import_unknown_faces_are_grouped_by_best_match() {
         let conn = open_in_memory().unwrap();
         let event = id(1);
         conn.execute(
@@ -2982,9 +2995,43 @@ mod tests {
             )
             .unwrap();
         }
-        insert_embedded_face(&conn, id(20), first, None, "unknown", &embedding(1.0, 0.0));
-        insert_embedded_face(&conn, id(21), second, None, "unknown", &embedding(1.0, 0.0));
-        insert_embedded_face(&conn, id(22), first, None, "unknown", &embedding(0.0, 1.0));
+        let alice = id(2);
+        let bob = id(3);
+        insert_person(&conn, alice, "Alice");
+        insert_person(&conn, bob, "Bob");
+        let known = id(13);
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![known.to_string(), event.to_string()],
+        )
+        .unwrap();
+        insert_embedded_face(
+            &conn,
+            id(30),
+            known,
+            Some(alice),
+            "confirmed",
+            &embedding(1.0, 0.0),
+        );
+        insert_embedded_face(
+            &conn,
+            id(31),
+            known,
+            Some(bob),
+            "confirmed",
+            &embedding(0.0, 1.0),
+        );
+        // Both look a little like Alice, even though they do not look like each other.
+        insert_embedded_face(&conn, id(20), first, None, "unknown", &embedding(0.8, 0.6));
+        insert_embedded_face(
+            &conn,
+            id(21),
+            second,
+            None,
+            "unknown",
+            &embedding(0.7, -0.7),
+        );
+        insert_embedded_face(&conn, id(22), first, None, "unknown", &embedding(-0.2, 0.9));
         insert_embedded_face(
             &conn,
             id(23),
@@ -2996,14 +3043,55 @@ mod tests {
 
         let groups =
             unknown_groups_among(&conn, &std::collections::HashSet::from([first, second])).unwrap();
-        assert_eq!(groups[0].len(), 2);
         assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].len(), 2);
+        assert_eq!(groups[0][0].candidates[0].person_id, alice);
+        assert_eq!(groups[0][1].candidates[0].person_id, alice);
+        assert!(groups[0][0].candidates[0].score >= groups[0][1].candidates[0].score);
         assert_eq!(groups[1].len(), 1);
+        assert_eq!(groups[1][0].id, id(22));
+        assert_eq!(groups[1][0].candidates[0].person_id, bob);
         let ids: Vec<_> = groups.iter().flatten().map(|face| face.id).collect();
-        assert!(ids.contains(&id(20)));
-        assert!(ids.contains(&id(21)));
-        assert!(ids.contains(&id(22)));
         assert!(!ids.contains(&id(23)));
+    }
+
+    #[test]
+    fn import_unknown_faces_without_a_match_stay_together() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let picture = id(10);
+        conn.execute(
+            "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+            params![picture.to_string(), event.to_string()],
+        )
+        .unwrap();
+        insert_embedded_face(
+            &conn,
+            id(20),
+            picture,
+            None,
+            "unknown",
+            &embedding(1.0, 0.0),
+        );
+        insert_embedded_face(
+            &conn,
+            id(21),
+            picture,
+            None,
+            "unknown",
+            &embedding(0.0, 1.0),
+        );
+
+        let groups =
+            unknown_groups_among(&conn, &std::collections::HashSet::from([picture])).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].len(), 2);
+        assert!(groups[0].iter().all(|face| face.candidates.is_empty()));
     }
 
     #[test]

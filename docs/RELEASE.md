@@ -46,9 +46,9 @@ Paths are relative to the repository root. Folder names under `bundle/` depend o
 
 | Artifact | Typical path |
 | --- | --- |
-| App executable | `src-tauri/target/release/Memora.exe` |
-| NSIS installer | `src-tauri/target/release/bundle/nsis/` |
-| MSI installer | `src-tauri/target/release/bundle/msi/` |
+| App executable | `target/release/memora.exe` |
+| NSIS installer | `target/release/bundle/nsis/` |
+| MSI installer | `target/release/bundle/msi/` |
 
 `tauri.conf.json` sets `"targets": "all"`, so Windows usually gets both NSIS and MSI when the toolchain can build them.
 
@@ -56,8 +56,8 @@ Paths are relative to the repository root. Folder names under `bundle/` depend o
 
 | Artifact | Typical path |
 | --- | --- |
-| App binary | `src-tauri/target/release/memora` |
-| Packages (deb, AppImage, …) | `src-tauri/target/release/bundle/` |
+| App binary | `target/release/memora` |
+| Packages (deb, AppImage, …) | `target/release/bundle/` |
 
 Exact package types depend on what is installed on the builder (e.g. tools for `.deb` or AppImage).
 
@@ -66,18 +66,18 @@ Exact package types depend on what is installed on the builder (e.g. tools for `
 **PowerShell (Windows):**
 
 ```powershell
-Get-ChildItem src-tauri\target\release\Memora.exe,
-  src-tauri\target\release\bundle\nsis\*.exe,
-  src-tauri\target\release\bundle\msi\*.msi -ErrorAction SilentlyContinue |
+Get-ChildItem target\release\memora.exe,
+  target\release\bundle\nsis\*.exe,
+  target\release\bundle\msi\*.msi -ErrorAction SilentlyContinue |
   Select-Object FullName, @{N='MB';E={[math]::Round($_.Length/1MB, 1)}}
 ```
 
 **Bash (Linux or Git Bash):**
 
 ```bash
-ls -lh src-tauri/target/release/Memora.exe \
-  src-tauri/target/release/memora \
-  src-tauri/target/release/bundle/*/* 2>/dev/null
+ls -lh target/release/memora.exe \
+  target/release/memora \
+  target/release/bundle/*/* 2>/dev/null
 ```
 
 Compare the standalone executable and the installer(s). Installers are usually larger than the raw binary because they package the app and payload.
@@ -89,11 +89,11 @@ Do **not** use `pnpm dev` for this. Either:
 **Run the release binary directly**
 
 ```powershell
-.\src-tauri\target\release\Memora.exe
+.\target\release\memora.exe
 ```
 
 ```bash
-./src-tauri/target/release/memora
+./target/release/memora
 ```
 
 **Or** install from the NSIS/MSI (Windows) or the Linux package, then launch Memora like a normal installed app.
@@ -114,11 +114,12 @@ Things worth noticing on a release build: cold start, opening a library, gallery
 
 - **Build fails on missing UI deps**: run `pnpm install` from the repo root.
 - **Rust compile errors**: run `cargo clippy --workspace --all-targets -- -D warnings` and fix those first; CI uses the same bar.
-- **No installer folder**: the `.exe` / binary may still be under `src-tauri/target/release/`. Bundling can fail if a platform packager is missing; the release binary is still useful for timing and size.
+- **No installer folder**: the `.exe` / binary may still be under `target/release/`. Bundling can fail if a platform packager is missing; the release binary is still useful for timing and size.
 - **Stale UI in the app**: run a clean `pnpm build` again so `beforeBuildCommand` rebuilds `ui/dist`.
 
 ## Related
 
+- [INSTALL.md](../INSTALL.md) — install a Windows build on another computer
 - [AGENTS.md](../AGENTS.md) — everyday commands and project rules
 - [ROADMAP.md](ROADMAP.md) — Milestone 9 (Linux & release)
 - [ARCHITECTURE.md](ARCHITECTURE.md) — stack and layout

@@ -23,10 +23,9 @@ export function Thumbnail({
   const [failedPreferred, setFailedPreferred] = useState<string | null>(null);
   const srcId = failedPreferred === preferred ? picture.id : preferred;
 
-  if (!picture.hasThumbnail) {
-    return <div className="thumb placeholder">{t("thumbnail-unavailable")}</div>;
-  }
-  return (
+  const image = !picture.hasThumbnail ? (
+    <div className="thumb placeholder">{t("thumbnail-unavailable")}</div>
+  ) : (
     <img
       className="thumb"
       src={thumbnailUrl(thumbnailsDir, srcId, srcId === picture.id ? cacheKey : null)}
@@ -38,5 +37,16 @@ export function Thumbnail({
         if (srcId !== picture.id) setFailedPreferred(preferred);
       }}
     />
+  );
+
+  if (!picture.video) return image;
+  return (
+    <span className="thumb-frame">
+      {image}
+      <span className="video-mark">
+        <span className="video-play" aria-hidden="true" />
+        {picture.fileName ? <span className="video-name">{picture.fileName}</span> : null}
+      </span>
+    </span>
   );
 }

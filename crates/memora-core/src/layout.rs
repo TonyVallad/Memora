@@ -129,43 +129,61 @@ pub fn loose_picture_folder(picture_date: Option<PartialDate>) -> String {
     }
 }
 
-/// Single album folder name: `2023-07 Holidays` or just the sanitized label when undated.
-pub fn album_folder_segment(name: &str, start: Option<PartialDate>) -> String {
+/// Single album folder name: `2023-07 Holidays`, `2024-12-22 - 2024-12-28 Noël`,
+/// or just the sanitized label when undated. The end is left out when it is missing
+/// or the same as the start.
+pub fn album_folder_segment(
+    name: &str,
+    start: Option<PartialDate>,
+    end: Option<PartialDate>,
+) -> String {
     let label = sanitize_file_name(name);
-    match start {
-        Some(date) => format!("{} {label}", date.folder_prefix()),
-        None => label,
+    match (start, end) {
+        (Some(start), Some(end)) if start != end => {
+            format!(
+                "{} - {} {label}",
+                start.folder_prefix(),
+                end.folder_prefix()
+            )
+        }
+        (Some(start), _) => format!("{} {label}", start.folder_prefix()),
+        (None, _) => label,
     }
 }
 
 /// Library-relative folder for an album: `2023/2023-07 Holidays/Child`, or
 /// `Holidays/Child` when the root album has no date (never under `Undated/`).
-/// `ancestors` are parent albums from root to immediate parent (each with name + start).
+/// `ancestors` are parent albums from root to immediate parent (name, start, end).
 /// When `name_only` is true, the tree sits at the library root and every segment is
 /// the album name, with no year bucket and no date prefix.
 pub fn album_folder(
-    ancestors: &[(String, Option<PartialDate>)],
+    ancestors: &[(String, Option<PartialDate>, Option<PartialDate>)],
     name: &str,
     start: Option<PartialDate>,
+    end: Option<PartialDate>,
     name_only: bool,
 ) -> String {
     if name_only {
         let mut parts: Vec<String> = ancestors
             .iter()
-            .map(|(ancestor_name, _)| sanitize_file_name(ancestor_name))
+            .map(|(ancestor_name, _, _)| sanitize_file_name(ancestor_name))
             .collect();
         parts.push(sanitize_file_name(name));
         return parts.join("/");
     }
-    let root_start = ancestors.first().and_then(|(_, date)| *date).or(start);
+    let root_start = ancestors.first().and_then(|(_, date, _)| *date).or(start);
     let mut parts = Vec::new();
     if let Some(date) = root_start {
         parts.push(date.year_folder());
     }
-    for (ancestor_name, ancestor_start) in ancestors {
-        parts.push(album_folder_segment(ancestor_name, *ancestor_start));
+    for (ancestor_name, ancestor_start, ancestor_end) in ancestors {
+        parts.push(album_folder_segment(
+            ancestor_name,
+            *ancestor_start,
+            *ancestor_end,
+        ));
     }
-    parts.push(album_folder_segment(name, start));
+    parts.push(album_folder_segment(name, start, end));
     parts.join("/")
 }
 
@@ -191,6 +209,19 @@ pub fn album_effective_start(
     match mode {
         AlbumDateMode::Manual => start,
         AlbumDateMode::FromPictures => first_picture.or(start),
+        AlbumDateMode::Unknown => None,
+    }
+}
+
+/// Effective end date used for folder naming. `None` when the album has no date prefix.
+pub fn album_effective_end(
+    mode: AlbumDateMode,
+    end: Option<PartialDate>,
+    last_picture: Option<PartialDate>,
+) -> Option<PartialDate> {
+    match mode {
+        AlbumDateMode::Manual => end,
+        AlbumDateMode::FromPictures => last_picture.or(end),
         AlbumDateMode::Unknown => None,
     }
 }
@@ -387,13 +418,28 @@ mod tests {
     #[test]
     fn album_folders_nest_under_the_year() {
         assert_eq!(
-            album_folder(&[], "Holidays in Italy", Some(day(2023, 7, 1)), false),
+            album_folder(&[], "Holidays in Italy", Some(day(2023, 7, 1)), None, false),
             "2023/2023-07-01 Holidays in Italy"
         );
         assert_eq!(
             album_folder(
-                &[("Holidays in Italy".into(), Some(day(2023, 7, 1)))],
+                &[],
+                "Noël 2024",
+                Some(day(2024, 12, 22)),
+                Some(day(2024, 12, 28)),
+                false,
+            ),
+            "2024/2024-12-22 - 2024-12-28 Noël 2024"
+        );
+        assert_eq!(
+            album_folder(
+                &[(
+                    "Holidays in Italy".into(),
+                    Some(day(2023, 7, 1)),
+                    Some(day(2023, 7, 1))
+                )],
                 "My rolls",
+                None,
                 None,
                 false,
             ),
@@ -402,18 +448,25 @@ mod tests {
         assert_eq!(loose_picture_folder(Some(day(2023, 8, 3))), "2023");
         assert_eq!(loose_picture_folder(None), "Undated");
         assert_eq!(
-            album_folder(&[], "Grandma's shoebox", None, false),
+            album_folder(&[], "Grandma's shoebox", None, None, false),
             "Grandma's shoebox"
         );
         assert_eq!(
-            album_folder(&[("Grandma's shoebox".into(), None)], "Scans", None, false),
+            album_folder(
+                &[("Grandma's shoebox".into(), None, None)],
+                "Scans",
+                None,
+                None,
+                false
+            ),
             "Grandma's shoebox/Scans"
         );
         assert_eq!(
             album_folder(
-                &[("Photo Scans".into(), Some(day(2007, 12, 30)))],
+                &[("Photo Scans".into(), Some(day(2007, 12, 30)), None)],
                 "Box 1",
                 Some(day(2007, 12, 30)),
+                None,
                 true,
             ),
             "Photo Scans/Box 1"

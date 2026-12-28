@@ -55,6 +55,8 @@ interface ImportState {
   /** True while an import review is still open. */
   reviewPending: boolean;
   start: (sources: string[]) => Promise<void>;
+  /** Sources of the last import start, so a missing video folder can be chosen and retried. */
+  lastSources: string[];
   cancel: () => Promise<void>;
   dismiss: () => void;
   /** Tells views to reload (after an edit). */
@@ -147,8 +149,11 @@ export function ImportProvider({ children }: { children: ReactNode }) {
   useTauriEvent(IMPORT_PROGRESS_EVENT, onProgress);
   useTauriEvent(IMPORT_FINISHED_EVENT, onFinished);
 
+  const [lastSources, setLastSources] = useState<string[]>([]);
+
   const start = useCallback(async (sources: string[]) => {
     if (sources.length === 0) return;
+    setLastSources(sources);
     setSummary(null);
     setError(null);
     // Set before invoking: a tiny import can finish before `startImport` resolves.
@@ -180,6 +185,7 @@ export function ImportProvider({ children }: { children: ReactNode }) {
         libraryVersion,
         reviewPending,
         start,
+        lastSources,
         cancel,
         dismiss,
         refresh,

@@ -3,6 +3,8 @@
 //! Edits write picture files, which can be slow, so they run on a blocking thread with their
 //! own database connection.
 
+use std::path::Path;
+
 use memora_core::catalog::{self, NearDuplicate, PictureDetails};
 use memora_core::editing::{self, BulkEditSummary, EventChange, EventEditResult, MetadataPatch};
 use memora_core::rescan::{self, LibraryChanges};
@@ -118,6 +120,20 @@ pub fn set_metadata_writing(
         inner.library()?.conn(),
         value,
     )?)
+}
+
+#[tauri::command]
+pub fn get_video_library(state: State<'_, AppState>) -> CommandResult<Option<String>> {
+    let inner = state.lock();
+    Ok(settings::video_library(inner.library()?.conn())?.map(|path| path.display().to_string()))
+}
+
+#[tauri::command]
+pub fn set_video_library(state: State<'_, AppState>, path: String) -> CommandResult<String> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    let saved = settings::choose_video_library(library.conn(), library.root(), Path::new(&path))?;
+    Ok(saved.display().to_string())
 }
 
 #[derive(serde::Deserialize)]

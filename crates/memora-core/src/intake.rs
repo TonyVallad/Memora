@@ -53,6 +53,8 @@ pub struct ImportPicture {
     pub height: Option<u32>,
     pub primary_version_id: Option<Uuid>,
     pub original_version_id: Option<Uuid>,
+    pub video: bool,
+    pub file_name: Option<String>,
     pub versions: Vec<VersionInfo>,
 }
 
@@ -298,6 +300,8 @@ fn import_picture(conn: &Connection, id: Uuid) -> Result<ImportPicture> {
         height: None,
         primary_version_id: None,
         original_version_id: None,
+        video: false,
+        file_name: None,
     });
     let path = details
         .versions
@@ -314,6 +318,8 @@ fn import_picture(conn: &Connection, id: Uuid) -> Result<ImportPicture> {
         height: thumb.height,
         primary_version_id: thumb.primary_version_id,
         original_version_id: thumb.original_version_id,
+        video: thumb.video,
+        file_name: thumb.file_name.clone(),
         versions: details.versions,
     })
 }
@@ -626,7 +632,7 @@ pub fn delete_batch(
 }
 
 /// Faces on the pictures of one import: suggestions to confirm, leftover unknown faces
-/// grouped by resemblance, and how many are already tagged.
+/// grouped by best match, and how many are already tagged.
 pub struct BatchFaces {
     pub suggested: Vec<FaceView>,
     pub untagged: Vec<Vec<FaceView>>,
@@ -946,6 +952,7 @@ fn move_pictures(
     event_id: Uuid,
 ) -> Result<()> {
     let event = catalog::event(conn, event_id)?;
+    let video_root = crate::settings::video_library(conn)?;
     let target = layout::library_path(root, &event.folder);
     std::fs::create_dir_all(&target).map_err(|error| CoreError::io(&target, error))?;
 
@@ -957,20 +964,39 @@ fn move_pictures(
                 continue;
             }
             for version in catalog::versions(conn, *picture_id)? {
-                let source = layout::library_path(root, &version.path);
+                let video = crate::video::relative_path(&version.path).is_some();
+                let media_root = if video {
+                    video_root.as_deref().unwrap_or(root)
+                } else {
+                    root
+                };
+                let Some(source) =
+                    crate::video::media_file(root, video_root.as_deref(), &version.path)
+                else {
+                    continue;
+                };
+                let target_dir = layout::library_path(media_root, &event.folder);
+                std::fs::create_dir_all(&target_dir)
+                    .map_err(|error| CoreError::io(&target_dir, error))?;
                 let file_name = source
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or("picture");
                 let file_name =
-                    layout::unique_file_name(file_name, |name| target.join(name).exists());
-                let destination = target.join(&file_name);
+                    layout::unique_file_name(file_name, |name| target_dir.join(name).exists());
+                let destination = target_dir.join(&file_name);
                 relocate(&source, &destination)?;
                 moved.push(Moved {
                     from: source,
                     to: destination.clone(),
                 });
-                updates.push((version.id, format!("{}/{file_name}", event.folder)));
+                let relative = format!("{}/{file_name}", event.folder);
+                let stored = if video {
+                    crate::video::stored_path(&relative)
+                } else {
+                    relative
+                };
+                updates.push((version.id, stored));
             }
         }
         let tx = conn.transaction()?;

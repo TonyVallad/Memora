@@ -1,4 +1,4 @@
-//! Draft albums for an import, applied only after the dates step.
+//! Draft albums for an import, applied when the Albums step is confirmed.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -64,6 +64,21 @@ pub struct PlanDateView {
     pub end: Option<PartialDate>,
     pub start_time: Option<TimeOfDay>,
     pub end_time: Option<TimeOfDay>,
+    pub picture_start_time: Option<TimeOfDay>,
+    pub picture_end_time: Option<TimeOfDay>,
+    pub midnight_count: u32,
+    pub clear_times: bool,
+    pub file_date_mode: String,
+    pub file_date: Option<PartialDate>,
+    pub days: Vec<PlanDayView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanDayView {
+    pub date: Option<PartialDate>,
+    pub picture_ids: Vec<Uuid>,
+    pub forced_date: Option<PartialDate>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -86,6 +101,14 @@ pub struct PlanDateEdit {
     pub end: Option<PartialDate>,
     pub start_time: Option<TimeOfDay>,
     pub end_time: Option<TimeOfDay>,
+    pub clear_times: bool,
+    pub file_date_mode: String,
+    pub file_date: Option<PartialDate>,
+    #[serde(default)]
+    pub clear_day_dates: bool,
+    #[serde(default)]
+    pub day_picture_ids: Vec<Uuid>,
+    pub day_date: Option<PartialDate>,
 }
 
 /// Builds the default album plan from import folders when none exists yet.
@@ -324,12 +347,21 @@ pub fn set_dates(conn: &Connection, batch_id: Uuid, edit: &PlanDateEdit) -> Resu
         crate::layout::AlbumDateMode::parse(&edit.date_mode).ok_or(CoreError::InvalidDate)?;
     let (sp, sy, sm, sd) = date_columns(edit.start);
     let (ep, ey, em, ed) = date_columns(edit.end);
+    let file_date = if edit.file_date_mode == "force" {
+        edit.file_date
+    } else {
+        None
+    };
+    let (fp, fy, fm, fd) = date_columns(file_date);
+    let files_mode = file_date_mode(&edit.file_date_mode)?;
     conn.execute(
         "UPDATE import_plan_album SET date_mode = ?2,
                 start_precision = ?3, start_year = ?4, start_month = ?5, start_day = ?6,
                 end_precision = ?7, end_year = ?8, end_month = ?9, end_day = ?10,
-                start_time = ?11, end_time = ?12
-         WHERE id = ?1 AND batch_id = ?13",
+                start_time = ?11, end_time = ?12, clear_times = ?13,
+                file_date_mode = ?14, file_date_precision = ?15, file_date_year = ?16,
+                file_date_month = ?17, file_date_day = ?18
+         WHERE id = ?1 AND batch_id = ?19",
         params![
             edit.id.to_string(),
             mode.as_str(),
@@ -343,10 +375,29 @@ pub fn set_dates(conn: &Connection, batch_id: Uuid, edit: &PlanDateEdit) -> Resu
             ed,
             edit.start_time.map(TimeOfDay::format),
             edit.end_time.map(TimeOfDay::format),
+            if edit.clear_times { 1 } else { 0 },
+            files_mode,
+            fp,
+            fy,
+            fm,
+            fd,
             batch_id.to_string()
         ],
     )?;
+    if edit.clear_day_dates {
+        clear_day_dates(conn, batch_id, edit.id)?;
+    }
+    if let Some(day_date) = edit.day_date {
+        set_day_dates(conn, batch_id, edit.id, &edit.day_picture_ids, day_date)?;
+    }
     Ok(())
+}
+
+fn file_date_mode(mode: &str) -> Result<&str> {
+    match mode {
+        "keep" | "force" => Ok(mode),
+        _ => Err(CoreError::InvalidDate),
+    }
 }
 
 /// Creates albums, assigns pictures, applies dates, and moves files.
@@ -356,10 +407,19 @@ pub fn apply(root: &Path, conn: &mut Connection, batch_id: Uuid) -> Result<()> {
     albums.sort_by_key(|album| parent_depth(conn, album).unwrap_or(0));
     let pictured = pictured_albums(conn, batch_id, &albums)?;
     let batch_pictures = batch_picture_ids(conn, batch_id)?;
+    let mut decided = HashMap::new();
+    for album in &albums {
+        let pictures = plan_pictures(conn, batch_id, album.id)?;
+        decided.insert(album.id, date_view(conn, batch_id, album, &pictures)?);
+    }
+    rewrite_import_files(root, conn, batch_id, &albums, &decided)?;
     let mut created: HashMap<Uuid, Uuid> = HashMap::new();
     for album in &albums {
         let pictures = plan_pictures(conn, batch_id, album.id)?;
-        let date = date_view(conn, batch_id, album, &pictures)?;
+        let date = decided
+            .get(&album.id)
+            .cloned()
+            .ok_or(CoreError::ImportChoice)?;
         let keep = !pictures.is_empty()
             || has_pictured_descendant(&albums, album.id, &pictured)
             || album.created_album_id.is_some();
@@ -404,7 +464,8 @@ pub fn apply(root: &Path, conn: &mut Connection, batch_id: Uuid) -> Result<()> {
             organize::set_album_pictures(root, conn, album_id, &pictures)?;
             organize::set_album_on_timeline(root, conn, album_id, album.on_timeline)?;
             organize::set_album_dates(root, conn, album_id, &date.date_mode, date.start, date.end)?;
-            organize::set_album_times(conn, album_id, date.start_time, date.end_time)?;
+            let (start_time, end_time) = album_times_after_rewrite(conn, &pictures, &date)?;
+            organize::set_album_times(conn, album_id, start_time, end_time)?;
             if let (Some(latitude), Some(longitude)) = (album.latitude, album.longitude) {
                 let precision = album
                     .precision
@@ -450,28 +511,20 @@ fn date_view(
     pictures: &[Uuid],
 ) -> Result<PlanDateView> {
     let folder = folder_dates(conn, album.id)?;
-    let picture_dates = picture_dates(conn, pictures)?;
+    let stamps = picture_stamps(conn, pictures)?;
+    let picture_dates: Vec<Option<PartialDate>> = stamps.iter().map(|stamp| stamp.date).collect();
     let correspond = dates::pictures_match_folder_dates(folder.start, folder.end, &picture_dates);
-    let (picture_start, picture_end) = picture_span(&picture_dates);
+    let (picture_start, picture_end, picture_start_time, picture_end_time) = picture_span(&stamps);
+    let midnight_count = stamps
+        .iter()
+        .filter(|stamp| !stamp.video && stamp.time.is_some_and(is_midnight))
+        .count() as u32;
     let stored = stored_dates(conn, album.id)?;
     let (date_mode, start, end, start_time, end_time) = if let Some(stored) = stored {
         stored
-    } else if correspond || folder.start.is_none() {
-        let mode = if picture_start.is_some() {
-            "from_pictures"
-        } else if folder.start.is_some() {
-            "manual"
-        } else {
-            "unknown"
-        };
-        (
-            mode.to_owned(),
-            if mode == "manual" { folder.start } else { None },
-            if mode == "manual" { folder.end } else { None },
-            None,
-            None,
-        )
-    } else {
+    } else if correspond {
+        ("from_pictures".to_owned(), None, None, None, None)
+    } else if folder.start.is_some() {
         (
             "manual".to_owned(),
             folder.start,
@@ -479,8 +532,21 @@ fn date_view(
             None,
             None,
         )
+    } else if picture_start.is_some() {
+        (
+            "manual".to_owned(),
+            picture_start,
+            picture_end.or(picture_start),
+            None,
+            None,
+        )
+    } else {
+        ("unknown".to_owned(), None, None, None, None)
     };
-    let _ = batch_id;
+    let files = stored_file_dates(conn, album.id)?;
+    let clear_times = files.clear_times.unwrap_or(midnight_count > 1);
+    let file_date_mode = files.mode.unwrap_or_else(|| "keep".to_owned());
+    let days = plan_days(conn, batch_id, &stamps)?;
     Ok(PlanDateView {
         id: album.id,
         name: album.name.clone(),
@@ -496,13 +562,57 @@ fn date_view(
         end,
         start_time,
         end_time,
+        picture_start_time,
+        picture_end_time,
+        midnight_count,
+        clear_times,
+        file_date: if file_date_mode == "force" {
+            files.date
+        } else {
+            None
+        },
+        file_date_mode,
+        days,
     })
 }
 
-fn picture_span(dates: &[Option<PartialDate>]) -> (Option<PartialDate>, Option<PartialDate>) {
-    let mut dated: Vec<PartialDate> = dates.iter().flatten().copied().collect();
-    dated.sort_by_key(|date| date.sort_key(None));
-    (dated.first().copied(), dated.last().copied())
+fn is_video(conn: &Connection, picture_id: Uuid) -> Result<bool> {
+    let kind: String = conn.query_row(
+        "SELECT kind FROM picture WHERE id = ?1",
+        params![picture_id.to_string()],
+        |row| row.get(0),
+    )?;
+    Ok(kind == "video")
+}
+
+fn is_midnight(time: TimeOfDay) -> bool {
+    time.hour == 0 && time.minute == 0 && time.second == 0
+}
+
+fn picture_span(
+    stamps: &[PictureStamp],
+) -> (
+    Option<PartialDate>,
+    Option<PartialDate>,
+    Option<TimeOfDay>,
+    Option<TimeOfDay>,
+) {
+    let mut dated: Vec<&PictureStamp> =
+        stamps.iter().filter(|stamp| stamp.date.is_some()).collect();
+    dated.sort_by_key(|stamp| {
+        stamp
+            .date
+            .map(|date| date.sort_key(stamp.time))
+            .unwrap_or_default()
+    });
+    let start = dated.first();
+    let end = dated.last();
+    (
+        start.and_then(|stamp| stamp.date),
+        end.and_then(|stamp| stamp.date),
+        start.and_then(|stamp| stamp.time),
+        end.and_then(|stamp| stamp.time),
+    )
 }
 
 struct PlanRow {
@@ -723,20 +833,211 @@ fn stored_dates(conn: &Connection, id: Uuid) -> Result<Option<StoredDates>> {
     .map_err(CoreError::from)
 }
 
-fn picture_dates(conn: &Connection, pictures: &[Uuid]) -> Result<Vec<Option<PartialDate>>> {
-    let mut dates = Vec::new();
+struct PictureStamp {
+    id: Uuid,
+    date: Option<PartialDate>,
+    time: Option<TimeOfDay>,
+    video: bool,
+}
+
+fn picture_stamps(conn: &Connection, pictures: &[Uuid]) -> Result<Vec<PictureStamp>> {
+    let mut stamps = Vec::new();
     for picture_id in pictures {
-        let date = conn
+        let stamp = conn
             .query_row(
-                "SELECT date_precision, date_year, date_month, date_day FROM picture WHERE id = ?1",
+                "SELECT date_precision, date_year, date_month, date_day, taken_time, kind
+                 FROM picture WHERE id = ?1",
                 params![picture_id.to_string()],
-                |row| catalog::date_from_row(row, 0),
+                |row| {
+                    Ok(PictureStamp {
+                        id: *picture_id,
+                        date: catalog::date_from_row(row, 0)?,
+                        time: row
+                            .get::<_, Option<String>>(4)?
+                            .as_deref()
+                            .and_then(TimeOfDay::parse),
+                        video: row.get::<_, String>(5)? == "video",
+                    })
+                },
             )
-            .optional()?
-            .flatten();
-        dates.push(date);
+            .optional()?;
+        if let Some(stamp) = stamp {
+            stamps.push(stamp);
+        }
     }
-    Ok(dates)
+    Ok(stamps)
+}
+
+struct StoredFileDates {
+    clear_times: Option<bool>,
+    mode: Option<String>,
+    date: Option<PartialDate>,
+}
+
+fn stored_file_dates(conn: &Connection, id: Uuid) -> Result<StoredFileDates> {
+    conn.query_row(
+        "SELECT clear_times, file_date_mode, file_date_precision, file_date_year,
+                file_date_month, file_date_day
+         FROM import_plan_album WHERE id = ?1",
+        params![id.to_string()],
+        |row| {
+            Ok(StoredFileDates {
+                clear_times: row.get::<_, Option<i64>>(0)?.map(|value| value != 0),
+                mode: row.get(1)?,
+                date: catalog::date_from_row(row, 2)?,
+            })
+        },
+    )
+    .map_err(CoreError::from)
+}
+
+fn plan_days(
+    conn: &Connection,
+    batch_id: Uuid,
+    stamps: &[PictureStamp],
+) -> Result<Vec<PlanDayView>> {
+    let mut groups: Vec<PlanDayView> = Vec::new();
+    for stamp in stamps {
+        let forced = forced_date(conn, batch_id, stamp.id)?;
+        if let Some(day) = groups.iter_mut().find(|day| day.date == stamp.date) {
+            day.picture_ids.push(stamp.id);
+            if day.forced_date != forced {
+                day.forced_date = None;
+            }
+            continue;
+        }
+        groups.push(PlanDayView {
+            date: stamp.date,
+            picture_ids: vec![stamp.id],
+            forced_date: forced,
+        });
+    }
+    groups.sort_by_key(|day| {
+        day.date
+            .map(|date| date.sort_key(None))
+            .unwrap_or_else(|| "9999".to_owned())
+    });
+    Ok(groups)
+}
+
+fn forced_date(conn: &Connection, batch_id: Uuid, picture_id: Uuid) -> Result<Option<PartialDate>> {
+    conn.query_row(
+        "SELECT force_precision, force_year, force_month, force_day
+         FROM import_plan_picture WHERE batch_id = ?1 AND picture_id = ?2",
+        params![batch_id.to_string(), picture_id.to_string()],
+        |row| catalog::date_from_row(row, 0),
+    )
+    .optional()
+    .map(|date| date.flatten())
+    .map_err(CoreError::from)
+}
+
+fn clear_day_dates(conn: &Connection, batch_id: Uuid, album_id: Uuid) -> Result<()> {
+    conn.execute(
+        "UPDATE import_plan_picture
+         SET force_precision = NULL, force_year = NULL, force_month = NULL, force_day = NULL
+         WHERE batch_id = ?1 AND plan_album_id = ?2",
+        params![batch_id.to_string(), album_id.to_string()],
+    )?;
+    Ok(())
+}
+
+fn set_day_dates(
+    conn: &Connection,
+    batch_id: Uuid,
+    album_id: Uuid,
+    picture_ids: &[Uuid],
+    date: PartialDate,
+) -> Result<()> {
+    let (precision, year, month, day) = date_columns(Some(date));
+    for picture_id in picture_ids {
+        let changed = conn.execute(
+            "UPDATE import_plan_picture
+             SET force_precision = ?4, force_year = ?5, force_month = ?6, force_day = ?7
+             WHERE batch_id = ?1 AND picture_id = ?2 AND plan_album_id = ?3",
+            params![
+                batch_id.to_string(),
+                picture_id.to_string(),
+                album_id.to_string(),
+                precision,
+                year,
+                month,
+                day
+            ],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::ImportChoice);
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_import_files(
+    root: &Path,
+    conn: &mut Connection,
+    batch_id: Uuid,
+    albums: &[PlanAlbumView],
+    decided: &HashMap<Uuid, PlanDateView>,
+) -> Result<()> {
+    let mut writes = Vec::new();
+    for album in albums {
+        let Some(date) = decided.get(&album.id) else {
+            continue;
+        };
+        let pictures = plan_pictures(conn, batch_id, album.id)?;
+        let stamps = picture_stamps(conn, &pictures)?;
+        for stamp in stamps {
+            if is_video(conn, stamp.id)? {
+                continue;
+            }
+            let forced = forced_date(conn, batch_id, stamp.id)?.or(date.file_date);
+            let Some(next_date) = forced.or(stamp.date) else {
+                continue;
+            };
+            let next_time = if date.clear_times { None } else { stamp.time };
+            if stamp.date == Some(next_date) && stamp.time == next_time {
+                continue;
+            }
+            writes.push(crate::editing::PictureDateWrite {
+                picture_id: stamp.id,
+                date: next_date,
+                time: next_time,
+            });
+        }
+    }
+    if writes.is_empty() {
+        return Ok(());
+    }
+    let summary = crate::editing::write_picture_dates(root, conn, &writes)?;
+    if summary.failed > 0 {
+        tracing::error!(
+            failed = summary.failed,
+            "import picture dates were not all written"
+        );
+        return Err(CoreError::ImportChoice);
+    }
+    tracing::info!(
+        edited = summary.edited,
+        unchanged = summary.unchanged,
+        "import picture dates written"
+    );
+    Ok(())
+}
+
+fn album_times_after_rewrite(
+    conn: &Connection,
+    pictures: &[Uuid],
+    date: &PlanDateView,
+) -> Result<(Option<TimeOfDay>, Option<TimeOfDay>)> {
+    if date.date_mode != "from_pictures" {
+        return Ok((date.start_time, date.end_time));
+    }
+    if date.clear_times {
+        return Ok((None, None));
+    }
+    let stamps = picture_stamps(conn, pictures)?;
+    let (_, _, start_time, end_time) = picture_span(&stamps);
+    Ok((start_time, end_time))
 }
 
 #[allow(clippy::too_many_arguments)]

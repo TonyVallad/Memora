@@ -69,9 +69,11 @@ pub fn start_import(
     std::thread::Builder::new()
         .name("import".into())
         .spawn(move || {
+            let video_root = memora_core::settings::video_library(&conn).ok().flatten();
             let paths = LibraryPaths {
                 root: &root,
                 thumbnails_dir: &thumbnails_dir,
+                video_root: video_root.as_deref(),
             };
             let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
             let mut last_phase = None;

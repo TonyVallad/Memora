@@ -36,6 +36,7 @@ pub mod settings;
 pub mod thumbnails;
 pub mod timeline;
 pub mod versions;
+pub mod video;
 
 mod time;
 

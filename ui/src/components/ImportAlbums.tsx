@@ -7,12 +7,14 @@ import {
   type ImportPicture,
   type PlaceHit,
   type PlanAlbumView,
+  type PlanDateView,
 } from "../api";
 import { useT } from "../i18n";
 import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
 import { PictureHover } from "./FaceCrop";
+import { ImportAlbumDates } from "./ImportDates";
 import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
 import { Thumbnail } from "./Thumbnail";
 
@@ -36,6 +38,7 @@ export function ImportAlbums({
   const { pictures: size } = usePreviewSizes();
   const { run, busy, error } = useAction();
   const [board, setBoard] = useState<ImportAlbumBoard | null>(null);
+  const [dates, setDates] = useState<PlanDateView[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<"new" | "existing" | null>(null);
   const byId = useMemo(() => new Map(pictures.map((picture) => [picture.id, picture])), [pictures]);
@@ -43,12 +46,14 @@ export function ImportAlbums({
   const reload = () => {
     void run(async () => {
       setBoard(await api.importAlbumBoard(batchId));
+      setDates((await api.importDateBoard(batchId)).albums);
     });
   };
 
   useEffect(() => {
     void run(async () => {
       setBoard(await api.importAlbumBoard(batchId));
+      setDates((await api.importDateBoard(batchId)).albums);
     });
   }, [batchId, run]);
 
@@ -87,6 +92,7 @@ export function ImportAlbums({
                   await api.moveImportPictures(batchId, [...selected], null);
                   setSelected(new Set());
                   setBoard(await api.importAlbumBoard(batchId));
+                  setDates((await api.importDateBoard(batchId)).albums);
                 })
               }
             >
@@ -109,6 +115,7 @@ export function ImportAlbums({
                 onToggle={toggle}
                 onSaved={reload}
                 batchId={batchId}
+                dates={dates}
               />
             ))}
             {board.loose.length > 0 && (
@@ -140,6 +147,7 @@ export function ImportAlbums({
               setSelected(new Set());
               setDialog(null);
               setBoard(await api.importAlbumBoard(batchId));
+              setDates((await api.importDateBoard(batchId)).albums);
             })
           }
           onExisting={(albumId) =>
@@ -148,6 +156,7 @@ export function ImportAlbums({
               setSelected(new Set());
               setDialog(null);
               setBoard(await api.importAlbumBoard(batchId));
+              setDates((await api.importDateBoard(batchId)).albums);
             })
           }
         />
@@ -155,8 +164,13 @@ export function ImportAlbums({
       <ImportStepBar
         onBack={onBack}
         actionLabel={t("import-continue")}
-        actionDisabled={busy || board === null}
-        onAction={onContinue}
+        actionDisabled={busy || board === null || dates === null}
+        onAction={() =>
+          void run(async () => {
+            await api.applyImportPlan(batchId);
+            onContinue();
+          })
+        }
         current="organize"
         onGo={onGo}
       />
@@ -173,6 +187,7 @@ function AlbumBox({
   onToggle,
   onSaved,
   batchId,
+  dates,
 }: {
   album: PlanAlbumView;
   albums: PlanAlbumView[];
@@ -182,9 +197,11 @@ function AlbumBox({
   onToggle: (id: string) => void;
   onSaved: () => void;
   batchId: string;
+  dates: PlanDateView[] | null;
 }) {
   const t = useT();
   const children = albums.filter((item) => item.parentPlanId === album.id);
+  const date = dates?.find((item) => item.id === album.id);
   return (
     <section className="import-album-box">
       <div className="import-album-head">
@@ -207,6 +224,14 @@ function AlbumBox({
           onSaved={onSaved}
         />
       )}
+      {date && date.pictureCount > 0 && (
+        <ImportAlbumDates
+          key={`${date.id}:${date.dateMode}:${date.clearTimes}:${date.fileDateMode}:${JSON.stringify(date.days)}`}
+          batchId={batchId}
+          album={date}
+          onSaved={onSaved}
+        />
+      )}
       <PictureGrid
         ids={album.pictureIds}
         pictures={pictures}
@@ -225,6 +250,7 @@ function AlbumBox({
           onToggle={onToggle}
           onSaved={onSaved}
           batchId={batchId}
+          dates={dates}
         />
       ))}
     </section>

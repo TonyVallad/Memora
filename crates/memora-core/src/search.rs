@@ -80,6 +80,8 @@ pub struct SearchHit {
     pub needs_alignment: bool,
     /// Confirmed people, so a timeline can draw one lane per person.
     pub people: Vec<Uuid>,
+    pub video: bool,
+    pub file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -335,7 +337,8 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
                        AND v.kind != 'verso'
                        AND (v.align_p1_x IS NULL OR v.align_p2_x IS NULL)
                   )
-                )
+                ),
+                p.kind
          FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1",
     );
     let mut args = Vec::new();
@@ -519,6 +522,16 @@ fn read_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<SearchHit> {
             .map(parse_id)
             .transpose()?,
         needs_alignment: row.get::<_, i64>(24)? != 0,
+        video: row.get::<_, String>(25)? == "video",
+        file_name: {
+            let path = row.get::<_, Option<String>>(17)?.unwrap_or_default();
+            let relative = crate::video::relative_path(&path).unwrap_or(&path);
+            relative
+                .rsplit('/')
+                .next()
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+        },
     })
 }
 

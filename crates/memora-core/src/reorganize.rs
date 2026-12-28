@@ -36,6 +36,7 @@ struct AlbumRow {
     name: String,
     date_mode: AlbumDateMode,
     start: Option<PartialDate>,
+    end: Option<PartialDate>,
     on_timeline: bool,
 }
 
@@ -75,7 +76,8 @@ fn plan_for_pictures(
     let _ = root;
     let albums = load_albums(conn)?;
     let album_by_id: HashMap<Uuid, &AlbumRow> = albums.iter().map(|a| (a.id, a)).collect();
-    let first_dates = first_picture_dates(conn)?;
+    let first_dates = picture_edge_dates(conn, true)?;
+    let last_dates = picture_edge_dates(conn, false)?;
     let mut moves = Vec::new();
     let mut conflicts = Vec::new();
     let filter: Option<HashSet<Uuid>> = only.map(|ids| ids.iter().copied().collect());
@@ -121,13 +123,21 @@ fn plan_for_pictures(
             picture_date,
             &album_by_id,
             &first_dates,
+            &last_dates,
             &mut conflicts,
         );
-        let file_name = path.rsplit('/').next().unwrap_or(&path);
-        let to_path = if folder.is_empty() {
+        let video = crate::video::relative_path(&path).is_some();
+        let relative = crate::video::relative_path(&path).unwrap_or(&path);
+        let file_name = relative.rsplit('/').next().unwrap_or(relative);
+        let relative_to = if folder.is_empty() {
             file_name.to_owned()
         } else {
             format!("{folder}/{file_name}")
+        };
+        let to_path = if video {
+            crate::video::stored_path(&relative_to)
+        } else {
+            relative_to
         };
         if to_path == path {
             continue;
@@ -161,12 +171,24 @@ pub fn apply_reorganize(root: &Path, conn: &Connection, plan: &ReorganizePlan) -
     if !plan.conflicts.is_empty() {
         return Err(CoreError::ReorganizeBlocked(plan.conflicts.join("; ")));
     }
+    let video_root = crate::settings::video_library(conn)?;
     let tx = conn.unchecked_transaction()?;
     let mut applied = 0u32;
     for item in &plan.moves {
-        let from = layout::library_path(root, &item.from_path);
-        let mut to = layout::library_path(root, &item.to_path);
+        let Some(from) = media_file(root, video_root.as_deref(), &item.from_path) else {
+            tracing::warn!(from = %item.from_path, "reorganize skipped a path outside the library");
+            continue;
+        };
+        let Some(mut to) = media_file(root, video_root.as_deref(), &item.to_path) else {
+            tracing::warn!(to = %item.to_path, "reorganize skipped a path outside the library");
+            continue;
+        };
         let mut to_path = item.to_path.clone();
+        let media_root = if crate::video::relative_path(&item.from_path).is_some() {
+            video_root.as_deref().unwrap_or(root)
+        } else {
+            root
+        };
         if !from.is_file() {
             tracing::warn!(from = %item.from_path, "reorganize skipped missing file");
             continue;
@@ -178,20 +200,25 @@ pub fn apply_reorganize(root: &Path, conn: &Connection, plan: &ReorganizePlan) -
             })?;
         }
         if to.exists() && to != from {
-            let parent = to.parent().unwrap_or(root);
+            let parent = to.parent().unwrap_or(media_root);
             let name = to.file_name().and_then(|n| n.to_str()).unwrap_or("picture");
             let unique =
                 layout::unique_file_name(name, |candidate| parent.join(candidate).exists());
             to = parent.join(&unique);
-            let folder = item
-                .to_path
+            let stored = crate::video::relative_path(&item.to_path).unwrap_or(&item.to_path);
+            let folder = stored
                 .rsplit_once('/')
                 .map(|(folder, _)| folder)
                 .unwrap_or("");
-            to_path = if folder.is_empty() {
+            let relative = if folder.is_empty() {
                 unique
             } else {
                 format!("{folder}/{unique}")
+            };
+            to_path = if crate::video::relative_path(&item.to_path).is_some() {
+                crate::video::stored_path(&relative)
+            } else {
+                relative
             };
         }
         if to != from {
@@ -209,15 +236,30 @@ pub fn apply_reorganize(root: &Path, conn: &Connection, plan: &ReorganizePlan) -
     }
     tx.commit()?;
     prune_empty_library_folders(root);
+    if let Some(video_root) = video_root.as_deref() {
+        prune_empty_library_folders(video_root);
+    }
     tracing::info!(applied, "library reorganized");
     Ok(applied)
+}
+
+fn media_file(root: &Path, video_root: Option<&Path>, stored: &str) -> Option<PathBuf> {
+    if crate::video::relative_path(stored).is_some() {
+        let video_root = video_root?;
+        return crate::video::video_file(video_root, stored);
+    }
+    if stored.split('/').any(|part| part == ".." || part == ".") {
+        return None;
+    }
+    Some(layout::library_path(root, stored))
 }
 
 fn expected_folder(
     album_id: Option<Uuid>,
     picture_date: Option<PartialDate>,
     albums: &HashMap<Uuid, &AlbumRow>,
-    first_dates: &HashMap<Uuid, Option<PartialDate>>,
+    first_dates: &HashMap<Uuid, PartialDate>,
+    last_dates: &HashMap<Uuid, PartialDate>,
     conflicts: &mut Vec<String>,
 ) -> String {
     let Some(album_id) = album_id else {
@@ -244,20 +286,27 @@ fn expected_folder(
     chain.reverse();
     let leaf = chain.last().copied().unwrap_or(*album);
     let name_only = chain.first().is_some_and(|root| !root.on_timeline);
-    let ancestors: Vec<(String, Option<PartialDate>)> = chain
+    let ancestors: Vec<(String, Option<PartialDate>, Option<PartialDate>)> = chain
         .iter()
         .take(chain.len().saturating_sub(1))
-        .map(|row| {
-            let first = first_dates.get(&row.id).copied().flatten();
-            (
-                row.name.clone(),
-                layout::album_effective_start(row.date_mode, row.start, first),
-            )
-        })
+        .map(|row| folder_dates(row, first_dates, last_dates))
         .collect();
-    let first = first_dates.get(&leaf.id).copied().flatten();
-    let start = layout::album_effective_start(leaf.date_mode, leaf.start, first);
-    layout::album_folder(&ancestors, &leaf.name, start, name_only)
+    let (name, start, end) = folder_dates(leaf, first_dates, last_dates);
+    layout::album_folder(&ancestors, &name, start, end, name_only)
+}
+
+fn folder_dates(
+    row: &AlbumRow,
+    first_dates: &HashMap<Uuid, PartialDate>,
+    last_dates: &HashMap<Uuid, PartialDate>,
+) -> (String, Option<PartialDate>, Option<PartialDate>) {
+    let first = first_dates.get(&row.id).copied();
+    let last = last_dates.get(&row.id).copied();
+    (
+        row.name.clone(),
+        layout::album_effective_start(row.date_mode, row.start, first),
+        layout::album_effective_end(row.date_mode, row.end, last),
+    )
 }
 
 fn pictures_in_album_tree(conn: &Connection, album_id: Uuid) -> Result<Vec<Uuid>> {
@@ -295,7 +344,8 @@ fn pictures_in_album_tree(conn: &Connection, album_id: Uuid) -> Result<Vec<Uuid>
 fn load_albums(conn: &Connection) -> Result<Vec<AlbumRow>> {
     let mut statement = conn.prepare(
         "SELECT id, parent_id, name, date_mode,
-                start_precision, start_year, start_month, start_day, on_timeline
+                start_precision, start_year, start_month, start_day,
+                end_precision, end_year, end_month, end_day, on_timeline
            FROM album",
     )?;
     let rows = statement
@@ -318,18 +368,19 @@ fn load_albums(conn: &Connection) -> Result<Vec<AlbumRow>> {
                 name: row.get(2)?,
                 date_mode: AlbumDateMode::parse(&mode).unwrap_or(AlbumDateMode::Unknown),
                 start: catalog::date_from_row(row, 4)?,
-                on_timeline: row.get::<_, i64>(8)? != 0,
+                end: catalog::date_from_row(row, 8)?,
+                on_timeline: row.get::<_, i64>(12)? != 0,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
 
-fn first_picture_dates(conn: &Connection) -> Result<HashMap<Uuid, Option<PartialDate>>> {
+fn picture_edge_dates(conn: &Connection, first: bool) -> Result<HashMap<Uuid, PartialDate>> {
     let mut statement = conn.prepare(
         "SELECT album_id, date_precision, date_year, date_month, date_day
            FROM picture
-          WHERE album_id IS NOT NULL
+          WHERE album_id IS NOT NULL AND date_precision IS NOT NULL
           ORDER BY album_id, sort_key",
     )?;
     let mut map = HashMap::new();
@@ -338,7 +389,14 @@ fn first_picture_dates(conn: &Connection) -> Result<HashMap<Uuid, Option<Partial
     })?;
     for row in rows {
         let (album_id, date) = row?;
-        map.entry(album_id).or_insert(date);
+        let Some(date) = date else {
+            continue;
+        };
+        if first {
+            map.entry(album_id).or_insert(date);
+        } else {
+            map.insert(album_id, date);
+        }
     }
     Ok(map)
 }

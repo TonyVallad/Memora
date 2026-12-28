@@ -59,6 +59,10 @@ settings-gallery-favorite = Afficher la version favorite dans la galerie
 settings-gallery-favorite-tip = Quand une photo a plusieurs versions, les grilles montrent la favorite (principale). Désactiver pour garder l'original dans les grilles ; la visionneuse ouvre toujours la favorite.
 settings-clock-24h = Utiliser l'heure sur 24 heures
 settings-clock-24h-tip = Afficher les heures sur 24 heures. Désactiver pour un affichage sur 12 heures.
+settings-date-order = Format de date
+settings-date-order-tip = Jour d'abord écrit 29 octobre 2011. Mois d'abord écrit octobre 29, 2011.
+settings-date-order-day = Jour d'abord
+settings-date-order-month = Mois d'abord
 settings-picture-gap = Espace entre les photos
 settings-picture-gap-tip = Espace entre les photos des grilles, en pixels. Zéro les colle bord à bord.
 settings-people-list-group = Regroupement de la liste Personnes
@@ -140,6 +144,10 @@ settings-profile-delete-yes = Supprimer le profil
 settings-library = Photothèque
 settings-library-folder = Dossier de la photothèque
 settings-library-change = Choisir un autre dossier de photothèque
+settings-video-library = Dossier de la vidéothèque
+settings-video-library-none = Pas encore choisi
+settings-video-library-hint = Les vidéos sont copiées ici, dans les mêmes dossiers d'année et d'album que les photos. Ce dossier doit être hors de la photothèque.
+settings-video-library-choose = Choisir le dossier de la vidéothèque
 library-not-empty-title = Ce dossier n'est pas vide
 library-not-empty-body = Memora fonctionne mieux avec un dossier vide. Les fichiers déjà présents ne feront pas partie de votre photothèque. Pour les ajouter, importez-les.
 library-not-empty-continue = Utiliser ce dossier quand même
@@ -190,8 +198,8 @@ import-history-delete-confirm = Supprimer l'import
 import-intro = Memora copie les photos dans le dossier de votre photothèque et les classe par date et par album. Vos fichiers d'origine ne sont pas modifiés.
 import-folder = Importer des dossiers…
 import-files = Importer des fichiers…
-import-file-filter = Photos
-import-drop-hint = Vous pouvez aussi glisser des photos ou des dossiers sur la fenêtre.
+import-file-filter = Photos et vidéos
+import-drop-hint = Vous pouvez aussi glisser des photos, des vidéos ou des dossiers sur la fenêtre.
 import-drop-overlay = Déposez pour importer
 import-scanning = Recherche des photos…
 import-progress = { $processed } fichiers sur { $total }
@@ -209,9 +217,12 @@ import-stat-duplicates = { $count ->
    *[other] { $count } photos déjà dans la photothèque
 }
 import-stat-skipped = { $count ->
-    [one] { $count } fichier ignoré (pas une photo)
-   *[other] { $count } fichiers ignorés (pas des photos)
+    [one] { $count } fichier ignoré (ni photo ni vidéo)
+   *[other] { $count } fichiers ignorés (ni photos ni vidéos)
 }
+import-skipped-title = Ces fichiers n'ont pas été importés :
+import-skipped-no-date = Sans date
+import-choose-video-library = Choisir le dossier de la vidéothèque
 import-stat-failed = { $count ->
     [one] { $count } fichier n'a pas pu être importé
    *[other] { $count } fichiers n'ont pas pu être importés
@@ -233,7 +244,7 @@ import-phase-recap = Récapitulatif
 import-versions-title = Versions et versos
 import-versions-body = Associez un verso ou d'autres versions de cet import. Les versos vides conviennent — continuez quand vous êtes prêt.
 import-versions-show-all = Afficher toutes les photos
-import-versions-none-suggested = Plus aucune suggestion de version. Cochez Afficher toutes les photos pour associer un verso ou une version à la main.
+import-versions-none-suggested = Cochez Afficher toutes les photos pour associer un verso ou une version à la main.
 import-versions-empty = Plus aucune photo de cet import à associer.
 import-versions-add-verso = Associer un verso
 import-versions-add-version = Ajouter une version
@@ -302,6 +313,13 @@ import-dates-start = Début
 import-dates-end = Fin
 import-dates-start-time = Heure de début
 import-dates-end-time = Heure de fin
+import-dates-midnight = Photos à 00:00:00 : { $count }
+import-dates-clear-times = Retirer l'heure de chaque photo de cet album
+import-dates-files = Dates des photos
+import-dates-files-keep = Garder les dates des fichiers
+import-dates-files-force = Mettre une seule date sur chaque photo
+import-dates-files-date = Date pour chaque photo
+import-dates-day = { $date } ({ $count })
 import-album-date-force = Fixer le début et la fin
 import-back = Retour
 back = Retour
@@ -350,7 +368,7 @@ import-tag-match = Comparer aux visages connus
 import-section-expand = Afficher cette section
 import-section-collapse = Masquer cette section
 import-untagged = Visages non identifiés
-import-untagged-hint = Les visages semblables sont groupés. Confirmez la suggestion, identifiez le groupe vous-même, ou continuez sans tout identifier.
+import-untagged-hint = Les visages sont groupés selon la personne la plus proche. Décochez ceux qui ne correspondent pas, confirmez le lot, ou identifiez ou retirez un visage.
 import-recap-title = Récapitulatif
 import-recap-pictures = { $count ->
     [one] 1 photo dans cet import
@@ -820,7 +838,7 @@ album-children = { $count ->
    *[other] { $count } albums imbriqués
 }
 album-date-mode = Dates de l'album
-album-dates-from-album = Cette date est la date de début de l'album.
+album-dates-from-album = Ces dates ont été fixées sur l'album.
 album-not-on-timeline = Pas sur la frise
 album-not-on-timeline-tip = Cet album n'apparaît pas sur les frises. Ses photos y restent visibles.
 album-date-start = Début
@@ -1218,3 +1236,5 @@ error-relationship-cycle = Cela ferait de quelqu'un son propre ancêtre.
 error-relationship-exists = Ce lien est déjà enregistré.
 error-relationship-invalid = Ces personnes ne peuvent pas être liées ainsi.
 error-reorganize-blocked = Les dossiers de la bibliothèque ne peuvent pas être mis à jour pour le moment ({ $message }).
+error-video-library-missing = Choisissez un dossier de vidéothèque avant d'importer des vidéos.
+error-video-library-overlap = Le dossier de la vidéothèque ne peut pas être dans la photothèque, ni l'inverse.

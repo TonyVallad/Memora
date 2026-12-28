@@ -378,7 +378,8 @@ struct ScanTarget {
 fn scan_targets(conn: &Connection, picture_id: Uuid) -> Result<Vec<ScanTarget>> {
     let mut statement = conn.prepare(
         "SELECT id, path, format, orientation, faces_scanned FROM version
-         WHERE picture_id = ?1 AND kind = 'original' AND format != 'heic'",
+         WHERE picture_id = ?1 AND kind = 'original' AND format != 'heic'
+           AND picture_id IN (SELECT id FROM picture WHERE kind != 'video')",
     )?;
     let rows = statement.query_map(params_picture(picture_id), |row| {
         Ok(ScanTarget {

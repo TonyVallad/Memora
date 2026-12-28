@@ -204,6 +204,8 @@ pub struct UserProfile {
     pub face_review_size: i64,
     /// Show times on a 24-hour clock. When off, times use a 12-hour clock.
     pub clock_24h: bool,
+    /// `dayFirst` (29 October 2011) or `monthFirst` (October 29, 2011).
+    pub date_order: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
 }
@@ -213,6 +215,7 @@ const GALLERY_LAYOUTS: &[&str] = &["grid", "list"];
 const PEOPLE_LIST_GROUPS: &[&str] = &["letter", "groups", "none"];
 const ALBUMS_LIST_GROUPS: &[&str] = &["year", "none"];
 const IMPORT_PICKER_LAYOUTS: &[&str] = &["grid", "list"];
+const DATE_ORDERS: &[&str] = &["dayFirst", "monthFirst"];
 
 const SELECT_COLUMNS: &str =
     "id, name, language, theme, created_at, last_used_at, map_style, map_strip_height,
@@ -222,7 +225,7 @@ const SELECT_COLUMNS: &str =
      gallery_group_by_date, gallery_undated_collapsed, gallery_sort, gallery_sort_desc,
      gallery_layout, gallery_show_favorite, gallery_show_names, people_list_group,
      people_show_deceased, albums_list_group, import_picker_layout, people_panel_width,
-     face_review_size, tree_show_kinship, picture_gap, clock_24h, off_timeline_tab";
+     face_review_size, tree_show_kinship, picture_gap, clock_24h, off_timeline_tab, date_order";
 
 /// Trims the name and checks it is non-empty and not too long.
 pub fn normalize_name(name: &str) -> Result<String> {
@@ -294,6 +297,7 @@ pub fn create(conn: &Connection, name: &str) -> Result<UserProfile> {
         albums_list_group: "year".to_owned(),
         import_picker_layout: "grid".to_owned(),
         clock_24h: true,
+        date_order: "dayFirst".to_owned(),
         created_at: now_unix(),
         last_used_at: None,
     };
@@ -414,6 +418,19 @@ pub fn set_clock_24h(conn: &Connection, id: Uuid, clock_24h: bool) -> Result<Use
     )?;
     ensure_found(changed, id)?;
     tracing::info!(%id, clock_24h, "clock format saved");
+    get(conn, id)
+}
+
+pub fn set_date_order(conn: &Connection, id: Uuid, date_order: &str) -> Result<UserProfile> {
+    if !DATE_ORDERS.contains(&date_order) {
+        return Err(CoreError::InvalidDate);
+    }
+    let changed = conn.execute(
+        "UPDATE user_profile SET date_order = ?1 WHERE id = ?2",
+        params![date_order, id.to_string()],
+    )?;
+    ensure_found(changed, id)?;
+    tracing::info!(%id, date_order, "date order saved");
     get(conn, id)
 }
 
@@ -903,6 +920,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
     let picture_gap: i64 = row.get(37)?;
     let clock_24h: i64 = row.get(38)?;
     let off_timeline_tab: String = row.get(39)?;
+    let date_order: String = row.get(40)?;
     Ok(UserProfile {
         id: Uuid::parse_str(&id).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
@@ -917,6 +935,11 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<UserProfile> {
         picture_size: picture_size.clamp(PICTURE_SIZE_MIN, PICTURE_SIZE_MAX),
         picture_gap: picture_gap.clamp(PICTURE_GAP_MIN, PICTURE_GAP_MAX),
         clock_24h: clock_24h != 0,
+        date_order: if DATE_ORDERS.contains(&date_order.as_str()) {
+            date_order
+        } else {
+            "dayFirst".to_owned()
+        },
         collection_tab: if COLLECTION_TABS.contains(&collection_tab.as_str()) {
             collection_tab
         } else {
@@ -1042,6 +1065,16 @@ mod tests {
         assert!(profile.clock_24h);
         let saved = set_clock_24h(&conn, profile.id, false).unwrap();
         assert!(!saved.clock_24h);
+    }
+
+    #[test]
+    fn date_order_defaults_to_day_first() {
+        let conn = open_in_memory().unwrap();
+        let profile = create(&conn, "Tony").unwrap();
+        assert_eq!(profile.date_order, "dayFirst");
+        let saved = set_date_order(&conn, profile.id, "monthFirst").unwrap();
+        assert_eq!(saved.date_order, "monthFirst");
+        assert!(set_date_order(&conn, profile.id, "yearFirst").is_err());
     }
 
     #[test]

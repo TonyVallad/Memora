@@ -67,6 +67,10 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-relationship-invalid");
     case "reorganizeBlocked":
       return l10n.getString("error-reorganize-blocked", { message: error.message });
+    case "videoLibraryMissing":
+      return l10n.getString("error-video-library-missing");
+    case "videoLibraryOverlap":
+      return l10n.getString("error-video-library-overlap");
     case "versionNotFound":
       return l10n.getString("error-not-found");
     case "libraryFolderMissing":

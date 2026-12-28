@@ -1,5 +1,7 @@
 //! Library settings: shared by every user profile, stored in the library database.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,7 @@ const FACE_DETECT_MIN: &str = "face_detect_min";
 const FACE_IMPORT_MATCH_EVERY: &str = "face_import_match_every";
 const FACE_AGE_YEARS_ONLY_AFTER: &str = "face_age_years_only_after";
 const FACE_AGE_MONTHS_AFTER: &str = "face_age_months_after";
+const VIDEO_LIBRARY: &str = "video_library";
 
 /// Default SFace cosine score at which a face is suggested as someone already identified.
 pub const DEFAULT_FACE_MATCH_THRESHOLD: f32 = 0.36;
@@ -198,6 +201,39 @@ pub fn set_face_detect_min(conn: &Connection, value: f32) -> Result<()> {
     put_setting(conn, FACE_DETECT_MIN, &format!("{value:.3}"))?;
     tracing::info!(detect_min_score = value, "face detection threshold changed");
     Ok(())
+}
+
+/// Video library folder, when one has been chosen.
+pub fn video_library(conn: &Connection) -> Result<Option<std::path::PathBuf>> {
+    Ok(setting(conn, VIDEO_LIBRARY)?
+        .filter(|text| !text.is_empty())
+        .map(std::path::PathBuf::from))
+}
+
+pub fn set_video_library(conn: &Connection, path: &Path) -> Result<()> {
+    put_setting(conn, VIDEO_LIBRARY, &path.display().to_string())?;
+    tracing::info!(path = %path.display(), "video library folder saved");
+    Ok(())
+}
+
+/// Saves the video library after checking it does not overlap the picture library.
+pub fn choose_video_library(
+    conn: &Connection,
+    picture_root: &Path,
+    path: &Path,
+) -> Result<std::path::PathBuf> {
+    std::fs::create_dir_all(path).map_err(|error| crate::error::CoreError::io(path, error))?;
+    let video = path
+        .canonicalize()
+        .map_err(|error| crate::error::CoreError::io(path, error))?;
+    let picture = picture_root
+        .canonicalize()
+        .map_err(|error| crate::error::CoreError::io(picture_root, error))?;
+    if crate::video::folders_overlap(&picture, &video) {
+        return Err(crate::error::CoreError::VideoLibraryOverlap);
+    }
+    set_video_library(conn, &video)?;
+    Ok(video)
 }
 
 fn clamp_detect_min(value: f32) -> f32 {

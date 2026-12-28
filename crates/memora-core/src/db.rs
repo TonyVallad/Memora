@@ -548,6 +548,21 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE user_profile ADD COLUMN clock_24h INTEGER NOT NULL DEFAULT 1;",
     // 45: tab opened for an album that is not on the timeline.
     "ALTER TABLE user_profile ADD COLUMN off_timeline_tab TEXT NOT NULL DEFAULT 'gallery';",
+    // 46: import album file-date choices, kept until the album plan is applied.
+    "ALTER TABLE import_plan_album ADD COLUMN clear_times INTEGER;
+     ALTER TABLE import_plan_album ADD COLUMN file_date_mode TEXT;
+     ALTER TABLE import_plan_album ADD COLUMN file_date_precision TEXT;
+     ALTER TABLE import_plan_album ADD COLUMN file_date_year INTEGER;
+     ALTER TABLE import_plan_album ADD COLUMN file_date_month INTEGER;
+     ALTER TABLE import_plan_album ADD COLUMN file_date_day INTEGER;
+     ALTER TABLE import_plan_picture ADD COLUMN force_precision TEXT;
+     ALTER TABLE import_plan_picture ADD COLUMN force_year INTEGER;
+     ALTER TABLE import_plan_picture ADD COLUMN force_month INTEGER;
+     ALTER TABLE import_plan_picture ADD COLUMN force_day INTEGER;",
+    // 47: videos live in their own library and share albums with pictures.
+    "ALTER TABLE picture ADD COLUMN kind TEXT NOT NULL DEFAULT 'picture';",
+    // 48: day-first or month-first dates, remembered on the profile.
+    "ALTER TABLE user_profile ADD COLUMN date_order TEXT NOT NULL DEFAULT 'dayFirst';",
 ];
 
 pub fn schema_version() -> u32 {

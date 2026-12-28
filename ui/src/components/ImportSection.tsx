@@ -4,6 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   PICTURE_EXTENSIONS,
+  VIDEO_EXTENSIONS,
   type ImportBatchSummary,
   type ImportProgress,
   type ImportReview as Review,
@@ -37,7 +38,8 @@ export function ImportSection({
   onOpenPerson,
 }: Props) {
   const t = useT();
-  const { progress, summary, error, start, cancel, dismiss, libraryVersion, refresh } = useImport();
+  const { progress, summary, error, start, lastSources, cancel, dismiss, libraryVersion, refresh } =
+    useImport();
   const { run, error: reviewError } = useAction();
   const [tab, setTab] = useState<ImportTab>("import");
   const [review, setReview] = useState<Review | null>(null);
@@ -64,7 +66,9 @@ export function ImportSection({
   };
 
   const importFiles = async () => {
-    const filters = [{ name: t("import-file-filter"), extensions: PICTURE_EXTENSIONS }];
+    const filters = [
+      { name: t("import-file-filter"), extensions: [...PICTURE_EXTENSIONS, ...VIDEO_EXTENSIONS] },
+    ];
     await start(asPaths(await open({ multiple: true, filters })));
   };
 
@@ -132,6 +136,20 @@ export function ImportSection({
 
           {progress && <ProgressPanel progress={progress} onCancel={cancel} />}
           {summary && !review && <SummaryPanel summary={summary} onDismiss={dismiss} />}
+          {error?.kind === "videoLibraryMissing" && lastSources.length > 0 && (
+            <button
+              className="primary"
+              onClick={() =>
+                void open({ directory: true, multiple: false }).then(async (selected) => {
+                  if (typeof selected !== "string") return;
+                  await api.setVideoLibrary(selected);
+                  await start(lastSources);
+                })
+              }
+            >
+              {t("import-choose-video-library")}
+            </button>
+          )}
           <ErrorText error={error ?? reviewError} />
         </>
       )}
@@ -292,6 +310,25 @@ function SummaryPanel({ summary, onDismiss }: { summary: ImportSummary; onDismis
     <div className="panel">
       <h3>{t(cancelled ? "import-cancelled-title" : "import-done-title")}</h3>
       <Stats progress={summary.progress} />
+      {summary.skippedFiles.length > 0 && (
+        <div className="skipped-files">
+          <p>{t("import-skipped-title")}</p>
+          <ul className="failures">
+            {summary.skippedFiles.map((file) => (
+              <li key={file.path}>
+                <code>{file.name}</code>
+                <span className="muted">
+                  {file.modified
+                    ? new Date(file.modified * 1000).toLocaleString()
+                    : t("import-skipped-no-date")}
+                  {" · "}
+                  {formatSize(file.size)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {summary.failures.length > 0 && (
         <ul className="failures">
           {summary.failures.map((f, i) => (
@@ -305,6 +342,12 @@ function SummaryPanel({ summary, onDismiss }: { summary: ImportSummary; onDismis
       <button onClick={onDismiss}>{t("import-dismiss")}</button>
     </div>
   );
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function Stats({ progress }: { progress: ImportProgress }) {

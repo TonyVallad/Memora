@@ -1095,6 +1095,7 @@ mod tests {
             let paths = LibraryPaths {
                 root: &self.library,
                 thumbnails_dir: &self.thumbnails,
+                video_root: None,
             };
             let source = self.source.clone();
             run_import(

@@ -6,6 +6,14 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-28
+
+- An album or event shows its dates as one range under the name, such as `29 → 30 October 2011`. Times appear only when the start and end are the same day. The range is shown when the album takes its dates from its pictures, and a calendar mark means the dates were set on the album. Settings chooses day-first or month-first dates for the whole app.
+- Videos can be imported into a separate video library, organized in the same albums as pictures. Tiles show a play icon and the file name, and a thumbnail when ffmpeg is installed. Files that are neither pictures nor videos are listed with their name, date, and size.
+- Install instructions for a Windows release build, so Memora can be tried on another computer.
+- Untagged faces on Import Faces and on an album or event People tab are grouped by the person with the highest match score. Unselect any that do not match and confirm the batch. Each face can still be tagged by hand or removed.
+- Import no longer suggests versions. Versos and versions are linked only by hand, and Possible versions is gone from Home. The date check is on the Albums step: the first picture must fall on the folder start, and every picture must stay inside the folder dates. Wrong dates can hard-set the album start and end, or the files can keep their dates, take one date, or take a date for one day. Times of 00:00:00 are counted, and more than one clears the times by default. Those changes are written into the picture files. Album folders show the start and end dates, and those dates follow the pictures when the album takes its dates from them.
+
 ## 2026-12-27
 
 - Tagging, rejecting, and removing a face stay available while a match or scan runs, and a brief database lock is retried. The tagging picker opens with people already tagged nearby, then up to five best matches, and loads the rest only when searching. An open picker stays open if the face list refreshes.

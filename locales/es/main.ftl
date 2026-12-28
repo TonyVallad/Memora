@@ -59,6 +59,10 @@ settings-gallery-favorite = Mostrar la versión favorita en la galería
 settings-gallery-favorite-tip = Cuando una foto tiene varias versiones, las cuadrículas muestran la favorita (principal). Desactívalo para seguir viendo el original en las cuadrículas; el visor sigue abriendo la favorita.
 settings-clock-24h = Usar hora de 24 horas
 settings-clock-24h-tip = Mostrar las horas en formato de 24 horas. Desactívalo para el formato de 12 horas.
+settings-date-order = Formato de fecha
+settings-date-order-tip = Día primero escribe 29 octubre 2011. Mes primero escribe octubre 29, 2011.
+settings-date-order-day = Día primero
+settings-date-order-month = Mes primero
 settings-picture-gap = Espacio entre fotos
 settings-picture-gap-tip = Espacio entre las fotos de las cuadrículas, en píxeles. Cero las deja pegadas.
 settings-people-list-group = Agrupación de la lista Personas
@@ -140,6 +144,10 @@ settings-profile-delete-yes = Eliminar perfil
 settings-library = Biblioteca
 settings-library-folder = Carpeta de la biblioteca
 settings-library-change = Elegir otra carpeta de biblioteca
+settings-video-library = Carpeta de la videoteca
+settings-video-library-none = Aún no elegida
+settings-video-library-hint = Los vídeos se copian aquí, en las mismas carpetas de año y álbum que las fotos. La carpeta debe estar fuera de la biblioteca de fotos.
+settings-video-library-choose = Elegir carpeta de la videoteca
 library-not-empty-title = Esta carpeta no está vacía
 library-not-empty-body = Memora funciona mejor con una carpeta vacía. Los archivos que ya contiene no formarán parte de tu biblioteca. Para añadirlos, impórtalos.
 library-not-empty-continue = Usar esta carpeta de todos modos
@@ -190,8 +198,8 @@ import-history-delete-confirm = Eliminar importación
 import-intro = Memora copia las fotos en la carpeta de tu biblioteca y las organiza por fecha y álbum. Tus archivos originales no se modifican.
 import-folder = Importar carpetas…
 import-files = Importar archivos…
-import-file-filter = Fotos
-import-drop-hint = También puedes arrastrar fotos o carpetas a la ventana.
+import-file-filter = Fotos y vídeos
+import-drop-hint = También puedes arrastrar fotos, vídeos o carpetas a la ventana.
 import-drop-overlay = Suelta para importar
 import-scanning = Buscando fotos…
 import-progress = { $processed } de { $total } archivos
@@ -209,9 +217,12 @@ import-stat-duplicates = { $count ->
    *[other] { $count } fotos ya estaban en la biblioteca
 }
 import-stat-skipped = { $count ->
-    [one] 1 archivo ignorado (no es una foto)
-   *[other] { $count } archivos ignorados (no son fotos)
+    [one] 1 archivo ignorado (no es una foto ni un vídeo)
+   *[other] { $count } archivos ignorados (no son fotos ni vídeos)
 }
+import-skipped-title = Estos archivos no se importaron:
+import-skipped-no-date = Sin fecha
+import-choose-video-library = Elegir carpeta de la videoteca
 import-stat-failed = { $count ->
     [one] 1 archivo no se pudo importar
    *[other] { $count } archivos no se pudieron importar
@@ -233,7 +244,7 @@ import-phase-recap = Resumen
 import-versions-title = Versiones y versos
 import-versions-body = Enlaza un verso u otras versiones de esta importación. Los versos vacíos están bien: continúa cuando quieras.
 import-versions-show-all = Mostrar todas las fotos
-import-versions-none-suggested = No quedan sugerencias de versión. Activa Mostrar todas las fotos para enlazar un verso u otras versiones a mano.
+import-versions-none-suggested = Activa Mostrar todas las fotos para enlazar un verso o una versión a mano.
 import-versions-empty = No quedan fotos de esta importación para enlazar.
 import-versions-add-verso = Enlazar un verso
 import-versions-add-version = Añadir una versión
@@ -302,6 +313,13 @@ import-dates-start = Inicio
 import-dates-end = Fin
 import-dates-start-time = Hora de inicio
 import-dates-end-time = Hora de fin
+import-dates-midnight = Fotos con hora 00:00:00: { $count }
+import-dates-clear-times = Quitar la hora de todas las fotos de este álbum
+import-dates-files = Fechas de las fotos
+import-dates-files-keep = Conservar las fechas de los archivos
+import-dates-files-force = Poner una sola fecha en cada foto
+import-dates-files-date = Fecha para cada foto
+import-dates-day = { $date } ({ $count })
 import-album-date-force = Fijar inicio y fin
 import-back = Volver
 back = Volver
@@ -350,7 +368,7 @@ import-tag-match = Comparar con caras conocidas
 import-section-expand = Mostrar esta sección
 import-section-collapse = Ocultar esta sección
 import-untagged = Rostros sin etiquetar
-import-untagged-hint = Los rostros parecidos se agrupan. Confirma la sugerencia, etiqueta el grupo tú mismo, o continúa sin etiquetarlos a todos.
+import-untagged-hint = Los rostros se agrupan por la persona más cercana. Desmarca los que no coincidan, confirma el lote, o etiqueta o quita un rostro.
 import-recap-title = Resumen
 import-recap-pictures = { $count ->
     [one] 1 foto en esta importación
@@ -820,7 +838,7 @@ album-children = { $count ->
    *[other] { $count } álbumes anidados
 }
 album-date-mode = Fechas del álbum
-album-dates-from-album = Esta fecha es la fecha de inicio del álbum.
+album-dates-from-album = Estas fechas se fijaron en el álbum.
 album-not-on-timeline = No en la línea de tiempo
 album-not-on-timeline-tip = Este álbum no aparece en las líneas de tiempo. Sus fotos sí siguen ahí.
 album-date-start = Inicio
@@ -1218,3 +1236,5 @@ error-relationship-cycle = Eso haría que alguien fuera su propio antepasado.
 error-relationship-exists = Ese parentesco ya está guardado.
 error-relationship-invalid = Esas personas no se pueden vincular así.
 error-reorganize-blocked = No se pueden actualizar las carpetas de la biblioteca ahora ({ $message }).
+error-video-library-missing = Elige una carpeta de videoteca antes de importar vídeos.
+error-video-library-overlap = La carpeta de la videoteca no puede estar dentro de la biblioteca de fotos, ni al revés.

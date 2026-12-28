@@ -1,12 +1,6 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 
-import {
-  api,
-  type ImportPicture,
-  type NearDuplicate,
-  type VersionInfo,
-  type VersionKind,
-} from "../api";
+import { api, type ImportPicture, type VersionInfo, type VersionKind } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
@@ -72,7 +66,6 @@ export function ImportVersions({
   profileId,
   pictures,
   thumbnailsDir,
-  nearItems,
   onChanged,
   onDone,
   onGo,
@@ -80,7 +73,6 @@ export function ImportVersions({
   profileId: string;
   pictures: ImportPicture[];
   thumbnailsDir: string;
-  nearItems: NearDuplicate[];
   onChanged: () => void;
   onDone: () => void;
   onGo: (phase: ImportPhase) => void;
@@ -93,32 +85,18 @@ export function ImportVersions({
   const [pendingUnlink, setPendingUnlink] = useState<VersionInfo | null>(null);
   const [suffixEdit, setSuffixEdit] = useState<VersionInfo | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const [confirmReject, setConfirmReject] = useState(false);
 
   const ordered = useMemo(
     () =>
-      [...pictures].sort((a, b) =>
-        fileName(a.path).localeCompare(fileName(b.path), undefined, { sensitivity: "base" }),
-      ),
+      [...pictures]
+        .filter((picture) => !picture.video)
+        .sort((a, b) =>
+          fileName(a.path).localeCompare(fileName(b.path), undefined, { sensitivity: "base" }),
+        ),
     [pictures],
   );
 
-  /** Only leftover pairs that can still be linked as a suggestion on the board. */
-  const visible = useMemo(() => {
-    if (showAll) return ordered;
-    const leftover = new Set(ordered.map((picture) => picture.id));
-    return ordered.filter((picture) =>
-      nearItems.some((item) => {
-        const other =
-          item.pictureId === picture.id
-            ? item.otherId
-            : item.otherId === picture.id
-              ? item.pictureId
-              : null;
-        return other != null && leftover.has(other) && other !== picture.id;
-      }),
-    );
-  }, [ordered, showAll, nearItems]);
+  const visible = showAll ? ordered : [];
 
   const available = useMemo(() => {
     const ids = new Set(ordered.map((picture) => picture.id));
@@ -147,12 +125,6 @@ export function ImportVersions({
       afterChange();
     });
 
-  const dismissSuggest = (pictureId: string, otherId: string) =>
-    void run(async () => {
-      await api.dismissNearDuplicate(pictureId, otherId);
-      afterChange();
-    });
-
   const saveSuffix = (version: VersionInfo, value: string) =>
     void run(async () => {
       const trimmed = value.trim();
@@ -176,11 +148,6 @@ export function ImportVersions({
               />
               {t("import-versions-show-all")}
             </label>
-            {nearItems.length > 0 && (
-              <button type="button" disabled={busy} onClick={() => setConfirmReject(true)}>
-                {t("near-reject-all")}
-              </button>
-            )}
           </div>
           <SizeSlider kind="pictures" />
         </div>
@@ -195,24 +162,12 @@ export function ImportVersions({
                 key={picture.id}
                 picture={picture}
                 thumbnailsDir={thumbnailsDir}
-                nearItems={nearItems}
-                availableIds={new Set(available.map((item) => item.id))}
-                byId={new Map(available.map((item) => [item.id, item]))}
                 busy={busy}
                 onPickVerso={() => setPicker({ role: "verso", targetId: picture.id })}
                 onPickVersion={() =>
                   setPicker({ role: "version", targetId: picture.id, defaultKind: "other" })
                 }
-                onRecommend={(sourceId) =>
-                  setPicker({
-                    role: "version",
-                    targetId: picture.id,
-                    defaultKind: "other",
-                    initialSelected: sourceId,
-                  })
-                }
                 onUnlink={(version) => setPendingUnlink(version)}
-                onDismissSuggest={dismissSuggest}
                 onEditSuffix={(version) => setSuffixEdit(version)}
               />
             ))}
@@ -227,22 +182,6 @@ export function ImportVersions({
         current="versions"
         onGo={onGo}
       />
-      {confirmReject && (
-        <ConfirmDialog
-          title={t("near-reject-all-title")}
-          body={t("near-reject-all-body")}
-          confirmLabel={t("near-reject-all")}
-          busy={busy}
-          onConfirm={() =>
-            void run(async () => {
-              await api.dismissNearDuplicatesAmong(pictures.map((picture) => picture.id));
-              setConfirmReject(false);
-              afterChange();
-            })
-          }
-          onCancel={() => setConfirmReject(false)}
-        />
-      )}
       {picker &&
         (() => {
           const target = ordered.find((picture) => picture.id === picker.targetId);
@@ -299,28 +238,18 @@ export function ImportVersions({
 function VersionRow({
   picture,
   thumbnailsDir,
-  nearItems,
-  availableIds,
-  byId,
   busy,
   onPickVerso,
   onPickVersion,
-  onRecommend,
   onUnlink,
-  onDismissSuggest,
   onEditSuffix,
 }: {
   picture: ImportPicture;
   thumbnailsDir: string;
-  nearItems: NearDuplicate[];
-  availableIds: Set<string>;
-  byId: Map<string, ImportPicture>;
   busy: boolean;
   onPickVerso: () => void;
   onPickVersion: () => void;
-  onRecommend: (sourceId: string) => void;
   onUnlink: (version: VersionInfo) => void;
-  onDismissSuggest: (pictureId: string, otherId: string) => void;
   onEditSuffix: (version: VersionInfo) => void;
 }) {
   const t = useT();
@@ -328,15 +257,6 @@ function VersionRow({
   const extras = picture.versions.filter(
     (version) => version.kind !== "original" && version.kind !== "verso",
   );
-  const recommendations = nearItems.filter((item) => {
-    if (item.pictureId === picture.id) {
-      return availableIds.has(item.otherId) && item.otherId !== picture.id;
-    }
-    if (item.otherId === picture.id) {
-      return availableIds.has(item.pictureId) && item.pictureId !== picture.id;
-    }
-    return false;
-  });
   const { pictures: thumb } = usePreviewSizes();
   const [originalBox, onOriginalNatural] = useTileBox(picture.width, picture.height, thumb);
 
@@ -401,19 +321,6 @@ function VersionRow({
             onEditSuffix={() => onEditSuffix(version)}
           />
         ))}
-        {recommendations.map((item) => (
-          <SuggestTile
-            key={`${item.pictureId}:${item.otherId}`}
-            item={item}
-            pictureId={picture.id}
-            byId={byId}
-            thumbnailsDir={thumbnailsDir}
-            thumb={thumb}
-            busy={busy}
-            onRecommend={onRecommend}
-            onDismissSuggest={onDismissSuggest}
-          />
-        ))}
         <button
           type="button"
           className="import-version-add"
@@ -429,66 +336,6 @@ function VersionRow({
         </button>
       </div>
     </li>
-  );
-}
-
-function SuggestTile({
-  item,
-  pictureId,
-  byId,
-  thumbnailsDir,
-  thumb,
-  busy,
-  onRecommend,
-  onDismissSuggest,
-}: {
-  item: NearDuplicate;
-  pictureId: string;
-  byId: Map<string, ImportPicture>;
-  thumbnailsDir: string;
-  thumb: number;
-  busy: boolean;
-  onRecommend: (sourceId: string) => void;
-  onDismissSuggest: (pictureId: string, otherId: string) => void;
-}) {
-  const t = useT();
-  const sourceId = item.pictureId === pictureId ? item.otherId : item.pictureId;
-  const source = byId.get(sourceId);
-  const [box, onNatural] = useTileBox(source?.width, source?.height, thumb);
-  if (!source) return null;
-  return (
-    <span className="import-version-recommend-wrap" style={box}>
-      <button
-        type="button"
-        className="import-version-recommend"
-        style={box}
-        disabled={busy}
-        title={t("import-versions-recommend")}
-        onClick={() => onRecommend(sourceId)}
-      >
-        <HoverThumb pictureId={source.id} thumbId={source.id} thumbnailsDir={thumbnailsDir}>
-          <PictureFrame
-            picture={source}
-            thumbnailsDir={thumbnailsDir}
-            box={box}
-            onNatural={onNatural}
-          />
-        </HoverThumb>
-      </button>
-      <button
-        type="button"
-        className="import-version-trash"
-        disabled={busy}
-        aria-label={t("import-versions-dismiss-suggest")}
-        title={t("import-versions-dismiss-suggest")}
-        onClick={(event) => {
-          event.stopPropagation();
-          onDismissSuggest(item.pictureId, item.otherId);
-        }}
-      >
-        <BinIcon />
-      </button>
-    </span>
   );
 }
 

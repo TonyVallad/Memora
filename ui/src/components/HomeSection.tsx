@@ -5,7 +5,6 @@ import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
-import { NearDuplicates } from "./NearDuplicates";
 import { RescanStatus } from "./RescanStatus";
 import { Thumbnail } from "./Thumbnail";
 
@@ -105,7 +104,6 @@ export function HomeSection({
           </div>
         </>
       )}
-      <NearDuplicates />
       {view.total === 0 ? (
         <div className="empty-state">
           <p className="muted">{t("home-empty")}</p>

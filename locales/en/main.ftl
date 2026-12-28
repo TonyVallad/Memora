@@ -59,6 +59,10 @@ settings-gallery-favorite = Show favorite version in the gallery
 settings-gallery-favorite-tip = When a picture has several versions, gallery grids show the favorite (primary). Turn off to keep showing the original in grids; the viewer still opens on the favorite.
 settings-clock-24h = Use 24-hour time
 settings-clock-24h-tip = Show times on a 24-hour clock. Turn off for a 12-hour clock.
+settings-date-order = Date format
+settings-date-order-tip = Day first writes 29 October 2011. Month first writes October 29, 2011.
+settings-date-order-day = Day first
+settings-date-order-month = Month first
 settings-picture-gap = Gap between pictures
 settings-picture-gap-tip = Space between pictures in grids, in pixels. Zero puts them edge to edge.
 settings-people-list-group = People list grouping
@@ -140,6 +144,10 @@ settings-profile-delete-yes = Delete profile
 settings-library = Library
 settings-library-folder = Library folder
 settings-library-change = Choose another library folder
+settings-video-library = Video library folder
+settings-video-library-none = Not chosen yet
+settings-video-library-hint = Videos are copied here, in the same year and album folders as the pictures. The folder must sit outside the picture library.
+settings-video-library-choose = Choose video library folder
 library-not-empty-title = This folder isn't empty
 library-not-empty-body = Memora works best with an empty folder. The files already in it won't be part of your library. To add them, import them instead.
 library-not-empty-continue = Use this folder anyway
@@ -190,8 +198,8 @@ import-history-delete-confirm = Delete import
 import-intro = Memora copies the pictures into your library folder and organizes them by date and album. Your original files are not changed.
 import-folder = Import folders…
 import-files = Import files…
-import-file-filter = Pictures
-import-drop-hint = You can also drag pictures or folders onto the window.
+import-file-filter = Pictures and videos
+import-drop-hint = You can also drag pictures, videos, or folders onto the window.
 import-drop-overlay = Drop to import
 import-scanning = Looking for pictures…
 import-progress = { $processed } of { $total } files
@@ -209,9 +217,12 @@ import-stat-duplicates = { $count ->
    *[other] { $count } pictures already in the library
 }
 import-stat-skipped = { $count ->
-    [one] 1 file ignored (not a picture)
-   *[other] { $count } files ignored (not pictures)
+    [one] 1 file ignored (not a picture or a video)
+   *[other] { $count } files ignored (not pictures or videos)
 }
+import-skipped-title = These files were not imported:
+import-skipped-no-date = No date
+import-choose-video-library = Choose video library folder
 import-stat-failed = { $count ->
     [one] 1 file could not be imported
    *[other] { $count } files could not be imported
@@ -233,7 +244,7 @@ import-phase-recap = Recap
 import-versions-title = Versions and versos
 import-versions-body = Link a verso or other versions from this import. Empty versos are fine — continue when you are ready.
 import-versions-show-all = Show all pictures
-import-versions-none-suggested = No version suggestions left. Turn on Show all pictures to link versos or versions by hand.
+import-versions-none-suggested = Turn on Show all pictures to link a verso or a version by hand.
 import-versions-empty = No pictures left in this import to link.
 import-versions-add-verso = Link a verso
 import-versions-add-version = Add a version
@@ -302,6 +313,13 @@ import-dates-start = Start
 import-dates-end = End
 import-dates-start-time = Start time
 import-dates-end-time = End time
+import-dates-midnight = Pictures timed 00:00:00: { $count }
+import-dates-clear-times = Remove the time from every picture in this album
+import-dates-files = Picture dates
+import-dates-files-keep = Keep the dates in the files
+import-dates-files-force = Set one date on every picture
+import-dates-files-date = Date for every picture
+import-dates-day = { $date } ({ $count })
 import-album-date-force = Set start and end
 import-back = Back
 back = Back
@@ -350,7 +368,7 @@ import-tag-match = Match known faces
 import-section-expand = Show this section
 import-section-collapse = Hide this section
 import-untagged = Untagged faces
-import-untagged-hint = Similar faces are grouped. Confirm the suggested match, tag the group yourself, or continue without tagging everyone.
+import-untagged-hint = Faces are grouped by the closest person. Unselect any that do not match, confirm the batch, or tag or remove one face.
 import-recap-title = Recap
 import-recap-pictures = { $count ->
     [one] 1 picture in this import
@@ -820,7 +838,7 @@ album-children = { $count ->
    *[other] { $count } nested albums
 }
 album-date-mode = Album dates
-album-dates-from-album = This date is the album start date.
+album-dates-from-album = These dates were set on the album.
 album-not-on-timeline = Not on timeline
 album-not-on-timeline-tip = This album is left off timelines. Its pictures still appear there.
 album-date-start = Start
@@ -1214,3 +1232,5 @@ error-relationship-cycle = That would make someone their own ancestor.
 error-relationship-exists = That relationship is already recorded.
 error-relationship-invalid = Those people cannot be linked that way.
 error-reorganize-blocked = Library folders cannot be updated right now ({ $message }).
+error-video-library-missing = Choose a video library folder before importing videos.
+error-video-library-overlap = The video library folder cannot be inside the picture library, or the other way around.
