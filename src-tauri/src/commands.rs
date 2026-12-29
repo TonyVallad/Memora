@@ -592,6 +592,7 @@ pub fn plan_reorganize(
 ) -> CommandResult<memora_core::reorganize::ReorganizePlan> {
     let inner = state.lock();
     let library = inner.library()?;
+    let _ = memora_core::reorganize::repair_stale_folders(library.root(), library.conn())?;
     Ok(memora_core::reorganize::plan_reorganize(
         library.root(),
         library.conn(),

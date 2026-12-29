@@ -48,6 +48,22 @@ pub fn plan_reorganize(root: &Path, conn: &Connection) -> Result<ReorganizePlan>
     plan_for_pictures(root, conn, None)
 }
 
+/// The layout is derived from the album dates, so a folder left behind by an album
+/// range change is repaired by the scan itself when nothing blocks the move. What
+/// remains (conflicts, missing files) stays in the plan for the user to decide.
+pub fn repair_stale_folders(root: &Path, conn: &Connection) -> Result<Option<ReorganizePlan>> {
+    let plan = plan_reorganize(root, conn)?;
+    if plan.moves.is_empty() || !plan.conflicts.is_empty() {
+        return Ok(None);
+    }
+    apply_reorganize(root, conn, &plan)?;
+    tracing::info!(
+        moves = plan.moves.len(),
+        "stale folders repaired by the folder check"
+    );
+    Ok(Some(plan))
+}
+
 /// Moves only the given pictures (and their versions) to the expected folders.
 pub fn reorganize_pictures(root: &Path, conn: &Connection, picture_ids: &[Uuid]) -> Result<u32> {
     if picture_ids.is_empty() {
@@ -566,5 +582,65 @@ mod tests {
         assert!(root.join("2023").is_dir());
         assert!(!root.join("2019").exists());
         assert!(!root.join("Undated").exists());
+    }
+
+    /// The album range shrank (a date edit), so the folder name the files sit in is
+    /// stale; the folder check repairs it by itself instead of asking again.
+    #[test]
+    fn scan_repairs_a_stale_album_folder_by_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = open_in_memory().unwrap();
+        let album = crate::organize::create_album(&conn, "Trip").unwrap();
+        crate::organize::set_album_dates(root, &conn, album.id, "from_pictures", None, None)
+            .unwrap();
+        let old_folder = "2020/2020-06-01 - 2021-06-01 Trip";
+        let a = insert_picture(&mut conn, &format!("{old_folder}/a.jpg"), 2020);
+        let b = insert_picture(&mut conn, &format!("{old_folder}/b.jpg"), 2021);
+        for name in ["a.jpg", "b.jpg"] {
+            let path = root.join(old_folder).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"x").unwrap();
+        }
+        crate::organize::set_album_pictures(root, &conn, album.id, &[a, b]).unwrap();
+        // A date edit collapses the range, so the folder the files sit in is stale.
+        conn.execute(
+            "UPDATE picture SET date_year = 2020 WHERE id = ?1",
+            params![b.to_string()],
+        )
+        .unwrap();
+
+        assert!(repair_stale_folders(root, &conn).unwrap().is_some());
+
+        let new_folder = "2020/2020-06-01 Trip";
+        assert!(root.join(new_folder).join("a.jpg").is_file());
+        assert!(root.join(new_folder).join("b.jpg").is_file());
+        assert!(!root.join(old_folder).exists());
+        assert!(plan_reorganize(root, &conn).unwrap().moves.is_empty());
+    }
+
+    /// Two versions would land on the same path: the scan must not move anything and
+    /// leaves the conflict for the user.
+    #[test]
+    fn scan_leaves_a_conflict_for_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = open_in_memory().unwrap();
+        let album = crate::organize::create_album(&conn, "Trip").unwrap();
+        crate::organize::set_album_dates(root, &conn, album.id, "from_pictures", None, None)
+            .unwrap();
+        let x = insert_picture(&mut conn, "old/a.jpg", 2020);
+        let y = insert_picture(&mut conn, "other/a.jpg", 2020);
+        conn.execute(
+            "UPDATE picture SET album_id = ?1 WHERE id = ?2 OR id = ?3",
+            params![album.id.to_string(), x.to_string(), y.to_string()],
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("old")).unwrap();
+        fs::write(root.join("old").join("a.jpg"), b"x").unwrap();
+
+        assert!(repair_stale_folders(root, &conn).unwrap().is_none());
+        assert!(!plan_reorganize(root, &conn).unwrap().conflicts.is_empty());
+        assert!(root.join("old").join("a.jpg").is_file());
     }
 }

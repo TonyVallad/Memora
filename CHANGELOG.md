@@ -14,6 +14,7 @@ Write new entries under Unreleased while the change is only on your machine. The
 - The home banner for pictures not in their expected album folders expands to list the affected files, grouped by home album, with the pictures without an album grouped together.
 - A date edit that changes an album's date range now reorganizes the whole album, so every picture follows the renamed folder instead of waiting for the next scan.
 - Home no longer reports videos as missing when they are still in the video library. The library check and a rescan look in that folder, and a rescan leaves videos in the index if the folder cannot be read.
+- The folder check repairs stale album folders by itself when a date edit changed the album range, instead of listing them again on every launch. Conflicts and missing files stay listed for a decision.
 - Settings shows the video library as an ordinary folder path, such as `E:\Videos\Memora`.
 - A release build checks GitHub when Memora starts. If a newer version is published, a popup offers Update or Close. Settings shows the installed version and can check, download, and install an update. General settings are grouped into This profile, Opening tabs, Dates and times, and Galleries and lists. A development run does not check.
 
