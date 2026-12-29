@@ -8,6 +8,11 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## 2026-12-29
 
+- The sidebar import progress line sits directly above the profile block at the bottom of the sidebar, instead of floating in the middle of the list.
+- The Albums step of an import: pictures are grouped by date, oldest first, with the undated pictures last in filename order. The date and time section is collapsible and starts collapsed behind a green check when the picture dates match the folder range. A small edit button on each date group opens a dialog that sets one date for every picture of that group. The album name, timeline choice, and location sit on one compact row.
+- Videos keep the date written by the camera: Motion-JPEG AVI and other videos carrying embedded Exif or a capture date string are imported with that date instead of the file modified time, so album folders and the date check stay right.
+- The home banner for pictures not in their expected album folders expands to list the affected files, grouped by home album, with the pictures without an album grouped together.
+- A date edit that changes an album's date range now reorganizes the whole album, so every picture follows the renamed folder instead of waiting for the next scan.
 - Home no longer reports videos as missing when they are still in the video library. The library check and a rescan look in that folder, and a rescan leaves videos in the index if the folder cannot be read.
 - Settings shows the video library as an ordinary folder path, such as `E:\Videos\Memora`.
 - A release build checks GitHub when Memora starts. If a newer version is published, a popup offers Update or Close. Settings shows the installed version and can check, download, and install an update. General settings are grouped into This profile, Opening tabs, Dates and times, and Galleries and lists. A development run does not check.

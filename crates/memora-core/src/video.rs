@@ -37,10 +37,21 @@ pub fn is_video_format(format: &str) -> bool {
     EXTENSIONS.contains(&format)
 }
 
-/// Creation date from an MP4/MOV header, otherwise the file's modified time.
+/// Creation date from the container header or the EXIF embedded in the file,
+/// otherwise the file's modified time. Cameras writing Motion JPEG in AVI or
+/// MOV embed their capture date in the file; that date is the real capture
+/// date, while the modified time is often when the file was copied.
 pub fn video_taken(path: &Path) -> (Option<PartialDate>, Option<TimeOfDay>) {
     if let Some(taken) = mp4_created(path) {
         return taken;
+    }
+    let (date, time) = embedded_exif_taken(path);
+    if date.is_some() {
+        return (date, time);
+    }
+    let (date, time) = scanned_datetime(path);
+    if date.is_some() {
+        return (date, time);
     }
     modified_taken(path)
 }
@@ -136,6 +147,73 @@ fn mp4_created(path: &Path) -> Option<(Option<PartialDate>, Option<TimeOfDay>)> 
         return None;
     }
     Some(unix_taken(unix))
+}
+
+/// How early in the file to look for embedded EXIF: cameras put it in the
+/// first frames, so a bounded scan keeps large videos without EXIF cheap.
+const EXIF_SCAN_LIMIT: u64 = 8 * 1024 * 1024;
+const EXIF_TIFF_WINDOW: usize = 256 * 1024;
+const EXIF_MARKER: &[u8] = b"Exif\0\0";
+
+fn embedded_exif_taken(path: &Path) -> (Option<PartialDate>, Option<TimeOfDay>) {
+    let Some(data) = early_bytes(path) else {
+        return (None, None);
+    };
+    let Some(start) = data
+        .windows(EXIF_MARKER.len())
+        .position(|window| window == EXIF_MARKER)
+        .map(|pos| pos + EXIF_MARKER.len())
+    else {
+        return (None, None);
+    };
+    let end = (start + EXIF_TIFF_WINDOW).min(data.len());
+    crate::metadata::exif_date(&data[start..end])
+}
+
+/// The early part of the file, up to the scan limit, or `None` when unreadable.
+fn early_bytes(path: &Path) -> Option<Vec<u8>> {
+    let mut file = File::open(path).ok()?;
+    let mut data = Vec::new();
+    file.by_ref()
+        .take(EXIF_SCAN_LIMIT)
+        .read_to_end(&mut data)
+        .ok()?;
+    Some(data)
+}
+
+/// First readable `YYYY:MM:DD HH:MM:SS` string in the early part of the file.
+/// Some cameras (for example Fujifilm AVI) store the capture date in a
+/// metadata chunk without the usual Exif markers; the date string itself is
+/// then the only reliable signal, and compressed video data never spells one.
+fn scanned_datetime(path: &Path) -> (Option<PartialDate>, Option<TimeOfDay>) {
+    let Some(data) = early_bytes(path) else {
+        return (None, None);
+    };
+    for start in 0..data.len().saturating_sub(18) {
+        if !is_datetime_text(&data[start..start + 19]) {
+            continue;
+        }
+        let Ok(value) = std::str::from_utf8(&data[start..start + 19]) else {
+            continue;
+        };
+        if let Some((date, time)) = crate::dates::parse_exif_datetime(value) {
+            return (Some(date), time);
+        }
+    }
+    (None, None)
+}
+
+/// True when the bytes spell `YYYY:MM:DD HH:MM:SS`, shape only; ranges are
+/// checked later by the Exif date parser.
+fn is_datetime_text(bytes: &[u8]) -> bool {
+    const SHAPE: &str = "0000:00:00 00:00:00";
+    bytes
+        .iter()
+        .zip(SHAPE.bytes())
+        .all(|(byte, expected)| match expected {
+            b'0' => byte.is_ascii_digit(),
+            other => *byte == other,
+        })
 }
 
 fn find_mvhd_created(file: &mut File) -> Option<u64> {
@@ -253,5 +331,78 @@ mod tests {
         let stored = stored_path("2024/clip.mp4");
         assert_eq!(relative_path(&stored), Some("2024/clip.mp4"));
         assert!(relative_path("2024/clip.mp4").is_none());
+    }
+
+    fn temp_video_file(name: &str, bytes: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join("memora-video-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn embedded_exif_beats_the_modified_time() {
+        let tiff = crate::metadata::exif_write::update(
+            None,
+            &crate::metadata::exif_write::ExifFields {
+                date_time_original: Some("2012:01:01 21:58:06".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let mut bytes = b"RIFF\0\0\0\0AVI LIST".to_vec();
+        bytes.extend_from_slice(EXIF_MARKER);
+        bytes.extend_from_slice(&tiff);
+        bytes.extend_from_slice(b"trailing frame data");
+        let path = temp_video_file("clip.avi", &bytes);
+
+        let (date, time) = video_taken(&path);
+        assert_eq!(date, PartialDate::day(2012, 1, 1));
+        assert_eq!(
+            time,
+            Some(TimeOfDay {
+                hour: 21,
+                minute: 58,
+                second: 6
+            })
+        );
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn videos_without_embedded_exif_keep_the_modified_time() {
+        let path = temp_video_file("plain.avi", b"RIFF\0\0\0\0AVI LIST");
+        let (date, _) = video_taken(&path);
+        assert!(date.is_some());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn scanned_dates_are_found_without_exif_markers() {
+        let mut bytes = b"RIFF\0\0\0\0AVI LISTstrd\0\0\0\0AVIF".to_vec();
+        bytes.extend_from_slice(b"\0\0junk2012:01:01 21:58:06\0tail");
+        let path = temp_video_file("scanned.avi", &bytes);
+        let (date, time) = video_taken(&path);
+        assert_eq!(date, PartialDate::day(2012, 1, 1));
+        assert_eq!(
+            time,
+            Some(TimeOfDay {
+                hour: 21,
+                minute: 58,
+                second: 6
+            })
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn placeholder_dates_are_skipped() {
+        let bytes = b"RIFFjunk0000:00:00 00:00:00 2012:01:01 21:58:06".to_vec();
+        let path = temp_video_file("placeholder.avi", &bytes);
+        let (date, _) = video_taken(&path);
+        assert_eq!(date, PartialDate::day(2012, 1, 1));
+        std::fs::remove_file(&path).ok();
     }
 }

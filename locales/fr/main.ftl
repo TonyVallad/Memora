@@ -42,6 +42,7 @@ library-failed-body = La photothèque { $path } n'a pas pu être ouverte.
 retry = Réessayer
 choose-another-folder = Choisir un autre dossier
 cancel = Annuler
+save = Enregistrer
 loading = Chargement…
 
 ## Profiles
@@ -331,8 +332,8 @@ import-album-no-parent = Aucun parent
 import-album-move = Déplacer
 import-album-location-set = Un lieu est défini pour cet album.
 import-dates = Dates
-import-dates-match = Les dates des photos correspondent à la date du dossier.
-import-dates-differ = Les dates des photos ne correspondent pas à la date du dossier.
+import-dates-match = Les dates des photos correspondent à la période du dossier.
+import-dates-differ = Les dates des photos ne correspondent pas à la période du dossier.
 import-dates-folder = Dossier : { $date }
 import-dates-pictures = Photos : { $date }
 import-dates-existing = Les photos sont ajoutées à cet album. Ses dates restent inchangées.
@@ -347,6 +348,9 @@ import-dates-files-keep = Garder les dates des fichiers
 import-dates-files-force = Mettre une seule date sur chaque photo
 import-dates-files-date = Date pour chaque photo
 import-dates-day = { $date } ({ $count })
+import-dates-group-edit = Changer la date de toutes les photos de ce groupe
+import-dates-group-title = Une date pour ce groupe
+import-dates-group-date = Date
 import-album-date-force = Fixer le début et la fin
 import-back = Retour
 back = Retour
@@ -514,6 +518,9 @@ home-reorganize = { $count ->
 }
 home-reorganize-apply = Réorganiser
 home-reorganize-deny = Garder ainsi
+home-reorganize-show = Afficher les fichiers
+home-reorganize-hide = Masquer les fichiers
+home-reorganize-no-album = Sans album
 
 ## Viewer and versions
 

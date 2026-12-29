@@ -312,6 +312,8 @@ export interface ReorganizeMove {
   fromPath: string;
   toPath: string;
   reason: string;
+  /** Home album the picture belongs to, null when it has no album. */
+  albumName: string | null;
 }
 
 export interface ReorganizePlan {

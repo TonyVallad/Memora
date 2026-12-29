@@ -54,7 +54,7 @@ Keeping `memora-core` separate from the Tauri app means the logic can be tested 
 | --- | --- |
 | `library` | Opening a library folder (`.memora/`, database, lock), folder inspection |
 | `import` | Import pipeline: scan sources, analyse in parallel, copy + verify, thumbnails, catalog insert. Videos are hashed and copied in chunks, and other files are listed with name, date, and size |
-| `video` | Video extensions, stored `video:` paths, MP4/MOV creation date, optional ffmpeg thumbnail |
+| `video` | Video extensions, stored `video:` paths, date from file metadata (MP4/MOV creation date, then embedded Exif or a camera date string such as the MJPEG AVI of Fujifilm cameras, otherwise the modified time), optional ffmpeg thumbnail |
 | `intake` | The pages after a copy: versions linked by hand, a draft album plan from source folders with the date check on Albums, face suggestions grouped by person, leftover untagged faces grouped by the person with the highest match score, per-album review, then people named in the files; finished batches kept for History (delete undoes albums + files, keeps people) |
 | `import_plan` | Draft albums and picture membership for an open import. Files move only when Albums applies the plan |
 | `layout` | Library folder layout: year buckets, album folders (nested; unknown-date and Not-on-timeline albums at library root), dates and labels from folder/file names, file name conflicts |

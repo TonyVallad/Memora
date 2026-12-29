@@ -9,6 +9,7 @@
   --accent-text: #0d1220;
   --danger: #ff6b6b;
   --danger-text: #1a0a0a;
+  --ok: #5ec27a;
   --radius: 8px;
 
   color-scheme: dark;
@@ -36,6 +37,7 @@
   --accent-text: #ffffff;
   --danger: #d13b3b;
   --danger-text: #ffffff;
+  --ok: #1d7a3a;
 
   color-scheme: light;
 }
@@ -302,12 +304,18 @@ code {
   background: var(--bg-elevated);
 }
 
+.sidebar-end {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: auto;
+}
+
 .sidebar-me {
   display: flex;
   align-items: center;
   gap: 0.55rem;
   width: 100%;
-  margin-top: auto;
   padding: 0.5rem 0.35rem 0.15rem;
   border: 0;
   border-top: 1px solid var(--border);
@@ -617,10 +625,25 @@ button.nav-item.nav-import.active {
 }
 
 .import-album-meta {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-  gap: 0.5rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.4rem 0.75rem;
   margin: 0.5rem 0;
+}
+
+.import-album-meta .field {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+
+.import-album-meta .check {
+  align-self: flex-end;
+}
+
+.import-album-meta .muted,
+.import-album-meta .import-album-places {
+  flex-basis: 100%;
 }
 
 .import-album-places {
@@ -666,6 +689,84 @@ button.nav-item.nav-import.active {
   flex-direction: column;
   gap: 0.35rem;
   margin: 0.5rem 0 0.75rem;
+}
+
+.import-dates-summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+
+.import-dates-summary:hover {
+  background: var(--bg-hover);
+}
+
+.import-dates-summary-text {
+  flex: 1;
+}
+
+.dates-status-icon {
+  width: 1.05rem;
+  height: 1.05rem;
+  flex: none;
+}
+
+.dates-status-icon.ok {
+  color: var(--ok);
+}
+
+.dates-status-icon.warn {
+  color: var(--text-muted);
+}
+
+.dates-chevron {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.dates-chevron.open {
+  transform: rotate(180deg);
+}
+
+.import-date-group + .import-date-group {
+  margin-top: 0.6rem;
+}
+
+.import-date-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.3rem;
+}
+
+.import-date-group-label {
+  font-weight: 600;
+}
+
+.import-date-group-edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.2rem;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.import-date-group-edit:hover {
+  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .import-date-force {
@@ -1556,7 +1657,6 @@ button.nav-item.nav-import.active {
 }
 
 .import-indicator {
-  margin-top: auto;
   color: var(--accent);
   font-size: 0.9em;
 }
@@ -2711,6 +2811,65 @@ button.tab.active:hover:not(:disabled) {
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   background: var(--bg-elevated);
+}
+
+.banner-column {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.banner-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.reorganize-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.reorganize-toggle svg {
+  width: 1rem;
+  height: 1rem;
+  transition: transform 0.15s ease;
+}
+
+.reorganize-toggle svg.open {
+  transform: rotate(180deg);
+}
+
+.reorganize-files {
+  max-height: 260px;
+  overflow-y: auto;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.reorganize-group {
+  margin-bottom: 0.75rem;
+}
+
+.reorganize-group h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.85em;
+  color: var(--text-muted);
+}
+
+.reorganize-group ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.reorganize-group li {
+  font-size: 0.9em;
+}
+
+.reorganize-from {
+  margin-left: 0.45rem;
+  font-size: 0.85em;
 }
 
 .home-banner .panel {

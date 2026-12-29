@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 
-import { api, type HomeBoard, type LibraryChanges, type RecentView } from "../api";
+import {
+  api,
+  type HomeBoard,
+  type LibraryChanges,
+  type RecentView,
+  type ReorganizeMove,
+} from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
@@ -136,6 +142,7 @@ function OutsideChanges() {
   const [layoutPlan, setLayoutPlan] = useState<Awaited<
     ReturnType<typeof api.planReorganize>
   > | null>(null);
+  const [showFiles, setShowFiles] = useState(false);
   const busy = progress !== null || rescan.progress !== null;
 
   useEffect(() => {
@@ -179,26 +186,110 @@ function OutsideChanges() {
         </div>
       )}
       {hasLayout && (
-        <div className="banner">
-          <span className="grow">{t("home-reorganize", { count: layoutPlan.moves.length })}</span>
-          <button
-            className="primary"
-            disabled={busy || layoutPlan.conflicts.length > 0}
-            onClick={() =>
-              void api.applyReorganize(layoutPlan).then(() => {
-                setLayoutPlan(null);
-                refresh();
-              })
-            }
-          >
-            {t("home-reorganize-apply")}
-          </button>
-          <button type="button" disabled={busy} onClick={() => setLayoutPlan(null)}>
-            {t("home-reorganize-deny")}
-          </button>
+        <div className="banner banner-column">
+          <div className="banner-row">
+            <span className="grow">{t("home-reorganize", { count: layoutPlan.moves.length })}</span>
+            <button
+              type="button"
+              className="reorganize-toggle"
+              aria-expanded={showFiles}
+              onClick={() => setShowFiles((value) => !value)}
+            >
+              <ChevronIcon open={showFiles} />
+              {showFiles ? t("home-reorganize-hide") : t("home-reorganize-show")}
+            </button>
+            <button
+              className="primary"
+              disabled={busy || layoutPlan.conflicts.length > 0}
+              onClick={() =>
+                void api.applyReorganize(layoutPlan).then(() => {
+                  setLayoutPlan(null);
+                  refresh();
+                })
+              }
+            >
+              {t("home-reorganize-apply")}
+            </button>
+            <button type="button" disabled={busy} onClick={() => setLayoutPlan(null)}>
+              {t("home-reorganize-deny")}
+            </button>
+          </div>
+          {showFiles && <ReorganizeFileList moves={layoutPlan.moves} />}
         </div>
       )}
       <RescanStatus />
     </div>
+  );
+}
+
+/** Affected files, grouped by home album and sorted by file name. */
+function ReorganizeFileList({ moves }: { moves: ReorganizeMove[] }) {
+  const t = useT();
+  return (
+    <div className="reorganize-files">
+      {groupMovesByAlbum(moves).map((group) => (
+        <section key={group.album ?? ""} className="reorganize-group">
+          <h4>
+            {group.album ?? t("home-reorganize-no-album")}{" "}
+            <span className="muted">({group.files.length})</span>
+          </h4>
+          <ul>
+            {group.files.map((file) => (
+              <li key={`${file.folder}/${file.name}`}>
+                {file.name}
+                <span className="reorganize-from muted">{file.folder}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+interface ReorganizeGroup {
+  album: string | null;
+  files: { name: string; folder: string }[];
+}
+
+function groupMovesByAlbum(moves: ReorganizeMove[]): ReorganizeGroup[] {
+  const byAlbum = new Map<string, ReorganizeGroup>();
+  for (const move of moves) {
+    const slash = move.fromPath.lastIndexOf("/");
+    const file = {
+      name: slash === -1 ? move.fromPath : move.fromPath.slice(slash + 1),
+      folder: slash === -1 ? "" : move.fromPath.slice(0, slash),
+    };
+    const key = move.albumName ?? "";
+    const group = byAlbum.get(key) ?? { album: move.albumName, files: [] };
+    group.files.push(file);
+    byAlbum.set(key, group);
+  }
+  const groups = [...byAlbum.values()];
+  groups.sort((a, b) => {
+    if (a.album === null) return 1;
+    if (b.album === null) return -1;
+    return a.album.localeCompare(b.album);
+  });
+  for (const group of groups) {
+    group.files.sort((x, y) => x.name.localeCompare(y.name));
+  }
+  return groups;
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={open ? "open" : undefined}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M7 10l5 5 5-5" />
+    </svg>
   );
 }

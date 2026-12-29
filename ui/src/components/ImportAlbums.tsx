@@ -5,17 +5,21 @@ import {
   type AlbumSummary,
   type ImportAlbumBoard,
   type ImportPicture,
+  type PartialDate,
   type PlaceHit,
   type PlanAlbumView,
   type PlanDateView,
+  type PlanDayView,
 } from "../api";
-import { useT } from "../i18n";
+import { formatPartialDate } from "../dates";
+import { useLanguage, useT } from "../i18n";
 import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
 import { ErrorText } from "./ErrorText";
 import { PictureHover } from "./FaceCrop";
 import { ImportAlbumDates } from "./ImportDates";
 import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
+import { PartialDatePicker } from "./PartialDatePicker";
 import { Thumbnail } from "./Thumbnail";
 
 /** Album boxes for the current import, before files are moved. */
@@ -202,6 +206,7 @@ function AlbumBox({
   const t = useT();
   const children = albums.filter((item) => item.parentPlanId === album.id);
   const date = dates?.find((item) => item.id === album.id);
+  const [editGroup, setEditGroup] = useState<PlanDayView | null>(null);
   return (
     <section className="import-album-box">
       <div className="import-album-head">
@@ -232,13 +237,34 @@ function AlbumBox({
           onSaved={onSaved}
         />
       )}
-      <PictureGrid
-        ids={album.pictureIds}
-        pictures={pictures}
-        thumbnailsDir={thumbnailsDir}
-        selected={selected}
-        onToggle={onToggle}
-      />
+      {date && date.pictureCount > 0 ? (
+        <DateGroups
+          date={date}
+          pictures={pictures}
+          thumbnailsDir={thumbnailsDir}
+          selected={selected}
+          onToggle={onToggle}
+          onEdit={setEditGroup}
+        />
+      ) : (
+        <PictureGrid
+          ids={album.pictureIds}
+          pictures={pictures}
+          thumbnailsDir={thumbnailsDir}
+          selected={selected}
+          onToggle={onToggle}
+        />
+      )}
+      {editGroup !== null && date !== undefined && (
+        <GroupDateDialog
+          batchId={batchId}
+          date={date}
+          pictureIds={editGroup.pictureIds}
+          initial={editGroup.forcedDate ?? editGroup.date}
+          onClose={() => setEditGroup(null)}
+          onSaved={onSaved}
+        />
+      )}
       {children.map((child) => (
         <AlbumBox
           key={child.id}
@@ -403,6 +429,165 @@ function PictureGrid({
         );
       })}
     </div>
+  );
+}
+
+/** Album pictures grouped by date, oldest first; undated pictures last, by filename. */
+function DateGroups({
+  date,
+  pictures,
+  thumbnailsDir,
+  selected,
+  onToggle,
+  onEdit,
+}: {
+  date: PlanDateView;
+  pictures: Map<string, ImportPicture>;
+  thumbnailsDir: string;
+  selected: ReadonlySet<string>;
+  onToggle: (id: string) => void;
+  onEdit: (group: PlanDayView) => void;
+}) {
+  const t = useT();
+  const language = useLanguage();
+  const groups = useMemo(
+    () =>
+      date.days.map((group) =>
+        group.date === null
+          ? {
+              ...group,
+              pictureIds: [...group.pictureIds].sort((a, b) =>
+                fileName(pictures.get(a)).localeCompare(fileName(pictures.get(b))),
+              ),
+            }
+          : group,
+      ),
+    [date, pictures],
+  );
+  return (
+    <>
+      {groups.map((group) => (
+        <div
+          className="import-date-group"
+          key={group.date ? JSON.stringify(group.date) : "undated"}
+        >
+          <div className="import-date-group-head">
+            <span className="import-date-group-label">
+              {t("import-dates-day", {
+                date: group.date ? formatPartialDate(group.date, language, t) : t("date-undated"),
+                count: group.pictureIds.length,
+              })}
+            </span>
+            <button
+              type="button"
+              className="import-date-group-edit"
+              title={t("import-dates-group-edit")}
+              aria-label={t("import-dates-group-edit")}
+              onClick={() => onEdit(group)}
+            >
+              <PencilIcon />
+            </button>
+          </div>
+          <PictureGrid
+            ids={group.pictureIds}
+            pictures={pictures}
+            thumbnailsDir={thumbnailsDir}
+            selected={selected}
+            onToggle={onToggle}
+          />
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** Sets one date for every picture of one date group. */
+function GroupDateDialog({
+  batchId,
+  date,
+  pictureIds,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  batchId: string;
+  date: PlanDateView;
+  pictureIds: string[];
+  initial: PartialDate | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const { run, busy, error } = useAction();
+  const [value, setValue] = useState<PartialDate | null>(initial);
+
+  const apply = () => {
+    void run(async () => {
+      await api.setImportAlbumDates(batchId, {
+        id: date.id,
+        dateMode: date.dateMode,
+        start: date.dateMode === "manual" ? date.start : null,
+        end: date.dateMode === "manual" ? date.end : null,
+        startTime: date.dateMode === "manual" ? date.startTime : null,
+        endTime: date.dateMode === "manual" ? date.endTime : null,
+        clearTimes: date.clearTimes,
+        fileDateMode: date.fileDateMode,
+        fileDate: date.fileDateMode === "force" ? date.fileDate : null,
+        clearDayDates: false,
+        dayPictureIds: pictureIds,
+        dayDate: value,
+      });
+      onSaved();
+      onClose();
+    });
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-date-group-title"
+      >
+        <h3 id="import-date-group-title">{t("import-dates-group-title")}</h3>
+        <label className="field">
+          <span>{t("import-dates-group-date")}</span>
+          <PartialDatePicker value={value} onChange={setValue} />
+        </label>
+        <ErrorText error={error} />
+        <div className="row">
+          <button type="button" className="primary" disabled={busy} onClick={apply}>
+            {t("save")}
+          </button>
+          <button type="button" disabled={busy} onClick={onClose}>
+            {t("cancel")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function fileName(picture: ImportPicture | undefined): string {
+  return picture?.fileName ?? picture?.path ?? "";
+}
+
+function PencilIcon() {
+  return (
+    <svg
+      className="gallery-tool-icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 20l1.5-4.5L16 5l3 3L8.5 18.5z" />
+      <path d="M13.5 7.5l3 3" />
+    </svg>
   );
 }
 

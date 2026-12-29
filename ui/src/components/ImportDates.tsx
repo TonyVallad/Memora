@@ -27,6 +27,7 @@ export function ImportAlbumDates({
   const [fileDate, setFileDate] = useState<PartialDate | null>(
     album.fileDate ?? album.folderStart ?? album.pictureStart,
   );
+  const [open, setOpen] = useState(!album.correspond);
 
   const save = (next: {
     mode?: string;
@@ -69,151 +70,201 @@ export function ImportAlbumDates({
 
   return (
     <div className="import-album-dates">
-      {!album.existing && (
+      {album.existing ? (
+        <p className="muted">{t("import-dates-existing")}</p>
+      ) : (
         <>
-          <p className="muted">
-            {album.correspond ? t("import-dates-match") : t("import-dates-differ")}
-          </p>
-          {album.folderStart && (
-            <p className="muted">
-              {t("import-dates-folder", {
-                date: rangeText(album.folderStart, album.folderEnd, language, t),
-              })}
-            </p>
-          )}
-          {album.pictureStart && (
-            <p className="muted">
-              {t("import-dates-pictures", {
-                date: rangeText(album.pictureStart, album.pictureEnd, language, t),
-              })}
-            </p>
-          )}
-          <label className="field">
-            <span>{t("import-album-date-mode")}</span>
-            <select
-              value={mode}
-              onChange={(event) => {
-                const next = event.target.value;
-                const nextStart = start ?? album.folderStart ?? album.pictureStart;
-                const nextEnd = end ?? album.folderEnd ?? album.pictureEnd ?? nextStart;
-                setMode(next);
-                setStart(nextStart);
-                setEnd(nextEnd);
-                save({ mode: next, start: nextStart, end: nextEnd });
-              }}
-            >
-              <option value="from_pictures">{t("import-album-date-from-pictures")}</option>
-              <option value="manual">{t("import-album-date-force")}</option>
-              <option value="unknown">{t("import-album-date-unknown")}</option>
-            </select>
-          </label>
-          {mode === "manual" && (
-            <div className="import-date-force">
+          <button
+            type="button"
+            className="import-dates-summary"
+            aria-expanded={open}
+            onClick={() => setOpen((current) => !current)}
+          >
+            {album.correspond ? <CheckIcon /> : <WarnIcon />}
+            <span className="import-dates-summary-text">
+              {album.correspond ? t("import-dates-match") : t("import-dates-differ")}
+            </span>
+            <ChevronIcon open={open} />
+          </button>
+          {open && (
+            <>
+              {album.folderStart && (
+                <p className="muted">
+                  {t("import-dates-folder", {
+                    date: rangeText(album.folderStart, album.folderEnd, language, t),
+                  })}
+                </p>
+              )}
+              {album.pictureStart && (
+                <p className="muted">
+                  {t("import-dates-pictures", {
+                    date: rangeText(album.pictureStart, album.pictureEnd, language, t),
+                  })}
+                </p>
+              )}
               <label className="field">
-                <span>{t("import-dates-start")}</span>
-                <PartialDatePicker
-                  value={start}
-                  onChange={(value) => {
-                    setStart(value);
-                    save({ start: value });
-                  }}
-                />
-              </label>
-              <label className="field">
-                <span>{t("import-dates-start-time")}</span>
-                <input
-                  type="time"
-                  step={1}
-                  value={startTime}
+                <span>{t("import-album-date-mode")}</span>
+                <select
+                  value={mode}
                   onChange={(event) => {
-                    setStartTime(event.target.value);
-                    save({ startTime: event.target.value });
+                    const next = event.target.value;
+                    const nextStart = start ?? album.folderStart ?? album.pictureStart;
+                    const nextEnd = end ?? album.folderEnd ?? album.pictureEnd ?? nextStart;
+                    setMode(next);
+                    setStart(nextStart);
+                    setEnd(nextEnd);
+                    save({ mode: next, start: nextStart, end: nextEnd });
                   }}
-                />
+                >
+                  <option value="from_pictures">{t("import-album-date-from-pictures")}</option>
+                  <option value="manual">{t("import-album-date-force")}</option>
+                  <option value="unknown">{t("import-album-date-unknown")}</option>
+                </select>
               </label>
-              <label className="field">
-                <span>{t("import-dates-end")}</span>
-                <PartialDatePicker
-                  value={end}
-                  onChange={(value) => {
-                    setEnd(value);
-                    save({ end: value });
-                  }}
-                />
-              </label>
-              <label className="field">
-                <span>{t("import-dates-end-time")}</span>
+              {mode === "manual" && (
+                <div className="import-date-force">
+                  <label className="field">
+                    <span>{t("import-dates-start")}</span>
+                    <PartialDatePicker
+                      value={start}
+                      onChange={(value) => {
+                        setStart(value);
+                        save({ start: value });
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{t("import-dates-start-time")}</span>
+                    <input
+                      type="time"
+                      step={1}
+                      value={startTime}
+                      onChange={(event) => {
+                        setStartTime(event.target.value);
+                        save({ startTime: event.target.value });
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{t("import-dates-end")}</span>
+                    <PartialDatePicker
+                      value={end}
+                      onChange={(value) => {
+                        setEnd(value);
+                        save({ end: value });
+                      }}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>{t("import-dates-end-time")}</span>
+                    <input
+                      type="time"
+                      step={1}
+                      value={endTime}
+                      onChange={(event) => {
+                        setEndTime(event.target.value);
+                        save({ endTime: event.target.value });
+                      }}
+                    />
+                  </label>
+                </div>
+              )}
+              <p className="muted">{t("import-dates-midnight", { count: album.midnightCount })}</p>
+              <label className="check">
                 <input
-                  type="time"
-                  step={1}
-                  value={endTime}
+                  type="checkbox"
+                  checked={clearTimes}
                   onChange={(event) => {
-                    setEndTime(event.target.value);
-                    save({ endTime: event.target.value });
+                    setClearTimes(event.target.checked);
+                    save({ clearTimes: event.target.checked });
                   }}
                 />
+                <span>{t("import-dates-clear-times")}</span>
               </label>
-            </div>
+              <label className="field">
+                <span>{t("import-dates-files")}</span>
+                <select
+                  value={fileMode}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    setFileMode(next);
+                    save({ fileMode: next, clearDayDates: true });
+                  }}
+                >
+                  <option value="keep">{t("import-dates-files-keep")}</option>
+                  <option value="force">{t("import-dates-files-force")}</option>
+                </select>
+              </label>
+              {fileMode === "force" && (
+                <label className="field">
+                  <span>{t("import-dates-files-date")}</span>
+                  <PartialDatePicker
+                    value={fileDate}
+                    onChange={(value) => {
+                      setFileDate(value);
+                      save({ fileDate: value, clearDayDates: true });
+                    }}
+                  />
+                </label>
+              )}
+            </>
           )}
         </>
       )}
-      {album.existing && <p className="muted">{t("import-dates-existing")}</p>}
-      <p className="muted">{t("import-dates-midnight", { count: album.midnightCount })}</p>
-      <label className="check">
-        <input
-          type="checkbox"
-          checked={clearTimes}
-          onChange={(event) => {
-            setClearTimes(event.target.checked);
-            save({ clearTimes: event.target.checked });
-          }}
-        />
-        <span>{t("import-dates-clear-times")}</span>
-      </label>
-      <label className="field">
-        <span>{t("import-dates-files")}</span>
-        <select
-          value={fileMode}
-          onChange={(event) => {
-            const next = event.target.value;
-            setFileMode(next);
-            save({ fileMode: next, clearDayDates: true });
-          }}
-        >
-          <option value="keep">{t("import-dates-files-keep")}</option>
-          <option value="force">{t("import-dates-files-force")}</option>
-        </select>
-      </label>
-      {fileMode === "force" && (
-        <label className="field">
-          <span>{t("import-dates-files-date")}</span>
-          <PartialDatePicker
-            value={fileDate}
-            onChange={(value) => {
-              setFileDate(value);
-              save({ fileDate: value, clearDayDates: true });
-            }}
-          />
-        </label>
-      )}
-      {album.days.map((day) => (
-        <label className="field" key={day.date ? JSON.stringify(day.date) : "undated"}>
-          <span>
-            {t("import-dates-day", {
-              date: day.date ? formatPartialDate(day.date, language, t) : t("date-undated"),
-              count: day.pictureIds.length,
-            })}
-          </span>
-          <PartialDatePicker
-            value={day.forcedDate}
-            onChange={(value) => {
-              if (!value) return;
-              save({ dayPictureIds: day.pictureIds, dayDate: value });
-            }}
-          />
-        </label>
-      ))}
     </div>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg
+      className="dates-status-icon ok"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 12.5l5 5L20 6.5" />
+    </svg>
+  );
+}
+
+function WarnIcon() {
+  return (
+    <svg
+      className="dates-status-icon warn"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M12 3l10 18H2z" />
+      <path d="M12 10v4.5" />
+      <path d="M12 18v.5" />
+    </svg>
+  );
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`dates-chevron${open ? " open" : ""}`}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M7 10l5 5 5-5" />
+    </svg>
   );
 }
 

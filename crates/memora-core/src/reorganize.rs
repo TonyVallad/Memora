@@ -21,6 +21,8 @@ pub struct ReorganizeMove {
     pub from_path: String,
     pub to_path: String,
     pub reason: String,
+    /// Name of the home album the picture belongs to, `None` when it has no album.
+    pub album_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,11 +155,14 @@ fn plan_for_pictures(
             Some(_) => "home album folder".to_owned(),
             None => "year folder (no album)".to_owned(),
         };
+        let album_name =
+            album_id.and_then(|id| album_by_id.get(&id).map(|album| album.name.clone()));
         moves.push(ReorganizeMove {
             picture_id,
             from_path: path,
             to_path,
             reason,
+            album_name,
         });
     }
 
@@ -467,7 +472,7 @@ pub fn prune_empty_library_folders(root: &Path) {
     }
 }
 
-fn parse_uuid(text: String) -> rusqlite::Result<Uuid> {
+pub(crate) fn parse_uuid(text: String) -> rusqlite::Result<Uuid> {
     Uuid::parse_str(&text).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))
     })
@@ -476,6 +481,73 @@ fn parse_uuid(text: String) -> rusqlite::Result<Uuid> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::open_in_memory;
+    use crate::formats::Format;
+    use crate::metadata::PlaceName;
+
+    fn insert_picture(conn: &mut Connection, path: &str, year: i32) -> Uuid {
+        let date = PartialDate::day(year, 6, 1);
+        let key = crate::layout::EventKey { date, label: None };
+        let event_id = catalog::find_or_create_event(conn, &key, "2020").unwrap();
+        let id = Uuid::new_v4();
+        catalog::insert_picture(
+            conn,
+            &catalog::NewPicture {
+                id,
+                event_id,
+                date,
+                time: None,
+                description: None,
+                gps: None,
+                place: &PlaceName::default(),
+                camera_make: None,
+                camera_model: None,
+                keywords: &[],
+                has_thumbnail: true,
+            },
+            &catalog::NewVersion {
+                picture_id: id,
+                path,
+                format: Format::Jpeg,
+                image_hash: "hash",
+                file_hash: "hash",
+                file_size: 1,
+                dimensions: None,
+                orientation: None,
+                source_path: None,
+                file_modified: Some(1),
+                kind: "original",
+                tool: None,
+                notes: None,
+                perceptual_hash: None,
+            },
+        )
+        .unwrap();
+        id
+    }
+
+    #[test]
+    fn plan_names_the_home_album_of_each_move() {
+        let mut conn = open_in_memory().unwrap();
+        let album = crate::organize::create_album(&conn, "Trip").unwrap();
+        let in_album = insert_picture(&mut conn, "loose/a.jpg", 2020);
+        crate::organize::set_album_pictures(Path::new("."), &conn, album.id, &[in_album]).unwrap();
+        insert_picture(&mut conn, "loose/b.jpg", 2021);
+
+        let plan = plan_reorganize(Path::new("."), &conn).unwrap();
+        let album_move = plan
+            .moves
+            .iter()
+            .find(|m| m.from_path == "loose/a.jpg")
+            .unwrap();
+        assert_eq!(album_move.album_name.as_deref(), Some("Trip"));
+        let loose_move = plan
+            .moves
+            .iter()
+            .find(|m| m.from_path == "loose/b.jpg")
+            .unwrap();
+        assert_eq!(loose_move.album_name, None);
+    }
 
     #[test]
     fn prune_removes_nested_empty_folders_and_keeps_files() {

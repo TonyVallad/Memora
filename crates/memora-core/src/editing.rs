@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -534,40 +534,53 @@ fn apply_to_picture(
     catalog::update_picture_fields(&tx, id, &updated)?;
     store_precision(&tx, id, patch)?;
     tx.commit()?;
-    if !matches!(patch.date, FieldChange::Keep)
-        && should_auto_reorganize(conn, id)?
-        && let Err(error) = crate::reorganize::reorganize_pictures(root, conn, &[id])
-    {
-        tracing::warn!(picture = %id, error = %error, "picture reorganize after date edit failed");
+    if !matches!(patch.date, FieldChange::Keep) {
+        auto_reorganize_after_date_edit(root, conn, id);
     }
     tracing::debug!(picture = %id, files = written.len(), "picture edited");
     Ok(Outcome::Edited)
 }
 
-/// Home-album pictures, and loose year/Undated files, follow album layout on date edits.
-/// Pictures that still live in a labeled event folder are left for event rename/move.
-fn should_auto_reorganize(conn: &Connection, picture_id: Uuid) -> Result<bool> {
-    let album_id: Option<String> = conn
-        .query_row(
-            "SELECT album_id FROM picture WHERE id = ?1",
-            params![picture_id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    if album_id.is_some() {
-        return Ok(true);
+/// A date edit can rename the home-album folder, because an album range follows its
+/// pictures, so the whole album tree is reorganized and every member follows the rename.
+/// Loose year/Undated files follow their own folder on their date edit. Pictures that
+/// still live in a labeled event folder are left for event rename/move.
+fn auto_reorganize_after_date_edit(root: &Path, conn: &Connection, picture_id: Uuid) {
+    let result = match home_album_id(conn, picture_id) {
+        Ok(Some(album_id)) => {
+            crate::reorganize::reorganize_album_tree(root, conn, album_id).map(|_| ())
+        }
+        Ok(None) => match primary_relative_path(conn, picture_id) {
+            Some(path) if is_loose_library_path(&path) => {
+                crate::reorganize::reorganize_pictures(root, conn, &[picture_id]).map(|_| ())
+            }
+            _ => Ok(()),
+        },
+        Err(error) => Err(error),
+    };
+    if let Err(error) = result {
+        tracing::warn!(picture = %picture_id, error = %error, "reorganize after date edit failed");
     }
-    let path = catalog::versions(conn, picture_id)?
-        .into_iter()
+}
+
+fn home_album_id(conn: &Connection, picture_id: Uuid) -> Result<Option<Uuid>> {
+    Ok(conn.query_row(
+        "SELECT album_id FROM picture WHERE id = ?1",
+        params![picture_id.to_string()],
+        |row| {
+            let album: Option<String> = row.get(0)?;
+            album.map(crate::reorganize::parse_uuid).transpose()
+        },
+    )?)
+}
+
+fn primary_relative_path(conn: &Connection, picture_id: Uuid) -> Option<String> {
+    let versions = catalog::versions(conn, picture_id).ok()?;
+    versions
+        .iter()
         .find(|version| version.is_primary)
-        .map(|version| version.path)
-        .or_else(|| {
-            catalog::versions(conn, picture_id)
-                .ok()
-                .and_then(|versions| versions.into_iter().next().map(|version| version.path))
-        });
-    Ok(path.as_deref().is_some_and(is_loose_library_path))
+        .or_else(|| versions.first())
+        .map(|version| version.path.clone())
 }
 
 fn is_loose_library_path(relative: &str) -> bool {
@@ -1126,5 +1139,87 @@ mod tests {
         let result = edit_event(&f.library, &mut f.conn, gallery[0].id, &change);
 
         assert!(matches!(result, Err(CoreError::EventFolderTaken(_))));
+    }
+
+    fn insert_dated_picture(conn: &mut Connection, path: &str, year: i32) -> Uuid {
+        let date = PartialDate::day(year, 6, 1);
+        let key = crate::layout::EventKey { date, label: None };
+        let event_id = catalog::find_or_create_event(conn, &key, "2020").unwrap();
+        let id = Uuid::new_v4();
+        catalog::insert_picture(
+            conn,
+            &catalog::NewPicture {
+                id,
+                event_id,
+                date,
+                time: None,
+                description: None,
+                gps: None,
+                place: &PlaceName::default(),
+                camera_make: None,
+                camera_model: None,
+                keywords: &[],
+                has_thumbnail: true,
+            },
+            &catalog::NewVersion {
+                picture_id: id,
+                path,
+                format: crate::formats::Format::Jpeg,
+                image_hash: "hash",
+                file_hash: "hash",
+                file_size: 1,
+                dimensions: None,
+                orientation: None,
+                source_path: None,
+                file_modified: Some(1),
+                kind: "original",
+                tool: None,
+                notes: None,
+                perceptual_hash: None,
+            },
+        )
+        .unwrap();
+        id
+    }
+
+    /// Re-dating the newest picture collapses the album range and renames the album
+    /// folder; every member must follow the rename, not just the edited picture.
+    #[test]
+    fn date_edit_follows_the_album_folder_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        let album = crate::organize::create_album(&conn, "Trip").unwrap();
+        crate::organize::set_album_dates(root, &conn, album.id, "from_pictures", None, None)
+            .unwrap();
+        let old_folder = "2020/2020-06-01 - 2021-06-01 Trip";
+        let a = insert_dated_picture(&mut conn, &format!("{old_folder}/a.jpg"), 2020);
+        let b = insert_dated_picture(&mut conn, &format!("{old_folder}/b.jpg"), 2021);
+        for name in ["a.jpg", "b.jpg"] {
+            let path = root.join(old_folder).join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+        }
+        crate::organize::set_album_pictures(root, &conn, album.id, &[a, b]).unwrap();
+
+        conn.execute(
+            "UPDATE picture SET date_precision = 'day', date_year = 2020, date_month = 6,
+                     date_day = 1 WHERE id = ?1",
+            params![b.to_string()],
+        )
+        .unwrap();
+
+        auto_reorganize_after_date_edit(root, &conn, b);
+
+        let new_folder = "2020/2020-06-01 Trip";
+        assert_eq!(
+            primary_relative_path(&conn, a).as_deref(),
+            Some(format!("{new_folder}/a.jpg").as_str())
+        );
+        assert_eq!(
+            primary_relative_path(&conn, b).as_deref(),
+            Some(format!("{new_folder}/b.jpg").as_str())
+        );
+        assert!(!root.join(old_folder).exists());
     }
 }

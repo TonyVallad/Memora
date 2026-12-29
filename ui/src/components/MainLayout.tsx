@@ -504,44 +504,46 @@ function Shell({ profile, profiles, meByProfile, thumbnailsDir, libraryPath, onC
               </span>
             </button>
           ))}
-          {progress && (
-            <button className="nav-item import-indicator" onClick={showImport}>
-              <NavIcon id="import" />
-              <span>
-                {t("import-running-indicator", {
-                  processed: progress.processed,
-                  total: progress.total,
-                })}
-              </span>
-            </button>
-          )}
-          {mePerson ? (
-            <button type="button" className="sidebar-me" onClick={openMeProfile}>
-              <ProfileAvatar
-                name={profile.name}
-                personId={mePerson.id}
-                avatar={mePerson.avatar}
-                thumbnailsDir={thumbnailsDir ?? ""}
-                size={40}
-              />
-              <span className="sidebar-me-text">
-                <span className="sidebar-me-name">
-                  <PersonName person={mePerson} />
+          <div className="sidebar-end">
+            {progress && (
+              <button className="nav-item import-indicator" onClick={showImport}>
+                <NavIcon id="import" />
+                <span>
+                  {t("import-running-indicator", {
+                    processed: progress.processed,
+                    total: progress.total,
+                  })}
                 </span>
-                <span className="muted">
-                  {t("picture-count", { count: mePerson.pictureCount })}
+              </button>
+            )}
+            {mePerson ? (
+              <button type="button" className="sidebar-me" onClick={openMeProfile}>
+                <ProfileAvatar
+                  name={profile.name}
+                  personId={mePerson.id}
+                  avatar={mePerson.avatar}
+                  thumbnailsDir={thumbnailsDir ?? ""}
+                  size={40}
+                />
+                <span className="sidebar-me-text">
+                  <span className="sidebar-me-name">
+                    <PersonName person={mePerson} />
+                  </span>
+                  <span className="muted">
+                    {t("picture-count", { count: mePerson.pictureCount })}
+                  </span>
                 </span>
-              </span>
-            </button>
-          ) : (
-            <button type="button" className="sidebar-me sidebar-me-cue" onClick={openSetMe}>
-              <ProfileAvatar name={profile.name} size={40} />
-              <span className="sidebar-me-text">
-                <span className="sidebar-me-name">{t("sidebar-me-set")}</span>
-                <span className="muted">{t("sidebar-me-set-hint")}</span>
-              </span>
-            </button>
-          )}
+              </button>
+            ) : (
+              <button type="button" className="sidebar-me sidebar-me-cue" onClick={openSetMe}>
+                <ProfileAvatar name={profile.name} size={40} />
+                <span className="sidebar-me-text">
+                  <span className="sidebar-me-name">{t("sidebar-me-set")}</span>
+                  <span className="muted">{t("sidebar-me-set-hint")}</span>
+                </span>
+              </button>
+            )}
+          </div>
           {pickingMe && (
             <PersonPicker
               people={mePeople}

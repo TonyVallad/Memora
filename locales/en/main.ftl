@@ -42,6 +42,7 @@ library-failed-body = The library at { $path } could not be opened.
 retry = Try again
 choose-another-folder = Choose another folder
 cancel = Cancel
+save = Save
 loading = Loading…
 
 ## Profiles
@@ -331,8 +332,8 @@ import-album-no-parent = No parent
 import-album-move = Move
 import-album-location-set = A location is set for this album.
 import-dates = Dates
-import-dates-match = The picture dates match the folder date.
-import-dates-differ = The picture dates do not match the folder date.
+import-dates-match = Picture dates match the folder range.
+import-dates-differ = Picture dates differ from the folder range.
 import-dates-folder = Folder: { $date }
 import-dates-pictures = Pictures: { $date }
 import-dates-existing = Pictures are added to this album. Its dates stay as they are.
@@ -347,6 +348,9 @@ import-dates-files-keep = Keep the dates in the files
 import-dates-files-force = Set one date on every picture
 import-dates-files-date = Date for every picture
 import-dates-day = { $date } ({ $count })
+import-dates-group-edit = Change the date of every picture in this group
+import-dates-group-title = One date for this group
+import-dates-group-date = Date
 import-album-date-force = Set start and end
 import-back = Back
 back = Back
@@ -514,6 +518,9 @@ home-reorganize = { $count ->
 }
 home-reorganize-apply = Reorganize
 home-reorganize-deny = Keep as is
+home-reorganize-show = Show files
+home-reorganize-hide = Hide files
+home-reorganize-no-album = No album
 
 ## Viewer and versions
 

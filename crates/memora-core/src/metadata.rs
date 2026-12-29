@@ -6,7 +6,7 @@
 //! dates and is what Memora (and Lightroom, digiKam…) keep up to date. A sidecar's XMP takes
 //! priority over the XMP embedded in the file.
 
-mod exif_write;
+pub(crate) mod exif_write;
 mod jpeg;
 mod png;
 mod regions;
@@ -214,13 +214,11 @@ fn read_exif(bytes: &[u8]) -> ImageMetadata {
             .and_then(|f| first_ascii(&f.value))
     };
 
-    let datetime = [Tag::DateTimeOriginal, Tag::DateTimeDigitized, Tag::DateTime]
-        .into_iter()
-        .find_map(|tag| ascii(tag).as_deref().and_then(parse_exif_datetime));
+    let (date, time) = exif_datetime(&exif);
 
     ImageMetadata {
-        date: datetime.map(|(d, _)| d),
-        time: datetime.and_then(|(_, t)| t),
+        date,
+        time,
         gps: read_gps(&exif),
         camera_make: ascii(Tag::Make),
         camera_model: ascii(Tag::Model),
@@ -232,6 +230,29 @@ fn read_exif(bytes: &[u8]) -> ImageMetadata {
         description: ascii(Tag::ImageDescription),
         ..Default::default()
     }
+}
+
+/// Date and time from raw EXIF bytes, as embedded inside video streams.
+pub fn exif_date(tiff: &[u8]) -> (Option<PartialDate>, Option<TimeOfDay>) {
+    let exif = match exif::Reader::new().read_raw(tiff.to_vec()) {
+        Ok(exif) => exif,
+        Err(e) => {
+            tracing::debug!(error = %e, "no readable EXIF in raw bytes");
+            return (None, None);
+        }
+    };
+    exif_datetime(&exif)
+}
+
+fn exif_datetime(exif: &exif::Exif) -> (Option<PartialDate>, Option<TimeOfDay>) {
+    let ascii = |tag| {
+        exif.get_field(tag, In::PRIMARY)
+            .and_then(|f| first_ascii(&f.value))
+    };
+    let datetime = [Tag::DateTimeOriginal, Tag::DateTimeDigitized, Tag::DateTime]
+        .into_iter()
+        .find_map(|tag| ascii(tag).as_deref().and_then(parse_exif_datetime));
+    (datetime.map(|(d, _)| d), datetime.and_then(|(_, t)| t))
 }
 
 fn read_gps(exif: &exif::Exif) -> Option<GpsPosition> {
