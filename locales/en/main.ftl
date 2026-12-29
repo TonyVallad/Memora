@@ -1,5 +1,18 @@
 app-name = Memora
 
+update-available = Memora { $version } is available.
+update-update = Update
+update-close = Close
+update-downloading = Downloading Memora { $version }…
+update-downloading-progress = Downloading Memora { $version } ({ $percent }%)…
+update-installing = Installing Memora { $version }…
+update-failed = Memora could not install the update. You can keep using this version.
+error-update-check = Memora could not check for updates.
+error-update-download = Memora could not download the update.
+error-update-install = Memora could not install the update. You can keep using this version.
+error-update-not-ready = Check for an update and download it before installing.
+error-update-release-only = Updates can be installed from a release build.
+
 ## Navigation
 
 nav-home = Home
@@ -47,6 +60,20 @@ sidebar-me-set-hint = Pick yourself from the people list.
 
 settings-personal = Personal settings
 settings-personal-hint = These settings only apply to your profile.
+settings-group-profile = This profile
+settings-group-tabs = Opening tabs
+settings-group-dates = Dates and times
+settings-group-galleries = Galleries and lists
+settings-group-updates = Updates
+settings-updates-version = Installed version
+settings-updates-check = Check for updates
+settings-updates-checking = Checking for updates…
+settings-updates-current = This version is up to date.
+settings-updates-available = Memora { $version } is available.
+settings-updates-downloaded = Memora { $version } is downloaded.
+settings-updates-download = Download
+settings-updates-install = Install
+settings-updates-release-only = Updates are checked in a release build.
 settings-language = Language
 settings-language-system = System language
 settings-viewer-verso = Open the verso beside the picture
@@ -479,7 +506,7 @@ rescan-failed = { $count ->
     [one] 1 file could not be read.
    *[other] { $count } files could not be read.
 }
-home-changes = Pictures in the library folder were changed outside Memora ({ $changed } changed, { $added } new, { $missing } missing).
+home-changes = Pictures or videos were changed outside Memora ({ $changed } changed, { $added } new, { $missing } missing).
 home-changes-rescan = Update now
 home-reorganize = { $count ->
     [one] 1 picture is not in the expected album folder.

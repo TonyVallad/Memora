@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useEffect, useState } from "react";
 
@@ -18,6 +19,8 @@ import {
   type TreeZoom,
   type UserProfile,
   type ReorganizePlan,
+  type UpdateCheck,
+  type UpdateStatus,
 } from "../api";
 import { useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
@@ -94,6 +97,10 @@ export function SettingsSection({
             />
           </section>
           <section>
+            <h3>{t("settings-group-updates")}</h3>
+            <UpdatesSettings />
+          </section>
+          <section>
             <h3>{t("settings-profiles")}</h3>
             <p className="muted">{t("settings-profiles-hint")}</p>
             <ProfileList
@@ -103,6 +110,7 @@ export function SettingsSection({
               thumbnailsDir={thumbnailsDir}
             />
           </section>
+          <DeleteProfile profile={profile} onChanged={onChanged} />
         </>
       )}
 
@@ -529,8 +537,6 @@ function PersonalSettings({
       await onChanged();
     });
 
-  const [confirmDelete, setConfirmDelete] = useState(false);
-
   const setTheme = (theme: Theme) =>
     run(async () => {
       await api.setProfileTheme(profile.id, theme);
@@ -545,6 +551,14 @@ function PersonalSettings({
   return (
     <>
       <section className="settings-group">
+        <h4>{t("settings-group-profile")}</h4>
+        <NameForm
+          key={profile.id}
+          label={t("settings-profile-name")}
+          submitLabel={t("settings-save")}
+          initialName={profile.name}
+          onSubmit={rename}
+        />
         <label className="field">
           <span>{t("settings-language")}</span>
           <select
@@ -560,7 +574,28 @@ function PersonalSettings({
             ))}
           </select>
         </label>
+        <label className="field">
+          <span>{t("settings-theme")}</span>
+          <select
+            value={profile.theme}
+            onChange={(e) => setTheme(e.target.value as Theme)}
+            disabled={busy}
+          >
+            <option value="dark">{t("settings-theme-dark")}</option>
+            <option value="light">{t("settings-theme-light")}</option>
+          </select>
+        </label>
+        <MeSection
+          profileId={profile.id}
+          mePerson={mePerson}
+          thumbnailsDir={thumbnailsDir}
+          onChanged={onChanged}
+        />
+        <ErrorText error={error} />
+      </section>
 
+      <section className="settings-group">
+        <h4>{t("settings-group-tabs")}</h4>
         <label className="field" title={t("settings-open-tab-tip")}>
           <span>{t("settings-open-tab")}</span>
           <select
@@ -579,7 +614,6 @@ function PersonalSettings({
             <option value="people">{t("nav-people")}</option>
           </select>
         </label>
-
         <label className="field" title={t("settings-off-timeline-tab-tip")}>
           <span>{t("settings-off-timeline-tab")}</span>
           <select
@@ -598,7 +632,6 @@ function PersonalSettings({
             <option value="people">{t("nav-people")}</option>
           </select>
         </label>
-
         <label className="field" title={t("settings-profile-tab-tip")}>
           <span>{t("settings-profile-tab")}</span>
           <select
@@ -619,18 +652,44 @@ function PersonalSettings({
             <option value="people">{t("people-tab-people")}</option>
           </select>
         </label>
+      </section>
 
-        <label className="field">
-          <span>{t("settings-theme")}</span>
-          <select
-            value={profile.theme}
-            onChange={(e) => setTheme(e.target.value as Theme)}
+      <section className="settings-group">
+        <h4>{t("settings-group-dates")}</h4>
+        <label className="check" title={t("settings-clock-24h-tip")}>
+          <input
+            type="checkbox"
+            checked={profile.clock24h ?? true}
             disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setClock24h(profile.id, e.target.checked);
+                await onChanged();
+              })
+            }
+          />
+          <span>{t("settings-clock-24h")}</span>
+        </label>
+        <label className="field" title={t("settings-date-order-tip")}>
+          <span>{t("settings-date-order")}</span>
+          <select
+            value={profile.dateOrder ?? "dayFirst"}
+            disabled={busy}
+            onChange={(e) =>
+              void run(async () => {
+                await api.setDateOrder(profile.id, e.target.value as DateOrder);
+                await onChanged();
+              })
+            }
           >
-            <option value="dark">{t("settings-theme-dark")}</option>
-            <option value="light">{t("settings-theme-light")}</option>
+            <option value="dayFirst">{t("settings-date-order-day")}</option>
+            <option value="monthFirst">{t("settings-date-order-month")}</option>
           </select>
         </label>
+      </section>
+
+      <section className="settings-group">
+        <h4>{t("settings-group-galleries")}</h4>
         <label className="check" title={t("settings-viewer-verso-tip")}>
           <input
             type="checkbox"
@@ -686,36 +745,6 @@ function PersonalSettings({
             }
           />
           <span>{t("settings-gallery-favorite")}</span>
-        </label>
-        <label className="check" title={t("settings-clock-24h-tip")}>
-          <input
-            type="checkbox"
-            checked={profile.clock24h ?? true}
-            disabled={busy}
-            onChange={(e) =>
-              void run(async () => {
-                await api.setClock24h(profile.id, e.target.checked);
-                await onChanged();
-              })
-            }
-          />
-          <span>{t("settings-clock-24h")}</span>
-        </label>
-        <label className="field" title={t("settings-date-order-tip")}>
-          <span>{t("settings-date-order")}</span>
-          <select
-            value={profile.dateOrder ?? "dayFirst"}
-            disabled={busy}
-            onChange={(e) =>
-              void run(async () => {
-                await api.setDateOrder(profile.id, e.target.value as DateOrder);
-                await onChanged();
-              })
-            }
-          >
-            <option value="dayFirst">{t("settings-date-order-day")}</option>
-            <option value="monthFirst">{t("settings-date-order-month")}</option>
-          </select>
         </label>
         <label className="field" title={t("settings-picture-gap-tip")}>
           <span>{t("settings-picture-gap")}</span>
@@ -786,55 +815,157 @@ function PersonalSettings({
             <option value="none">{t("settings-albums-list-none")}</option>
           </select>
         </label>
-        <ErrorText error={error} />
-      </section>
-
-      <section className="settings-group">
-        <NameForm
-          key={profile.id}
-          label={t("settings-profile-name")}
-          submitLabel={t("settings-save")}
-          initialName={profile.name}
-          onSubmit={rename}
-        />
-      </section>
-
-      <section className="settings-group">
-        <MeSection
-          profileId={profile.id}
-          mePerson={mePerson}
-          thumbnailsDir={thumbnailsDir}
-          onChanged={onChanged}
-        />
-      </section>
-
-      <section className="settings-group">
-        <button
-          type="button"
-          className="danger"
-          disabled={busy}
-          onClick={() => setConfirmDelete(true)}
-        >
-          {t("settings-profile-delete")}
-        </button>
-        {confirmDelete && (
-          <ConfirmDialog
-            title={t("settings-profile-delete-yes")}
-            confirmLabel={t("settings-profile-delete-yes")}
-            busy={busy}
-            onCancel={() => setConfirmDelete(false)}
-            onConfirm={() =>
-              void run(async () => {
-                await api.deleteProfile(profile.id);
-                setConfirmDelete(false);
-                await onChanged();
-              })
-            }
-            body={<p>{t("settings-profile-delete-confirm", { name: profile.name })}</p>}
-          />
-        )}
       </section>
     </>
+  );
+}
+
+function UpdatesSettings() {
+  const t = useT();
+  const { run, error, busy } = useAction();
+  const [version, setVersion] = useState<string | null>(null);
+  const [check, setCheck] = useState<UpdateCheck | null>(null);
+  const [downloaded, setDownloaded] = useState(false);
+  const [progress, setProgress] = useState<UpdateStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    void run(async () => setVersion(await api.appVersion()));
+  }, [run]);
+
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void listen<UpdateStatus>("update-status", (event) => {
+      if (!disposed) setProgress(event.payload);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  const available = check?.availableVersion ?? null;
+  const percent =
+    progress?.phase === "downloading" && progress.total && progress.total > 0
+      ? Math.min(100, Math.round((progress.downloaded / progress.total) * 100))
+      : null;
+
+  return (
+    <div className="settings-group">
+      <div className="field">
+        <span>{t("settings-updates-version")}</span>
+        <code>{version ?? ""}</code>
+      </div>
+      {check && !check.releaseBuild && (
+        <p className="muted">{t("settings-updates-release-only")}</p>
+      )}
+      <ErrorText error={error} />
+      {progress?.phase === "downloading" && (
+        <p className="muted">
+          {percent === null
+            ? t("update-downloading", { version: progress.version })
+            : t("update-downloading-progress", { version: progress.version, percent })}
+        </p>
+      )}
+      {progress?.phase === "installing" && (
+        <p className="muted">{t("update-installing", { version: progress.version })}</p>
+      )}
+      {check?.releaseBuild && !available && <p>{t("settings-updates-current")}</p>}
+      {available && !downloaded && <p>{t("settings-updates-available", { version: available })}</p>}
+      {available && downloaded && <p>{t("settings-updates-downloaded", { version: available })}</p>}
+      <div className="row">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void run(async () => {
+              setChecking(true);
+              try {
+                const next = await api.checkForUpdate();
+                setCheck(next);
+                setDownloaded(false);
+                setVersion(next.currentVersion);
+              } finally {
+                setChecking(false);
+              }
+            })
+          }
+        >
+          {checking ? t("settings-updates-checking") : t("settings-updates-check")}
+        </button>
+        {available && !downloaded && (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                await api.downloadUpdate();
+                setDownloaded(true);
+              })
+            }
+          >
+            {t("settings-updates-download")}
+          </button>
+        )}
+        {available && downloaded && (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={() => void run(async () => api.installUpdate())}
+          >
+            {t("settings-updates-install")}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DeleteProfile({
+  profile,
+  onChanged,
+}: {
+  profile: UserProfile;
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const { run, error, busy } = useAction();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  return (
+    <section>
+      <ErrorText error={error} />
+      <button
+        type="button"
+        className="danger"
+        disabled={busy}
+        onClick={() => setConfirmDelete(true)}
+      >
+        {t("settings-profile-delete")}
+      </button>
+      {confirmDelete && (
+        <ConfirmDialog
+          title={t("settings-profile-delete-yes")}
+          confirmLabel={t("settings-profile-delete-yes")}
+          busy={busy}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() =>
+            void run(async () => {
+              await api.deleteProfile(profile.id);
+              setConfirmDelete(false);
+              await onChanged();
+            })
+          }
+          body={<p>{t("settings-profile-delete-confirm", { name: profile.name })}</p>}
+        />
+      )}
+    </section>
   );
 }
 

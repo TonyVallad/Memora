@@ -70,6 +70,7 @@ impl LibraryChanges {
     }
 }
 
+#[derive(Clone)]
 struct LibraryFile {
     /// Relative to the library root, with `/` separators.
     relative: String,
@@ -93,11 +94,36 @@ struct Analyzed {
     perceptual_hash: Option<String>,
 }
 
-pub fn check_library_changes(root: &Path, conn: &Connection) -> Result<LibraryChanges> {
-    let files = list_library_files(root);
-    let mut known = versions_by_path(catalog::all_versions(conn)?);
+pub fn check_library_changes(
+    root: &Path,
+    video_root: Option<&Path>,
+    conn: &Connection,
+) -> Result<LibraryChanges> {
+    let (mut pictures, mut videos) = split_versions(catalog::all_versions(conn)?);
     let mut changes = LibraryChanges::default();
-    for file in &files {
+    count_files(&list_library_files(root), &mut pictures, &mut changes);
+    match video_scan(video_root) {
+        VideoScan::Files(files) => {
+            count_video_files(&files, &mut videos, &mut changes);
+            changes.missing = pictures.len() + videos.len();
+        }
+        VideoScan::FolderMissing => {
+            changes.missing = pictures.len() + videos.len();
+        }
+        VideoScan::Unavailable => {
+            changes.missing = pictures.len();
+        }
+    }
+    tracing::debug!(?changes, "library change check finished");
+    Ok(changes)
+}
+
+fn count_files(
+    files: &[LibraryFile],
+    known: &mut HashMap<String, VersionRecord>,
+    changes: &mut LibraryChanges,
+) {
+    for file in files {
         match known.remove(&file.relative) {
             Some(version) if looks_changed(&version, &file_state(&file.path)) => {
                 changes.changed += 1;
@@ -106,9 +132,23 @@ pub fn check_library_changes(root: &Path, conn: &Connection) -> Result<LibraryCh
             None => changes.added += 1,
         }
     }
-    changes.missing = known.len();
-    tracing::debug!(?changes, "library change check finished");
-    Ok(changes)
+}
+
+fn count_video_files(
+    files: &[LibraryFile],
+    known: &mut HashMap<String, VersionRecord>,
+    changes: &mut LibraryChanges,
+) {
+    for file in files {
+        let stored = crate::video::stored_path(&file.relative);
+        match known.remove(&stored) {
+            Some(version) if looks_changed(&version, &file_state(&file.path)) => {
+                changes.changed += 1;
+            }
+            Some(_) => {}
+            None => changes.added += 1,
+        }
+    }
 }
 
 pub fn rescan(
@@ -127,10 +167,21 @@ pub fn rescan(
     on_progress(&progress);
 
     let files = list_library_files(library.root);
-    let mut known = versions_by_path(catalog::all_versions(conn)?);
-    progress.total = files.len();
+    let video_scan = video_scan(library.video_root);
+    let video_files = match &video_scan {
+        VideoScan::Files(files) => files.clone(),
+        VideoScan::FolderMissing | VideoScan::Unavailable => Vec::new(),
+    };
+    let (mut known, mut known_videos) = split_versions(catalog::all_versions(conn)?);
+    progress.total = files.len() + video_files.len();
     progress.phase = RescanPhase::Checking;
-    tracing::debug!(files = files.len(), known = known.len(), "library scanned");
+    tracing::debug!(
+        files = files.len(),
+        videos = video_files.len(),
+        known = known.len(),
+        known_videos = known_videos.len(),
+        "library scanned"
+    );
     on_progress(&progress);
 
     let mut summary = RescanSummary::default();
@@ -147,10 +198,31 @@ pub fn rescan(
         on_progress(&progress);
     }
 
+    let mut new_videos = Vec::new();
+    if matches!(video_scan, VideoScan::Files(_)) {
+        for file in video_files {
+            if cancel.load(Ordering::Relaxed) {
+                break;
+            }
+            let stored = crate::video::stored_path(&file.relative);
+            match known_videos.remove(&stored) {
+                Some(version) => refresh_video(conn, &file, &version, &mut summary)?,
+                None => new_videos.push(file),
+            }
+            progress.processed += 1;
+            on_progress(&progress);
+        }
+    }
+
     summary.cancelled = cancel.load(Ordering::Relaxed);
     if !summary.cancelled {
         let mut missing: Vec<VersionRecord> = known.into_values().collect();
         adopt_new_files(library, conn, new_files, &mut missing, &mut summary)?;
+        if matches!(video_scan, VideoScan::Files(_)) {
+            let mut missing_videos: Vec<VersionRecord> = known_videos.into_values().collect();
+            adopt_new_videos(library, conn, new_videos, &mut missing_videos, &mut summary)?;
+            missing.extend(missing_videos);
+        }
         remove_missing(library, conn, &missing, &mut summary)?;
     }
 
@@ -177,6 +249,14 @@ pub fn rescan(
 /// Supported picture files in the library; `.memora`, hidden folders and hidden or temporary
 /// files are left out.
 fn list_library_files(root: &Path) -> Vec<LibraryFile> {
+    list_files(root, formats::has_supported_extension)
+}
+
+fn list_video_files(root: &Path) -> Vec<LibraryFile> {
+    list_files(root, crate::video::has_video_extension)
+}
+
+fn list_files(root: &Path, keep: fn(&Path) -> bool) -> Vec<LibraryFile> {
     WalkDir::new(root)
         .follow_links(false)
         .sort_by_file_name()
@@ -188,7 +268,7 @@ fn list_library_files(root: &Path) -> Vec<LibraryFile> {
                 .ok()
         })
         .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| formats::has_supported_extension(entry.path()))
+        .filter(|entry| keep(entry.path()))
         .filter_map(|entry| {
             let relative = relative_path(root, entry.path())?;
             Some(LibraryFile {
@@ -197,6 +277,42 @@ fn list_library_files(root: &Path) -> Vec<LibraryFile> {
             })
         })
         .collect()
+}
+
+enum VideoScan {
+    Files(Vec<LibraryFile>),
+    FolderMissing,
+    Unavailable,
+}
+
+/// Videos are checked only when the video library folder can be read.
+fn video_scan(video_root: Option<&Path>) -> VideoScan {
+    let Some(root) = video_root else {
+        return VideoScan::Unavailable;
+    };
+    if !root.is_dir() {
+        tracing::warn!(path = %root.display(), "video library folder is missing");
+        return VideoScan::FolderMissing;
+    }
+    VideoScan::Files(list_video_files(root))
+}
+
+fn split_versions(
+    versions: Vec<VersionRecord>,
+) -> (
+    HashMap<String, VersionRecord>,
+    HashMap<String, VersionRecord>,
+) {
+    let mut pictures = HashMap::new();
+    let mut videos = HashMap::new();
+    for version in versions {
+        if crate::video::relative_path(&version.path).is_some() {
+            videos.insert(version.path.clone(), version);
+        } else {
+            pictures.insert(version.path.clone(), version);
+        }
+    }
+    (pictures, videos)
 }
 
 fn is_hidden(name: &std::ffi::OsStr) -> bool {
@@ -211,10 +327,6 @@ fn relative_path(root: &Path, path: &Path) -> Option<String> {
         .map(|c| c.as_os_str().to_str())
         .collect();
     Some(parts?.join("/"))
-}
-
-fn versions_by_path(versions: Vec<VersionRecord>) -> HashMap<String, VersionRecord> {
-    versions.into_iter().map(|v| (v.path.clone(), v)).collect()
 }
 
 fn file_state(path: &Path) -> FileState {
@@ -290,6 +402,165 @@ fn analyze(file: &LibraryFile, with_thumbnail: bool) -> Option<Analyzed> {
         metadata,
         stamp: metadata::file_stamp(&file.path),
     })
+}
+
+fn refresh_video(
+    conn: &mut Connection,
+    file: &LibraryFile,
+    version: &VersionRecord,
+    summary: &mut RescanSummary,
+) -> Result<()> {
+    if is_unchanged(version, &file_state(&file.path)) {
+        summary.unchanged += 1;
+        return Ok(());
+    }
+    let Some(hash) = video_hash(file) else {
+        summary
+            .failed
+            .push(crate::video::stored_path(&file.relative));
+        return Ok(());
+    };
+    let image_hash = format!("video:{hash}");
+    let state = file_state(&file.path);
+    catalog::update_version_file(
+        conn,
+        version.id,
+        &hash,
+        Some(&image_hash),
+        state.size,
+        state.stamp,
+    )?;
+    tracing::debug!(path = %file.relative, "changed video re-indexed");
+    summary.updated += 1;
+    Ok(())
+}
+
+fn video_hash(file: &LibraryFile) -> Option<String> {
+    fingerprint::file_hash_path(&file.path)
+        .inspect_err(|error| {
+            tracing::warn!(path = %file.relative, %error, "could not read video");
+        })
+        .ok()
+}
+
+fn adopt_new_videos(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    files: Vec<LibraryFile>,
+    missing: &mut Vec<VersionRecord>,
+    summary: &mut RescanSummary,
+) -> Result<()> {
+    for file in files {
+        let Some(hash) = video_hash(&file) else {
+            summary.failed.push(file.relative.clone());
+            continue;
+        };
+        let image_hash = format!("video:{hash}");
+        let moved_from = missing
+            .iter()
+            .position(|version| version.image_hash == image_hash)
+            .map(|index| missing.swap_remove(index));
+        match moved_from {
+            Some(version) => {
+                follow_video_move(conn, &version, &file, &hash)?;
+                summary.moved += 1;
+            }
+            None => {
+                if add_video(library, conn, &file, &hash)? {
+                    summary.added += 1;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn follow_video_move(
+    conn: &mut Connection,
+    version: &VersionRecord,
+    file: &LibraryFile,
+    hash: &str,
+) -> Result<()> {
+    let folder = folder_of(&file.relative);
+    let event_id = catalog::find_or_create_event(conn, &event_for_folder(folder), folder)?;
+    let stored = crate::video::stored_path(&file.relative);
+    catalog::move_version(conn, version, &stored, event_id)?;
+    let state = file_state(&file.path);
+    let image_hash = format!("video:{hash}");
+    catalog::update_version_file(
+        conn,
+        version.id,
+        hash,
+        Some(&image_hash),
+        state.size,
+        state.stamp,
+    )?;
+    tracing::debug!(from = %version.path, to = %stored, "moved video followed");
+    Ok(())
+}
+
+fn add_video(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    file: &LibraryFile,
+    hash: &str,
+) -> Result<bool> {
+    let image_hash = format!("video:{hash}");
+    if catalog::image_hash_exists(conn, &image_hash)? {
+        tracing::debug!(path = %file.relative, "video already indexed, left in place");
+        return Ok(false);
+    }
+    let folder = folder_of(&file.relative);
+    let picture_id = Uuid::new_v4();
+    let (taken_date, taken_time) = crate::video::video_taken(&file.path);
+    let file_name = Path::new(&file.relative)
+        .file_name()
+        .and_then(|name| name.to_str());
+    let hint = event_for_folder(folder).date.map(|date| FolderHint {
+        date,
+        label: event_for_folder(folder).label,
+    });
+    let date = layout::picture_date(taken_date, hint.as_ref(), file_name);
+    let thumb_path = thumbnails::thumbnail_path(library.thumbnails_dir, picture_id);
+    let has_thumbnail = crate::video::write_thumbnail(&file.path, &thumb_path);
+    let event_id = catalog::find_or_create_event(conn, &event_for_folder(folder), folder)?;
+    let place = metadata::PlaceName {
+        location: None,
+        city: None,
+        region: None,
+        country: None,
+    };
+    let picture = NewPicture {
+        id: picture_id,
+        event_id,
+        date,
+        time: taken_time,
+        description: None,
+        gps: None,
+        place: &place,
+        camera_make: None,
+        camera_model: None,
+        keywords: &[],
+        has_thumbnail,
+    };
+    let stored = crate::video::stored_path(&file.relative);
+    let format = crate::video::extension(&file.path).unwrap_or_else(|| "mp4".to_owned());
+    let state = file_state(&file.path);
+    catalog::insert_video(
+        conn,
+        &picture,
+        &catalog::NewVideo {
+            path: &stored,
+            format: &format,
+            image_hash: &image_hash,
+            file_hash: hash,
+            file_size: state.size,
+            source_path: None,
+            file_modified: state.stamp,
+        },
+    )?;
+    tracing::debug!(path = %stored, "new video adopted");
+    Ok(true)
 }
 
 fn refresh_known(
@@ -706,7 +977,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            check_library_changes(&f.library, &f.conn).unwrap().changed,
+            check_library_changes(&f.library, None, &f.conn)
+                .unwrap()
+                .changed,
             1
         );
         let summary = f.rescan();
@@ -715,5 +988,130 @@ mod tests {
         let id = catalog::all_versions(&f.conn).unwrap()[0].picture_id;
         let details = catalog::picture_details(&f.conn, id).unwrap();
         assert_eq!(details.description.as_deref(), Some("Edited elsewhere"));
+    }
+
+    fn video_dir(f: &Fixture) -> PathBuf {
+        let videos = f.library.parent().unwrap().join("videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        videos
+    }
+
+    fn write_video(videos: &Path, relative: &str, bytes: &[u8]) -> PathBuf {
+        let path = layout::library_path(videos, relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn index_video(conn: &mut Connection, videos: &Path, relative: &str) {
+        let path = layout::library_path(videos, relative);
+        let hash = fingerprint::file_hash_path(&path).unwrap();
+        let folder = folder_of(relative);
+        let event_id =
+            catalog::find_or_create_event(conn, &event_for_folder(folder), folder).unwrap();
+        let picture_id = Uuid::new_v4();
+        let place = metadata::PlaceName {
+            location: None,
+            city: None,
+            region: None,
+            country: None,
+        };
+        let picture = NewPicture {
+            id: picture_id,
+            event_id,
+            date: None,
+            time: None,
+            description: None,
+            gps: None,
+            place: &place,
+            camera_make: None,
+            camera_model: None,
+            keywords: &[],
+            has_thumbnail: false,
+        };
+        let stored = crate::video::stored_path(relative);
+        let state = file_state(&path);
+        catalog::insert_video(
+            conn,
+            &picture,
+            &catalog::NewVideo {
+                path: &stored,
+                format: "mp4",
+                image_hash: &format!("video:{hash}"),
+                file_hash: &hash,
+                file_size: state.size,
+                source_path: None,
+                file_modified: state.stamp,
+            },
+        )
+        .unwrap();
+    }
+
+    fn rescan_with_videos(f: &mut Fixture, videos: &Path) -> RescanSummary {
+        let paths = LibraryPaths {
+            root: &f.library,
+            thumbnails_dir: &f.thumbnails,
+            video_root: Some(videos),
+        };
+        rescan(&paths, &mut f.conn, &AtomicBool::new(false), &mut |_| {}).unwrap()
+    }
+
+    #[test]
+    fn videos_in_the_video_library_are_not_missing() {
+        let mut f = Fixture::new();
+        let videos = video_dir(&f);
+        write_video(&videos, "2024/clip.mp4", b"video-bytes");
+        index_video(&mut f.conn, &videos, "2024/clip.mp4");
+
+        let changes = check_library_changes(&f.library, Some(&videos), &f.conn).unwrap();
+        assert!(changes.is_empty());
+        assert!(
+            check_library_changes(&f.library, None, &f.conn)
+                .unwrap()
+                .is_empty()
+        );
+
+        std::fs::remove_file(layout::library_path(&videos, "2024/clip.mp4")).unwrap();
+        assert_eq!(
+            check_library_changes(&f.library, Some(&videos), &f.conn)
+                .unwrap()
+                .missing,
+            1
+        );
+    }
+
+    #[test]
+    fn rescan_keeps_videos_and_leaves_them_when_the_video_folder_is_not_scanned() {
+        let mut f = Fixture::new();
+        let videos = video_dir(&f);
+        write_video(&videos, "2024/clip.mp4", b"video-bytes");
+        index_video(&mut f.conn, &videos, "2024/clip.mp4");
+
+        let kept = rescan_with_videos(&mut f, &videos);
+        assert_eq!((kept.unchanged, kept.removed), (1, 0));
+        assert_eq!(f.paths(), ["video:2024/clip.mp4"]);
+
+        let skipped = f.rescan();
+        assert_eq!(skipped.removed, 0);
+        assert_eq!(f.paths(), ["video:2024/clip.mp4"]);
+    }
+
+    #[test]
+    fn rescan_follows_a_moved_video_and_forgets_a_deleted_one() {
+        let mut f = Fixture::new();
+        let videos = video_dir(&f);
+        let kept = write_video(&videos, "2024/kept.mp4", b"kept-video");
+        write_video(&videos, "2024/gone.mp4", b"gone-video");
+        index_video(&mut f.conn, &videos, "2024/kept.mp4");
+        index_video(&mut f.conn, &videos, "2024/gone.mp4");
+
+        let moved = layout::library_path(&videos, "2025/kept.mp4");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::rename(&kept, &moved).unwrap();
+        std::fs::remove_file(layout::library_path(&videos, "2024/gone.mp4")).unwrap();
+
+        let summary = rescan_with_videos(&mut f, &videos);
+        assert_eq!((summary.moved, summary.removed), (1, 1));
+        assert_eq!(f.paths(), ["video:2025/kept.mp4"]);
     }
 }

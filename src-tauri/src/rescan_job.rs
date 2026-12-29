@@ -77,10 +77,13 @@ pub fn start_rescan(
     std::thread::Builder::new()
         .name("rescan".into())
         .spawn(move || {
+            let video_root = memora_core::settings::video_library(&access.conn)
+                .ok()
+                .flatten();
             let paths = LibraryPaths {
                 root: &access.root,
                 thumbnails_dir: &access.thumbnails_dir,
-                video_root: None,
+                video_root: video_root.as_deref(),
             };
             let mut last_emit = Instant::now() - PROGRESS_INTERVAL;
             let mut last_phase = None;

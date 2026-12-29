@@ -56,7 +56,7 @@ The first start compiles the app, so it takes longer. That compile downloads the
 2. Create the first user profile. The profile remembers language, theme, and other personal settings.
 3. Use Import to copy pictures into the library.
 
-A release build, and where the Windows and Linux artifacts are written, is described in [docs/RELEASE.md](docs/RELEASE.md). Installing that Windows build is described in [INSTALL.md](INSTALL.md).
+A release build, and the steps for publishing one, are described in [docs/RELEASE.md](docs/RELEASE.md). Installing that Windows build is described in [INSTALL.md](INSTALL.md). An installed release checks GitHub when it starts and offers a newer version. Settings can check, download, and install it too.
 
 ## Status
 

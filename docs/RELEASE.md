@@ -1,10 +1,68 @@
 # Release builds
 
-How to build a production Memora on your machine, where the files end up, and how to check size and feel.
+How to publish a Memora release, how installed copies update themselves, and how to build a production binary on your machine.
 
 Dev mode (`pnpm dev`) is for day-to-day work: debug Rust, Vite hot reload, slower startup. A **release** build is what you ship or install: optimized Rust, production UI assets, and (on Windows) installers. Use that to judge binary size and real-world speed.
 
-Milestone 9 in [ROADMAP.md](ROADMAP.md) still tracks formal installers, Linux packaging, and a large-library performance pass. This page is the local recipe until those are done.
+Milestone 9 in [ROADMAP.md](ROADMAP.md) still tracks a tested Linux build, a large-library performance pass, and user documentation. Early releases can still be development builds. Friends and family install one of those builds once. Later, Memora offers the next version when it starts, or from Settings.
+
+## Publish a release
+
+The release workflow builds Windows and Linux, signs the installers, and uploads them to a GitHub Release. Installed copies read `https://github.com/TonyVallad/Memora/releases/latest/download/latest.json`.
+
+Do these steps in order.
+
+1. Finish the change. Run the checks in [AGENTS.md](../AGENTS.md): `cargo fmt`, `cargo clippy`, `cargo test`, `pnpm typecheck`, `pnpm lint`, and `pnpm format`.
+2. Raise the version in all three files, and keep them equal:
+   - `Cargo.toml` (`[workspace.package] version`)
+   - `src-tauri/tauri.conf.json` (`version`)
+   - `ui/package.json` (`version`)
+3. Move the `CHANGELOG.md` entries from Unreleased under that day's date, and leave Unreleased empty.
+4. Commit that version and push `main`.
+5. Create a tag that matches the version, with a `v` prefix, and push the tag:
+
+```bash
+git tag v0.1.1
+git push origin v0.1.1
+```
+
+Replace `0.1.1` with the version you just set. The workflow fails if the tag and the three version fields differ.
+
+6. Watch the Release workflow on GitHub Actions until the Windows and Linux jobs succeed.
+7. Open the GitHub Release and check that it is a normal release, not a draft and not a prerelease. A draft or a prerelease is invisible to `releases/latest`, so installed copies would not see it. The release must contain the Windows NSIS setup, its `.sig` file, and `latest.json`.
+8. Start an installed copy. If its version is older, Memora offers Update or Close. Update downloads the new setup, installs it, and starts again. Settings can also check, download, and install. On Windows the app closes while the installer runs.
+
+The first copy that contains the updater still has to be installed by hand. A copy installed before the updater cannot fetch the next version.
+
+## One-time update setup
+
+The updater accepts only an installer signed with the Memora update key. That signature is separate from Windows code signing. The installer can still be unsigned by Windows, and Windows may warn before the first manual install.
+
+The private key lives outside the repository, at `%USERPROFILE%\.tauri\memora.key` on Windows, or `~/.tauri/memora.key` on Linux. The public key is in `src-tauri/tauri.conf.json`. If the private key is lost, copies already installed cannot accept another update.
+
+GitHub Actions needs these repository secrets:
+
+- `TAURI_SIGNING_PRIVATE_KEY`: the contents of the private key file
+- `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key password, empty if the key has none
+
+To store them again from the machine that holds the key:
+
+```powershell
+Get-Content -Raw "$env:USERPROFILE\.tauri\memora.key" | gh secret set TAURI_SIGNING_PRIVATE_KEY
+gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD --body ""
+```
+
+Keep a backup of the private key somewhere that is not the repository. Do not commit it.
+
+A local `pnpm build` also needs the private key, because the release build writes the updater signature:
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content -Raw "$env:USERPROFILE\.tauri\memora.key"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = ""
+pnpm build
+```
+
+`pnpm dev` does not check for updates and does not need the key.
 
 ## Prerequisites
 

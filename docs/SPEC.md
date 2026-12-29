@@ -44,6 +44,10 @@ The home screen is the entry point to all the main areas of the app.
 
 ## Project UI
 
+### Updates
+
+A release build checks GitHub for a newer Memora when it starts. If the latest release is newer, a popup offers Update or Close. Update downloads that installer, checks its update signature, installs it, and starts again. Close leaves the current version open. The window says that the download or the install is running. A failed check leaves the current version open. A failed download or install says so, and that version can still be used. Settings shows the installed version and can check for updates. If a newer version is there, Settings downloads it, then installs it. A development run shows the installed version and does not check. The check asks GitHub only for the app version. Pictures, faces, and the library are not sent. The first copy that contains this check is installed by hand; later versions can install a newer release after the user accepts it.
+
 ### General layout
 
 - **Left sidebar** for navigation. Import is the first item, in the accent colour, with a gap before the rest: Home, Gallery, Events, Albums, Map, People, Family Tree, Settings. While an import is running or its review is still open, that item reads Continue import. Each item shows a small icon before its label. At the bottom, when "me" is set, that person's face (or a letter avatar if they have no face yet), full name with nickname, and how many pictures they are tagged in; clicking the face or name opens their profile. When "me" is not set, a cue opens the same Search people dialog used elsewhere; choosing someone sets them as "me".
@@ -120,8 +124,8 @@ Rules:
 - The `.memora` folder lives inside the library, so the **whole library can be backed up or moved as one folder**.
 - Changing a picture date (for home-album or loose year/`Undated` files), album dates/name/parent/membership, **Not on timeline**, or confirming the import Albums step **reorganizes files immediately** and removes empty folders. On library open and from Settings, a scan still lists leftover mismatches; accepting that reorganize moves files and **deletes every empty folder** under the library (including leftovers). Deny leaves paths as they are for the session. Import sources are never touched. Characters not allowed in Windows/Linux file names (`: ? * / \ " < > |`) are replaced.
 - **Events** remain in the UI for named occasions, but disk layout is no longer one folder per event. Events are planned to become person life events linked to albums later.
-- Changes made to the library folder outside Memora are detected when the Home screen opens (from file sizes and modification dates, so nothing is read) and offered for reconciliation; "Check library folder" in Settings does the same on demand.
-- Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); a new file whose stored picture id already belongs to a picture is added as a version of that picture, and other new files are adopted under year / album rules (reusing the picture id stored in the file when that id is free); files that are gone are removed from the library. Deleting the database and rescanning rebuilds the library from the files.
+- Changes made to the picture library or the video library outside Memora are detected when the Home screen opens (from file sizes and modification dates, so nothing is read) and offered for reconciliation; "Check library folder" in Settings does the same on demand. A video is missing only when its file is gone from the video library.
+- Reconciling ("rescan"): changed files and sidecars are re-read; a file that disappeared from one place and appeared in another with the same image is treated as moved (it keeps its id, faces, versions and albums); a new file whose stored picture id already belongs to a picture is added as a version of that picture, and other new files are adopted under year / album rules (reusing the picture id stored in the file when that id is free); files that are gone are removed from the library. Videos are checked in the video library the same way, and a video is read only when its size or date changed. If the video library folder cannot be read, indexed videos are left in place. Deleting the database and rescanning rebuilds the library from the files.
 
 ### Metadata stored in picture files
 
@@ -382,6 +386,8 @@ Each household has its own install and library (possibly used by several user pr
 ### Settings & data
 
 Settings are grouped into General, Library, People, Family tree, and Keywords. Groups inside a tab are separated by dividers. Hovering a setting that is not obvious explains what it does.
+
+General starts with personal settings, in these groups: This profile (name, language, theme, and who “me” is), Opening tabs, Dates and times, and Galleries and lists. Updates follows, then the user profile list, then Delete profile.
 
 **Personal settings** (per user profile):
 

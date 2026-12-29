@@ -1,5 +1,18 @@
 app-name = Memora
 
+update-available = Memora { $version } está disponible.
+update-update = Actualizar
+update-close = Cerrar
+update-downloading = Descargando Memora { $version }…
+update-downloading-progress = Descargando Memora { $version } ({ $percent } %)…
+update-installing = Instalando Memora { $version }…
+update-failed = Memora no pudo instalar la actualización. Puede seguir usando esta versión.
+error-update-check = Memora no pudo comprobar si hay actualizaciones.
+error-update-download = Memora no pudo descargar la actualización.
+error-update-install = Memora no pudo instalar la actualización. Puede seguir usando esta versión.
+error-update-not-ready = Compruebe si hay una actualización y descárguela antes de instalarla.
+error-update-release-only = Las actualizaciones se instalan desde una versión publicada.
+
 ## Navigation
 
 nav-home = Inicio
@@ -47,6 +60,20 @@ sidebar-me-set-hint = Elígete en la lista de personas.
 
 settings-personal = Ajustes personales
 settings-personal-hint = Estos ajustes solo se aplican a tu perfil.
+settings-group-profile = Este perfil
+settings-group-tabs = Pestañas al abrir
+settings-group-dates = Fechas y horas
+settings-group-galleries = Galerías y listas
+settings-group-updates = Actualizaciones
+settings-updates-version = Versión instalada
+settings-updates-check = Buscar actualizaciones
+settings-updates-checking = Buscando actualizaciones…
+settings-updates-current = Esta versión está al día.
+settings-updates-available = Memora { $version } está disponible.
+settings-updates-downloaded = Memora { $version } está descargada.
+settings-updates-download = Descargar
+settings-updates-install = Instalar
+settings-updates-release-only = Las actualizaciones se comprueban en una versión publicada.
 settings-language = Idioma
 settings-language-system = Idioma del sistema
 settings-viewer-verso = Abrir el verso junto a la foto
@@ -479,7 +506,7 @@ rescan-failed = { $count ->
     [one] No se pudo leer 1 archivo.
    *[other] No se pudieron leer { $count } archivos.
 }
-home-changes = Se modificaron fotos de la carpeta de la biblioteca fuera de Memora ({ $changed } modificadas, { $added } nuevas, { $missing } que faltan).
+home-changes = Se modificaron fotos o vídeos fuera de Memora ({ $changed } modificadas, { $added } nuevas, { $missing } que faltan).
 home-changes-rescan = Actualizar ahora
 home-reorganize = { $count ->
     [one] 1 foto no está en la carpeta de álbum esperada.

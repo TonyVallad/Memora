@@ -15,6 +15,7 @@ mod organize;
 mod people;
 mod rescan_job;
 mod state;
+mod update;
 
 use tauri::Manager;
 
@@ -29,6 +30,7 @@ const CONFIG_FILE: &str = "config.json";
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             logging::init(app.path().app_log_dir().ok().as_deref());
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Memora");
@@ -39,9 +41,14 @@ pub fn run() {
             app.manage(RescanJobs::default());
             app.manage(FaceJobs::default());
             app.manage(FileJobs::default());
+            app.manage(update::UpdateState::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            update::app_version,
+            update::check_for_update,
+            update::download_update,
+            update::install_update,
             commands::get_status,
             commands::inspect_folder,
             commands::open_library,

@@ -1,0 +1,86 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Publish (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free Linux disk space
+        if: runner.os == 'Linux'
+        run: |
+          avail_kb=$(df --output=avail -k / | awk 'END {print $1}')
+          echo "Free space: ${avail_kb} KB"
+          if [ "${avail_kb:-0}" -lt 8388608 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -h /
+
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf unzip libfuse2t64
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          cache-on-failure: true
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            crates/memora-core/.models
+            crates/memora-core/.geo
+          key: bundled-data-${{ hashFiles('crates/memora-core/build.rs') }}
+
+      - name: Install UI dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check the tag matches the app version
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo_version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          ui_version=$(node -p "require('./ui/package.json').version")
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ] || [ "${cargo_version}" != "${version}" ] || [ "${ui_version}" != "${version}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match app version ${version}, Cargo ${cargo_version}, UI ${ui_version}."
+            exit 1
+          fi
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Memora ${{ github.ref_name }}
+          releaseBody: Development build for friends and family. A later version installs itself when Memora starts.
+          releaseDraft: false
+          prerelease: false
+          updaterJsonPreferNsis: true
+          tauriScript: pnpm tauri

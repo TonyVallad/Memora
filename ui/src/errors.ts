@@ -71,6 +71,16 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-video-library-missing");
     case "videoLibraryOverlap":
       return l10n.getString("error-video-library-overlap");
+    case "updateCheckFailed":
+      return l10n.getString("error-update-check");
+    case "updateDownloadFailed":
+      return l10n.getString("error-update-download");
+    case "updateInstallFailed":
+      return l10n.getString("error-update-install");
+    case "updateNotReady":
+      return l10n.getString("error-update-not-ready");
+    case "updateReleaseOnly":
+      return l10n.getString("error-update-release-only");
     case "versionNotFound":
       return l10n.getString("error-not-found");
     case "libraryFolderMissing":

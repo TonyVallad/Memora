@@ -207,6 +207,7 @@ How to build a release locally (artifacts, size, speed): [RELEASE.md](RELEASE.md
 
 - [ ] Linux build tested on WebKitGTK
 - [ ] Installers for Windows and Linux
+- [x] A release build checks the latest GitHub Release and offers a newer signed version on startup and from Settings
 - [ ] Performance check with a library of ~50,000 pictures
 - [ ] Database backup / export
 - [ ] User documentation

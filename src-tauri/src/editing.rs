@@ -342,7 +342,11 @@ pub fn dismiss_near_duplicates_among(
 #[tauri::command]
 pub async fn check_library_changes(state: State<'_, AppState>) -> CommandResult<LibraryChanges> {
     let access = state.lock().library_access()?;
-    run_blocking(access, |a| rescan::check_library_changes(&a.root, &a.conn)).await
+    run_blocking(access, |a| {
+        let video_root = memora_core::settings::video_library(&a.conn)?;
+        rescan::check_library_changes(&a.root, video_root.as_deref(), &a.conn)
+    })
+    .await
 }
 
 pub(crate) fn prepare(

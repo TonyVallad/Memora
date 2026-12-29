@@ -6,6 +6,12 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2026-12-29
+
+- Home no longer reports videos as missing when they are still in the video library. The library check and a rescan look in that folder, and a rescan leaves videos in the index if the folder cannot be read.
+- Settings shows the video library as an ordinary folder path, such as `E:\Videos\Memora`.
+- A release build checks GitHub when Memora starts. If a newer version is published, a popup offers Update or Close. Settings shows the installed version and can check, download, and install an update. General settings are grouped into This profile, Opening tabs, Dates and times, and Galleries and lists. A development run does not check.
+
 ## 2026-12-28
 
 - An album or event shows its dates as one range under the name, such as `29 → 30 October 2011`. Times appear only when the start and end are the same day. The range is shown when the album takes its dates from its pictures, and a calendar mark means the dates were set on the album. Settings chooses day-first or month-first dates for the whole app.

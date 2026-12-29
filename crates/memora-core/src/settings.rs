@@ -207,13 +207,29 @@ pub fn set_face_detect_min(conn: &Connection, value: f32) -> Result<()> {
 pub fn video_library(conn: &Connection) -> Result<Option<std::path::PathBuf>> {
     Ok(setting(conn, VIDEO_LIBRARY)?
         .filter(|text| !text.is_empty())
-        .map(std::path::PathBuf::from))
+        .map(|text| std::path::PathBuf::from(plain_path_text(&text))))
 }
 
 pub fn set_video_library(conn: &Connection, path: &Path) -> Result<()> {
-    put_setting(conn, VIDEO_LIBRARY, &path.display().to_string())?;
-    tracing::info!(path = %path.display(), "video library folder saved");
+    let text = plain_path(path);
+    put_setting(conn, VIDEO_LIBRARY, &text)?;
+    tracing::info!(path = %text, "video library folder saved");
     Ok(())
+}
+
+/// Folder text without a Windows verbatim prefix, so Settings can show `E:\Videos\Memora`.
+pub fn plain_path(path: &Path) -> String {
+    plain_path_text(&path.to_string_lossy())
+}
+
+fn plain_path_text(text: &str) -> String {
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return rest.to_owned();
+    }
+    text.to_owned()
 }
 
 /// Saves the video library after checking it does not overlap the picture library.
@@ -232,8 +248,9 @@ pub fn choose_video_library(
     if crate::video::folders_overlap(&picture, &video) {
         return Err(crate::error::CoreError::VideoLibraryOverlap);
     }
-    set_video_library(conn, &video)?;
-    Ok(video)
+    let saved = std::path::PathBuf::from(plain_path(&video));
+    set_video_library(conn, &saved)?;
+    Ok(saved)
 }
 
 fn clamp_detect_min(value: f32) -> f32 {
@@ -320,6 +337,26 @@ pub fn set_metadata_writing(conn: &Connection, value: MetadataWriting) -> Result
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
+
+    #[test]
+    fn plain_path_drops_a_windows_verbatim_prefix() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\E:\Videos\Memora")),
+            r"E:\Videos\Memora"
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\Memora")),
+            r"\\server\share\Memora"
+        );
+        assert_eq!(
+            plain_path(Path::new(r"E:\Videos\Memora")),
+            r"E:\Videos\Memora"
+        );
+        assert_eq!(
+            plain_path(Path::new("/home/tony/videos")),
+            "/home/tony/videos"
+        );
+    }
 
     #[test]
     fn defaults_to_in_file_and_remembers_changes() {

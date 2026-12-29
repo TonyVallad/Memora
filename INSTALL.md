@@ -2,23 +2,21 @@
 
 These steps install a Windows build of Memora. The other computer does not need Git, Rust, Node, or the source code.
 
-The installer is not signed yet. Windows may warn before it runs.
+The installer is not signed by Windows yet. Windows may warn before it runs.
 
-## What to copy
+## Download
 
-From the computer that built Memora, copy this file:
+Open [the latest Memora release](https://github.com/TonyVallad/Memora/releases/latest) and download the NSIS setup, named like `Memora_0.1.0_x64-setup.exe`. The version in the file name is the version of that release.
 
-`target/release/bundle/nsis/Memora_0.1.0_x64-setup.exe`
-
-The MSI in `target/release/bundle/msi/` installs the same app. The NSIS setup is enough.
-
-Also copy this instruction file if the other computer does not have the repository.
+If there is no release yet, build one as described in [docs/RELEASE.md](docs/RELEASE.md), then copy `target/release/bundle/nsis/Memora_<version>_x64-setup.exe`.
 
 ## Install
 
-1. On the other computer, open `Memora_0.1.0_x64-setup.exe`.
+1. On the other computer, open the setup file.
 2. If Windows says it protected the PC, choose **More info**, then **Run anyway**.
 3. Finish the setup and start Memora from the Start menu.
+
+After that first install, a later release is offered when Memora starts. Update downloads and installs it, or Close keeps the current version. Settings can check, download, and install as well. The app closes while that install runs.
 
 Memora needs [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/). Windows 10 version 1803 and later usually already have it. If Memora does not open, install the WebView2 Evergreen Runtime and start Memora again.
 
@@ -42,4 +40,4 @@ Release builds write a log to:
 
 `%LOCALAPPDATA%\com.tonyvallad.memora\logs\memora.log`
 
-How the installer itself is built is in [docs/RELEASE.md](docs/RELEASE.md).
+How a release is published is in [docs/RELEASE.md](docs/RELEASE.md).

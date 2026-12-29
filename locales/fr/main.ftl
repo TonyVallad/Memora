@@ -1,5 +1,18 @@
 app-name = Memora
 
+update-available = Memora { $version } est disponible.
+update-update = Mettre à jour
+update-close = Fermer
+update-downloading = Téléchargement de Memora { $version }…
+update-downloading-progress = Téléchargement de Memora { $version } ({ $percent } %)…
+update-installing = Installation de Memora { $version }…
+update-failed = Memora n'a pas pu installer la mise à jour. Vous pouvez continuer avec cette version.
+error-update-check = Memora n'a pas pu vérifier les mises à jour.
+error-update-download = Memora n'a pas pu télécharger la mise à jour.
+error-update-install = Memora n'a pas pu installer la mise à jour. Vous pouvez continuer avec cette version.
+error-update-not-ready = Vérifiez s'il existe une mise à jour et téléchargez-la avant de l'installer.
+error-update-release-only = Les mises à jour s'installent depuis une version publiée.
+
 ## Navigation
 
 nav-home = Accueil
@@ -47,6 +60,20 @@ sidebar-me-set-hint = Choisissez-vous dans la liste des personnes.
 
 settings-personal = Paramètres personnels
 settings-personal-hint = Ces paramètres ne s'appliquent qu'à votre profil.
+settings-group-profile = Ce profil
+settings-group-tabs = Onglets d'ouverture
+settings-group-dates = Dates et heures
+settings-group-galleries = Galeries et listes
+settings-group-updates = Mises à jour
+settings-updates-version = Version installée
+settings-updates-check = Vérifier les mises à jour
+settings-updates-checking = Vérification des mises à jour…
+settings-updates-current = Cette version est à jour.
+settings-updates-available = Memora { $version } est disponible.
+settings-updates-downloaded = Memora { $version } est téléchargée.
+settings-updates-download = Télécharger
+settings-updates-install = Installer
+settings-updates-release-only = Les mises à jour sont vérifiées dans une version publiée.
 settings-language = Langue
 settings-language-system = Langue du système
 settings-viewer-verso = Ouvrir le verso à côté de la photo
@@ -479,7 +506,7 @@ rescan-failed = { $count ->
     [one] 1 fichier n'a pas pu être lu.
    *[other] { $count } fichiers n'ont pas pu être lus.
 }
-home-changes = Des photos du dossier de la photothèque ont été modifiées en dehors de Memora ({ $changed } modifiées, { $added } nouvelles, { $missing } manquantes).
+home-changes = Des photos ou des vidéos ont été modifiées en dehors de Memora ({ $changed } modifiées, { $added } nouvelles, { $missing } manquantes).
 home-changes-rescan = Mettre à jour
 home-reorganize = { $count ->
     [one] 1 photo n'est pas dans le dossier d'album attendu.

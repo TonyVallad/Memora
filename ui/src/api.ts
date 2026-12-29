@@ -157,7 +157,25 @@ export type CommandError =
   | { kind: "reorganizeBlocked"; message: string }
   | { kind: "videoLibraryMissing" }
   | { kind: "videoLibraryOverlap" }
+  | { kind: "updateCheckFailed" }
+  | { kind: "updateDownloadFailed" }
+  | { kind: "updateInstallFailed" }
+  | { kind: "updateNotReady" }
+  | { kind: "updateReleaseOnly" }
   | { kind: "internal"; message: string };
+
+export interface UpdateCheck {
+  currentVersion: string;
+  availableVersion: string | null;
+  releaseBuild: boolean;
+}
+
+export interface UpdateStatus {
+  phase: "downloading" | "downloaded" | "installing" | "failed";
+  version: string;
+  downloaded: number;
+  total: number | null;
+}
 
 export interface FolderInspection {
   isLibrary: boolean;
@@ -1133,6 +1151,10 @@ export function asCommandError(error: unknown): CommandError {
 }
 
 export const api = {
+  appVersion: () => invoke<string>("app_version"),
+  checkForUpdate: () => invoke<UpdateCheck>("check_for_update"),
+  downloadUpdate: () => invoke<void>("download_update"),
+  installUpdate: () => invoke<void>("install_update"),
   getStatus: () => invoke<AppStatus>("get_status"),
   inspectFolder: (path: string) => invoke<FolderInspection>("inspect_folder", { path }),
   openLibrary: (path: string) => invoke<AppStatus>("open_library", { path }),
