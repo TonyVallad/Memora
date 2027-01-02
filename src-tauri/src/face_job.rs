@@ -252,6 +252,16 @@ fn run_collection_rescan(
     Ok(())
 }
 
+/// What a known-face match run covers.
+enum MatchScope {
+    /// Every unnamed face in the library.
+    Library,
+    /// Only the unnamed faces of one picture.
+    Picture(uuid::Uuid),
+    /// The unnamed faces near a picture: its album, or its import batch.
+    Near(uuid::Uuid),
+}
+
 /// Matches faces that are already detected to people who have been tagged.
 /// When `picture_id` is set, only unnamed faces near that picture (same album or import batch).
 #[tauri::command]
@@ -263,7 +273,43 @@ pub fn start_face_match(
     faces: State<'_, FaceJobs>,
     picture_id: Option<uuid::Uuid>,
 ) -> CommandResult<()> {
-    ensure_idle(&imports, &rescans)?;
+    let scope = match picture_id {
+        Some(id) => MatchScope::Near(id),
+        None => MatchScope::Library,
+    };
+    launch_match(app, &state, &imports, &rescans, &faces, scope)
+}
+
+/// Matches the unnamed faces of one picture to people who have been tagged.
+/// The viewer starts this when it opens a picture that still has unnamed faces.
+#[tauri::command]
+pub fn start_picture_face_match(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    imports: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    faces: State<'_, FaceJobs>,
+    picture_id: uuid::Uuid,
+) -> CommandResult<()> {
+    launch_match(
+        app,
+        &state,
+        &imports,
+        &rescans,
+        &faces,
+        MatchScope::Picture(picture_id),
+    )
+}
+
+fn launch_match(
+    app: AppHandle,
+    state: &AppState,
+    imports: &ImportJobs,
+    rescans: &RescanJobs,
+    faces: &FaceJobs,
+    scope: MatchScope,
+) -> CommandResult<()> {
+    ensure_idle(imports, rescans)?;
     if is_face_scan_running() {
         return Err(CommandError::FaceScanRunning);
     }
@@ -283,7 +329,7 @@ pub fn start_face_match(
         .name("face-match".into())
         .spawn(move || {
             let _guard = RunningGuard;
-            let result = run_match(&app, &access.conn, picture_id, &cancel, |update| {
+            let result = run_match(&app, &access.conn, scope, &cancel, |update| {
                 *progress.lock().unwrap_or_else(|p| p.into_inner()) = Some(update.clone());
             });
             if let Err(error) = &result {
@@ -303,7 +349,7 @@ pub fn start_face_match(
 fn run_match(
     app: &AppHandle,
     conn: &memora_core::Connection,
-    picture_id: Option<uuid::Uuid>,
+    scope: MatchScope,
     cancel: &AtomicBool,
     mut report: impl FnMut(&FaceScanProgress),
 ) -> CommandResult<()> {
@@ -323,12 +369,15 @@ fn run_match(
             last_emit = Instant::now();
         }
     };
-    match picture_id {
-        Some(id) => {
-            people::match_known_faces_near(conn, id, on_progress)?;
-        }
-        None => {
+    match scope {
+        MatchScope::Library => {
             people::match_known_faces(conn, on_progress)?;
+        }
+        MatchScope::Picture(id) => {
+            people::match_known_faces_on_picture(conn, id, on_progress)?;
+        }
+        MatchScope::Near(id) => {
+            people::match_known_faces_near(conn, id, on_progress)?;
         }
     }
     Ok(())

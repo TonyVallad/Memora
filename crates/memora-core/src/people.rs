@@ -1370,6 +1370,17 @@ pub fn match_known_faces_near(
     match_known_faces_scoped(conn, Some(&scope), report)
 }
 
+/// Same as [`match_known_faces`], but only the unnamed faces of the single picture `picture_id`.
+pub fn match_known_faces_on_picture(
+    conn: &Connection,
+    picture_id: Uuid,
+    report: impl FnMut(u32, u32),
+) -> Result<u32> {
+    let scope = std::collections::HashSet::from([picture_id]);
+    tracing::debug!(%picture_id, "matching unnamed faces on one picture");
+    match_known_faces_scoped(conn, Some(&scope), report)
+}
+
 fn match_known_faces_scoped(
     conn: &Connection,
     picture_ids: Option<&std::collections::HashSet<Uuid>>,
@@ -2883,6 +2894,64 @@ mod tests {
             )
             .unwrap();
         assert_eq!(other, "unknown");
+    }
+
+    #[test]
+    fn a_picture_scoped_match_leaves_other_pictures_alone() {
+        let conn = open_in_memory().unwrap();
+        let event = id(1);
+        conn.execute(
+            "INSERT INTO event (id, folder, created_at) VALUES (?1, 'day', 0)",
+            params![event.to_string()],
+        )
+        .unwrap();
+        let open_picture = id(10);
+        let other_picture = id(11);
+        let alice_picture = id(12);
+        for picture in [open_picture, other_picture, alice_picture] {
+            conn.execute(
+                "INSERT INTO picture (id, event_id, imported_at) VALUES (?1, ?2, 0)",
+                params![picture.to_string(), event.to_string()],
+            )
+            .unwrap();
+        }
+        let alice = id(2);
+        insert_person(&conn, alice, "Alice");
+        let known = embedding(1.0, 0.0);
+        let same = embedding(1.0, 0.0);
+        insert_embedded_face(
+            &conn,
+            id(20),
+            alice_picture,
+            Some(alice),
+            "confirmed",
+            &known,
+        );
+        insert_embedded_face(&conn, id(21), open_picture, None, "unknown", &same);
+        insert_embedded_face(&conn, id(22), other_picture, None, "unknown", &same);
+
+        let suggested = match_known_faces_on_picture(&conn, open_picture, |_, _| {}).unwrap();
+
+        assert_eq!(suggested, 1);
+        let open_status: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(21).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(open_status, "suggested");
+        let other_status: String = conn
+            .query_row(
+                "SELECT status FROM face WHERE id = ?1",
+                params![id(22).to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            other_status, "unknown",
+            "a picture-scoped match must not touch other pictures"
+        );
     }
 
     #[test]

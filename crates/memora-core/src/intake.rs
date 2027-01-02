@@ -154,7 +154,36 @@ pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Opt
         "INSERT INTO import_batch (id, created_at, phase, status) VALUES (?1, ?2, 'versions', 'active')",
         params![batch_id.to_string(), now_unix()],
     )?;
+    add_to_batch(&tx, batch_id, imported)?;
+    tx.commit()?;
+    tracing::info!(%batch_id, pictures = imported.len(), "import review recorded");
+    Ok(Some(batch_id))
+}
 
+/// Adds pictures to the open import review and returns to its first step, or starts a
+/// review when none is open.
+pub fn record_in_open_review(
+    conn: &mut Connection,
+    imported: &[ImportedPicture],
+) -> Result<Option<Uuid>> {
+    if imported.is_empty() {
+        return Ok(None);
+    }
+    let Some((batch_id, _)) = newest_batch(conn)? else {
+        return record(conn, imported);
+    };
+    let tx = conn.transaction()?;
+    add_to_batch(&tx, batch_id, imported)?;
+    tx.execute(
+        "UPDATE import_batch SET phase = 'versions' WHERE id = ?1",
+        params![batch_id.to_string()],
+    )?;
+    tx.commit()?;
+    tracing::info!(%batch_id, pictures = imported.len(), "pictures added to the import review");
+    Ok(Some(batch_id))
+}
+
+fn add_to_batch(tx: &Connection, batch_id: Uuid, imported: &[ImportedPicture]) -> Result<()> {
     let mut sources = HashSet::new();
     let mut folders: HashSet<(String, String)> = HashSet::new();
     for picture in imported {
@@ -176,7 +205,7 @@ pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Opt
     }
     for source_id in &sources {
         tx.execute(
-            "INSERT INTO import_source (batch_id, source_id, name) VALUES (?1, ?2, ?3)",
+            "INSERT OR IGNORE INTO import_source (batch_id, source_id, name) VALUES (?1, ?2, ?3)",
             params![batch_id.to_string(), source_id, source_name(source_id)],
         )?;
     }
@@ -190,7 +219,7 @@ pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Opt
             (name, date, "sub")
         };
         tx.execute(
-            "INSERT INTO import_suggestion
+            "INSERT OR IGNORE INTO import_suggestion
                 (id, batch_id, source_id, folder, name, role,
                  date_precision, date_year, date_month, date_day)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -208,14 +237,7 @@ pub fn record(conn: &mut Connection, imported: &[ImportedPicture]) -> Result<Opt
             ],
         )?;
     }
-    tx.commit()?;
-    tracing::info!(
-        %batch_id,
-        pictures = imported.len(),
-        sources = sources.len(),
-        "import review recorded"
-    );
-    Ok(Some(batch_id))
+    Ok(())
 }
 
 /// The newest import that has not been dismissed. `None` when there is nothing to confirm.
@@ -574,7 +596,34 @@ fn batch_summary(
     })
 }
 
-/// Deletes the batch's picture files and albums created by it. People stay.
+/// Pictures of one import still in the library, oldest first and undated ones last.
+pub fn batch_pictures(conn: &Connection, batch_id: Uuid) -> Result<Vec<PictureThumb>> {
+    if !batch_exists(conn, batch_id)? {
+        return Err(CoreError::ImportChoice);
+    }
+    let mut statement = conn.prepare(
+        "SELECT p.id FROM import_item i
+           JOIN picture p ON p.id = i.picture_id
+          WHERE i.batch_id = ?1
+          ORDER BY p.sort_key IS NULL, p.sort_key,
+                   (SELECT v.path FROM version v
+                     WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1), p.id",
+    )?;
+    let ids = statement
+        .query_map(params![batch_id.to_string()], |row| {
+            uuid_text(&row.get::<_, String>(0)?)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut pictures = Vec::with_capacity(ids.len());
+    for id in ids {
+        pictures.extend(catalog::picture_thumb(conn, id)?);
+    }
+    tracing::debug!(%batch_id, pictures = pictures.len(), "import pictures loaded");
+    Ok(pictures)
+}
+
+/// Deletes the batch's picture files, then the albums this leaves with no picture, event or
+/// subalbum. People stay.
 pub fn delete_batch(
     root: &Path,
     thumbnails_dir: &Path,
@@ -598,21 +647,10 @@ pub fn delete_batch(
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let album_ids: Vec<Uuid> = {
-        let mut stmt =
-            conn.prepare("SELECT album_id FROM import_batch_album WHERE batch_id = ?1")?;
-        let rows = stmt.query_map(params![batch_id.to_string()], |row| {
-            uuid_text(&row.get::<_, String>(0)?)
-        })?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()?
-    };
+    let album_ids = batch_album_ids(conn, batch_id)?;
 
     let removed = organize::delete_pictures(root, thumbnails_dir, conn, &picture_ids)?;
-    for album_id in album_ids {
-        if organize::album(conn, album_id).is_ok() {
-            organize::delete_album(root, thumbnails_dir, conn, album_id, false)?;
-        }
-    }
+    let albums = organize::delete_emptied_albums(conn, &album_ids)?;
     conn.execute(
         "DELETE FROM import_batch WHERE id = ?1",
         params![batch_id.to_string()],
@@ -627,8 +665,25 @@ pub fn delete_batch(
             }
         }
     }
-    tracing::info!(%batch_id, pictures = removed, "import batch deleted");
+    tracing::info!(%batch_id, pictures = removed, albums, "import batch deleted");
     Ok(removed)
+}
+
+/// Albums holding pictures of the batch, and albums the batch created.
+fn batch_album_ids(conn: &Connection, batch_id: Uuid) -> Result<Vec<Uuid>> {
+    let mut statement = conn.prepare(
+        "SELECT p.album_id FROM import_item i JOIN picture p ON p.id = i.picture_id
+          WHERE i.batch_id = ?1 AND p.album_id IS NOT NULL
+         UNION
+         SELECT ap.album_id FROM import_item i JOIN album_picture ap ON ap.picture_id = i.picture_id
+          WHERE i.batch_id = ?1
+         UNION
+         SELECT album_id FROM import_batch_album WHERE batch_id = ?1",
+    )?;
+    let rows = statement.query_map(params![batch_id.to_string()], |row| {
+        uuid_text(&row.get::<_, String>(0)?)
+    })?;
+    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
 /// Faces on the pictures of one import: suggestions to confirm, leftover unknown faces

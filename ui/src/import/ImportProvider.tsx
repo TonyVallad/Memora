@@ -18,6 +18,7 @@ import {
   RESCAN_FINISHED_EVENT,
   RESCAN_PROGRESS_EVENT,
   type CommandError,
+  type ImportDuplicate,
   type ImportFinished,
   type ImportProgress,
   type ImportSummary,
@@ -49,6 +50,9 @@ interface ImportState {
   progress: ImportProgress | null;
   /** Result of the last finished import, until dismissed. */
   summary: ImportSummary | null;
+  /** Files left out as already in the library, until imported anyway or dismissed. */
+  duplicates: ImportDuplicate[];
+  importAnyway: (files: ImportDuplicate[]) => Promise<void>;
   error: CommandError | null;
   /** Increments whenever library content may have changed, so views can reload. */
   libraryVersion: number;
@@ -75,10 +79,12 @@ interface FaceScanState {
   startCollectionRescan: (albumId: string | null, eventId: string | null) => Promise<void>;
   /** Starts a scan when pictures have not been looked at yet. */
   startIfPending: () => Promise<void>;
-  /** Matches faces already found to people who have been tagged. */
+  /** Matches faces already found to people who have been tagged, across the whole library. */
   startMatch: () => Promise<void>;
-  /** Runs that match after a tag, and once more if another tag lands while it is running. */
-  matchAfterTag: (pictureId: string) => Promise<void>;
+  /** Matches unnamed faces near a picture: its album, or its import batch. */
+  matchNearby: (pictureId: string) => Promise<void>;
+  /** Matches only the unnamed faces of one picture, as the viewer does when it opens one. */
+  matchPicture: (pictureId: string) => Promise<void>;
   cancel: () => Promise<void>;
 }
 
@@ -108,6 +114,7 @@ function useTauriEvent<T>(event: string, handler: (payload: T) => void) {
 export function ImportProvider({ children }: { children: ReactNode }) {
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [duplicates, setDuplicates] = useState<ImportDuplicate[]>([]);
   const [error, setError] = useState<CommandError | null>(null);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [reviewPending, setReviewPending] = useState(false);
@@ -140,8 +147,17 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     (result: ImportFinished) => {
       setProgress(null);
       refresh();
-      if ("Ok" in result) setSummary(result.Ok);
-      else setError(result.Err);
+      if ("Err" in result) {
+        setError(result.Err);
+        return;
+      }
+      const finished = result.Ok;
+      setSummary(finished);
+      const done = new Set(finished.importedAnyway);
+      setDuplicates((current) => [
+        ...current.filter((file) => !done.has(file.path)),
+        ...finished.duplicates,
+      ]);
     },
     [refresh],
   );
@@ -151,15 +167,13 @@ export function ImportProvider({ children }: { children: ReactNode }) {
 
   const [lastSources, setLastSources] = useState<string[]>([]);
 
-  const start = useCallback(async (sources: string[]) => {
-    if (sources.length === 0) return;
-    setLastSources(sources);
+  const begin = useCallback(async (launch: () => Promise<void>) => {
     setSummary(null);
     setError(null);
     // Set before invoking: a tiny import can finish before `startImport` resolves.
     setProgress((p) => p ?? emptyProgress());
     try {
-      await api.startImport(sources);
+      await launch();
     } catch (e) {
       const commandError = asCommandError(e);
       setError(commandError);
@@ -167,12 +181,33 @@ export function ImportProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const start = useCallback(
+    async (sources: string[]) => {
+      if (sources.length === 0) return;
+      setLastSources(sources);
+      setDuplicates([]);
+      await begin(() => api.startImport(sources));
+    },
+    [begin],
+  );
+
+  const importAnyway = useCallback(
+    async (files: ImportDuplicate[]) => {
+      if (files.length === 0) return;
+      await begin(() =>
+        api.startImportAnyway(files.map(({ path, sourceRoot }) => ({ path, sourceRoot }))),
+      );
+    },
+    [begin],
+  );
+
   const cancel = useCallback(async () => {
     await api.cancelImport();
   }, []);
 
   const dismiss = useCallback(() => {
     setSummary(null);
+    setDuplicates([]);
     setError(null);
   }, []);
 
@@ -181,6 +216,8 @@ export function ImportProvider({ children }: { children: ReactNode }) {
       value={{
         progress,
         summary,
+        duplicates,
+        importAnyway,
         error,
         libraryVersion,
         reviewPending,
@@ -282,13 +319,13 @@ function useFaceScan(onFinished: () => void): FaceScanState {
     setProgress(next);
   }, []);
   const beginMatch = useCallback(
-    async (pictureId?: string | null): Promise<"started" | "busy" | "failed"> => {
+    async (launch: () => Promise<void>): Promise<"started" | "busy" | "failed"> => {
       libraryScan.current = false;
       jobKind.current = "match";
       setError(null);
       setProgress((current) => current ?? { kind: "match", total: 0, processed: 0 });
       try {
-        await api.startFaceMatch(pictureId);
+        await launch();
         return "started";
       } catch (e) {
         const commandError = asCommandError(e);
@@ -364,12 +401,19 @@ function useFaceScan(onFinished: () => void): FaceScanState {
   }, [start]);
 
   const startMatch = useCallback(async () => {
-    await beginMatch(null);
+    await beginMatch(() => api.startFaceMatch(null));
   }, [beginMatch]);
 
-  const matchAfterTag = useCallback(
+  const matchNearby = useCallback(
     async (pictureId: string) => {
-      await beginMatch(pictureId);
+      await beginMatch(() => api.startFaceMatch(pictureId));
+    },
+    [beginMatch],
+  );
+
+  const matchPicture = useCallback(
+    async (pictureId: string) => {
+      await beginMatch(() => api.startPictureFaceMatch(pictureId));
     },
     [beginMatch],
   );
@@ -386,7 +430,8 @@ function useFaceScan(onFinished: () => void): FaceScanState {
       startCollectionRescan,
       startIfPending,
       startMatch,
-      matchAfterTag,
+      matchNearby,
+      matchPicture,
       cancel,
     }),
     [
@@ -396,7 +441,8 @@ function useFaceScan(onFinished: () => void): FaceScanState {
       startCollectionRescan,
       startIfPending,
       startMatch,
-      matchAfterTag,
+      matchNearby,
+      matchPicture,
       cancel,
     ],
   );

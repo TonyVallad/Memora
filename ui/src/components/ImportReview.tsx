@@ -186,7 +186,7 @@ function SuggestStep({
   const scanning = faces.progress?.kind === "scan";
   const matching = faces.progress?.kind === "match";
   const startIfPending = faces.startIfPending;
-  const matchAfterTag = faces.matchAfterTag;
+  const matchNearby = faces.matchNearby;
   const started = useRef(false);
   const [scanChecked, setScanChecked] = useState(false);
   const [facesLoaded, setFacesLoaded] = useState(false);
@@ -209,7 +209,7 @@ function SuggestStep({
     const pictureId = review.pictures[0]?.id;
     if (!pictureId || scanning || matching) return;
     untaggedNamed.current = 0;
-    void matchAfterTag(pictureId);
+    void matchNearby(pictureId);
   };
 
   const jobRunning = faces.progress !== null;
@@ -261,7 +261,7 @@ function SuggestStep({
     const pictureId = review.pictures[0]?.id;
     if (!pictureId) return;
     untaggedNamed.current = 0;
-    void matchAfterTag(pictureId);
+    void matchNearby(pictureId);
   }, [
     ready,
     facesLoaded,
@@ -271,7 +271,7 @@ function SuggestStep({
     namedTick,
     matchEvery,
     review.pictures,
-    matchAfterTag,
+    matchNearby,
   ]);
 
   const toggle = (id: string) => {
@@ -401,7 +401,6 @@ function SuggestStep({
                         onToggleSelected={() => toggle(face.id)}
                         onOpen={onOpen}
                         onChanged={changed}
-                        rematch={false}
                         onPickerOpen={onPicker}
                       />
                     ))}
@@ -782,7 +781,6 @@ function UntaggedGroup({
             onOpen={onOpen}
             onChanged={onChanged}
             onNamed={() => onNamed(1)}
-            rematch={false}
             onPickerOpen={onPickerOpen}
           />
         ))}

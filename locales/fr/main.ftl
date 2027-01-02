@@ -22,6 +22,7 @@ nav-albums = Albums
 nav-map = Carte
 nav-people = Personnes
 nav-tree = Arbre généalogique
+nav-statistics = Statistiques
 nav-import = Importer
 nav-import-continue = Continuer l'import
 nav-settings = Paramètres
@@ -213,15 +214,16 @@ import-history-loose = { $count ->
 }
 import-history-albums = Albums : { $names }
 import-history-active = Encore ouvert pour révision
+import-history-show = Afficher les photos
+import-history-hide = Masquer les photos
+import-history-no-pictures = Il ne reste aucune photo de cet import dans la photothèque.
+import-history-open-picture = Ouvrir la photo
 import-history-delete = Supprimer cet import
 import-history-delete-title = Supprimer cet import ?
-import-history-delete-body = Cela retire { $pictures ->
+import-history-delete-body = Cela supprime { $pictures ->
     [one] 1 photo
    *[other] { $pictures } photos
-} et { $albums ->
-    [one] 1 album
-   *[other] { $albums } albums
-} créés par cet import. Les personnes restent dans la bibliothèque.
+} de la photothèque. Les albums qui n'ont plus ni photos ni sous-albums sont aussi supprimés, même s'ils existaient avant cet import. Les personnes restent dans la bibliothèque.
 import-history-delete-confirm = Supprimer l'import
 import-intro = Memora copie les photos dans le dossier de votre photothèque et les classe par date et par album. Vos fichiers d'origine ne sont pas modifiés.
 import-folder = Importer des dossiers…
@@ -244,6 +246,13 @@ import-stat-duplicates = { $count ->
     [one] { $count } photo déjà dans la photothèque
    *[other] { $count } photos déjà dans la photothèque
 }
+import-duplicates-show = Les afficher
+import-duplicates-title = Déjà dans la photothèque
+import-duplicates-hint = Ces fichiers ont été laissés de côté car la photothèque contient déjà la même image. Choisissez ceux à importer comme copie séparée.
+import-duplicates-all = Tout sélectionner
+import-duplicates-album = Album : { $album }
+import-duplicates-file = Fichier dans la photothèque : { $path }
+import-duplicates-import = Importer quand même ({ $count })
 import-stat-skipped = { $count ->
     [one] { $count } fichier ignoré (ni photo ni vidéo)
    *[other] { $count } fichiers ignorés (ni photos ni vidéos)
@@ -331,6 +340,18 @@ import-album-parent = Album parent
 import-album-no-parent = Aucun parent
 import-album-move = Déplacer
 import-album-location-set = Un lieu est défini pour cet album.
+import-album-add-here = Ajouter à { $name }
+import-album-choose = Ouvrez un album pour le choisir
+import-destination = Destination
+import-destination-change = Choisir où placer cet album
+import-destination-root = Nouvel album à la racine de la photothèque
+import-destination-inside = Nouvel album dans { $name }
+import-destination-merged = Tout est ajouté à { $name }
+import-destination-create-root = Créer « { $album } » à la racine de la photothèque
+import-destination-create = Créer « { $album } » dans { $name }
+import-destination-add = Tout ajouter à { $name }
+import-destination-hint = Ouvrez un album pour y placer l'import.
+import-destination-joined = Ces photos sont ajoutées au sous-album qui porte déjà ce nom. Changez le nom pour garder un album séparé.
 import-dates = Dates
 import-dates-match = Les dates des photos correspondent à la période du dossier.
 import-dates-differ = Les dates des photos ne correspondent pas à la période du dossier.
@@ -594,7 +615,6 @@ near-show-all = Tout afficher ({ $count })
 near-show-fewer = Afficher moins
 error-cannot-remove-original = La version originale reste dans la photothèque.
 error-picture-has-several-versions = Cette photo a déjà plusieurs versions, elle ne peut donc pas être liée comme une seule version d'une autre photo.
-error-image-already-in-library = Cette photo est déjà dans la photothèque.
 error-invalid-version-kind = Choisissez un type de version autre qu'original.
 error-unsupported-picture = Ce fichier n'est pas une photo prise en charge.
 error-face-scan-running = Memora cherche encore des visages.
@@ -875,6 +895,14 @@ album-date-mode = Dates de l'album
 album-dates-from-album = Ces dates ont été fixées sur l'album.
 album-not-on-timeline = Pas sur la frise
 album-not-on-timeline-tip = Cet album n'apparaît pas sur les frises. Ses photos y restent visibles.
+album-place = Emplacement
+album-place-root = Racine de la photothèque
+album-place-move = Déplacer cet album
+album-place-here = Déplacer vers { $name }
+album-place-current = L'album est déjà ici.
+album-place-empty = Aucun album dans celui-ci.
+album-place-root-hint = « Pas sur la frise » sera activé.
+album-place-album-hint = L'album prendra le réglage de frise de cet album.
 album-date-start = Début
 album-date-end = Fin
 album-empty = Aucun album pour le moment.
@@ -1272,3 +1300,96 @@ error-relationship-invalid = Ces personnes ne peuvent pas être liées ainsi.
 error-reorganize-blocked = Les dossiers de la bibliothèque ne peuvent pas être mis à jour pour le moment ({ $message }).
 error-video-library-missing = Choisissez un dossier de vidéothèque avant d'importer des vidéos.
 error-video-library-overlap = Le dossier de la vidéothèque ne peut pas être dans la photothèque, ni l'inverse.
+
+## Statistics
+
+statistics-tab-overview = Aperçu
+statistics-tab-dates = Dates
+statistics-tab-people = Personnes
+statistics-tab-places = Lieux et albums
+statistics-pictures = Photos
+statistics-videos = Vidéos
+statistics-albums = Albums
+statistics-events = Événements
+statistics-people = Personnes
+statistics-faces = Visages trouvés
+statistics-faces-tagged = Visages identifiés
+statistics-faces-suggested = Visages suggérés
+statistics-faces-untagged = Visages non identifiés
+statistics-located = Avec un lieu
+statistics-not-located = Sans lieu
+statistics-undated = Sans date
+statistics-storage = Espace utilisé
+statistics-column = { $label } : { $count }
+statistics-by-year = Photos et vidéos par année
+statistics-by-year-hint = Choisissez une année pour voir ses mois.
+statistics-by-month = Mois de { $year }
+statistics-no-month = { $count ->
+    [one] 1 autre a une année mais pas de mois.
+   *[other] { $count } autres ont une année mais pas de mois.
+}
+statistics-by-decade = Datées seulement de la décennie
+statistics-decade = Années { $decade }
+statistics-undated-count = { $count ->
+    [one] 1 photo ou vidéo n'a pas de date.
+   *[other] { $count } photos et vidéos n'ont pas de date.
+}
+statistics-no-dates = Rien n'a encore de date dans la photothèque.
+statistics-face-status = Identification des visages
+statistics-top-people = Personnes les plus identifiées
+statistics-no-faces = Aucun visage trouvé pour le moment.
+statistics-no-people = Personne n'a encore été identifié.
+statistics-location-coverage = Lieu
+statistics-countries = Pays
+statistics-cities = Villes
+statistics-largest-albums = Plus grands albums
+statistics-no-places = Aucun lieu pour le moment.
+statistics-no-albums = Aucun album avec des photos pour le moment.
+statistics-tagged = Identifiés
+statistics-suggested = Suggérés
+statistics-untagged = Non identifiés
+statistics-ring-faces = visages
+statistics-ring-items = photos
+statistics-no-pictures = Aucune photo pour le moment.
+statistics-people-per-picture = Personnes par photo
+statistics-people-nobody = Personne d'identifié
+statistics-people-one = 1 personne
+statistics-people-two = 2 personnes
+statistics-people-more = 3 ou plus
+statistics-cameras = { $count ->
+    [one] 1 appareil photo
+   *[other] { $count } appareils photo
+}
+statistics-no-cameras = Aucun appareil photo enregistré pour le moment.
+statistics-other = Autres
+statistics-date-precision = Précision des dates
+statistics-precision-day = Jour exact
+statistics-precision-month = Mois seulement
+statistics-precision-year = Année seulement
+statistics-precision-decade = Décennie seulement
+statistics-per-decade = Photos par décennie
+statistics-weekdays = Jour de la semaine
+statistics-hours = Heure de la journée
+statistics-completeness = État de la photothèque
+statistics-complete-date = Ont une date
+statistics-complete-album = Sont dans un album
+statistics-complete-location = Ont un lieu
+statistics-complete-description = Ont une description
+statistics-complete-person = Ont une personne identifiée, si des visages ont été trouvés
+statistics-of = { $part } sur { $whole }
+statistics-highlights = À retenir
+statistics-items = { $count ->
+    [one] 1 photo
+   *[other] { $count } photos
+}
+statistics-pair = { $first } et { $second }
+statistics-highlight-oldest = Photo la plus ancienne
+statistics-highlight-newest = Photo la plus récente
+statistics-highlight-person = Le plus photographié
+statistics-highlight-pair = Le plus souvent ensemble
+statistics-highlight-day = Jour le plus chargé
+statistics-highlight-year = Année la plus chargée
+statistics-highlight-album = Plus grand album
+statistics-highlight-average = Photos par album en moyenne
+statistics-highlight-colorized = Versions colorisées
+statistics-highlight-versos = Versos

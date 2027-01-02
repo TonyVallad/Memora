@@ -107,6 +107,7 @@ pub struct VersionFile<'a> {
 }
 
 /// Copies `source` into the picture's folder, named after the original with the version suffix.
+/// A file whose image is already in the library is allowed: it becomes another version.
 pub fn add_version(
     root: &Path,
     thumbnails_dir: &Path,
@@ -128,9 +129,6 @@ pub fn add_version(
     ensure_outside_library(root, source)?;
     let details = catalog::picture_details(conn, picture_id)?;
     let prepared = prepare(source)?;
-    if catalog::image_hash_exists(conn, &prepared.image_hash)? {
-        return Err(CoreError::ImageAlreadyInLibrary);
-    }
 
     let anchor = anchor_version(&details.versions).clone();
     let folder = parent_folder(&anchor.path);
@@ -1151,6 +1149,33 @@ mod tests {
         let original_bytes =
             std::fs::read(layout::library_path(&f.library, &original.path)).unwrap();
         assert_eq!(metadata::read(&original_bytes).picture_id, Some(picture));
+    }
+
+    #[test]
+    fn a_duplicate_file_can_be_added_as_a_version() {
+        let mut f = Fixture::new();
+        f.write("scan.png", 0);
+        f.import_all();
+        let picture = catalog::gallery(&f.conn).unwrap()[0].pictures[0].id;
+        let duplicate = f.write("copy.png", 0);
+
+        let added = add_version(
+            &f.library,
+            &f.thumbnails,
+            &mut f.conn,
+            picture,
+            VersionFile {
+                source: &duplicate,
+                kind: VersionKind::Other,
+                tool: None,
+                notes: None,
+                make_primary: false,
+            },
+        )
+        .unwrap();
+
+        assert!(layout::library_path(&f.library, &added.path).is_file());
+        assert_eq!(catalog::versions(&f.conn, picture).unwrap().len(), 2);
     }
 
     #[test]

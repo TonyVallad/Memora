@@ -129,6 +129,7 @@ export function Viewer({
   const [hour24, setHour24] = useState(true);
   const [, setShowVerso] = useState(true);
   const profileIdRef = useRef<string | null>(null);
+  const autoMatched = useRef<string | null>(null);
   const showHudRef = useRef(true);
   const showVersoRef = useRef(true);
   const [compareLeft, setCompareLeft] = useState<string | null>(null);
@@ -255,19 +256,26 @@ export function Viewer({
     };
   }, [picture, libraryVersion]);
 
+  const { matchPicture } = faceJobs;
   useEffect(() => {
     if (!pictureId || holding || tagFace) return;
     let cancelled = false;
     api
       .pictureFaces(pictureId)
       .then((loaded) => {
-        if (!cancelled) setFaces(loaded);
+        if (cancelled) return;
+        setFaces(loaded);
+        // Opening a picture matches its unnamed faces once; tagging does not restart a run.
+        if (autoMatched.current !== pictureId) {
+          autoMatched.current = pictureId;
+          if (loaded.some((face) => face.status === "unknown")) void matchPicture(pictureId);
+        }
       })
       .catch((error: unknown) => console.error("[faces]", error));
     return () => {
       cancelled = true;
     };
-  }, [pictureId, libraryVersion, holding, tagFace]);
+  }, [pictureId, libraryVersion, holding, tagFace, matchPicture]);
 
   useEffect(() => {
     if (!details || details.versions.length < 2) return;
@@ -871,7 +879,6 @@ export function Viewer({
               await api.confirmFace(tagFace, id);
               setTagFace(null);
               refresh();
-              void faceJobs.matchAfterTag(picture.id);
             })
           }
         />
@@ -1844,7 +1851,6 @@ function FaceBar({
   onRelate: (id: string) => void;
 }) {
   const t = useT();
-  const { faces: faceJobs } = useImport();
   const { run, busy } = useAction();
   const { people, thumbnailsDir } = usePeople();
   const faceId = face?.id ?? "";
@@ -1852,14 +1858,11 @@ function FaceBar({
   if (namedFor !== faceId) setNamedFor(faceId);
   if (error) return <ErrorText error={error} />;
   if (!face) return null;
-  const act =
-    (work: () => Promise<unknown>, matched = false) =>
-    () =>
-      void run(async () => {
-        await work();
-        onChanged();
-        if (matched) void faceJobs.matchAfterTag(face.pictureId);
-      });
+  const act = (work: () => Promise<unknown>) => () =>
+    void run(async () => {
+      await work();
+      onChanged();
+    });
   return (
     <div className="viewer-toolbar">
       <span className={face.status === "suggested" ? "suggested-name" : undefined}>
@@ -1872,7 +1875,7 @@ function FaceBar({
             key={candidate.personId}
             className="suggest-chip"
             disabled={busy}
-            onClick={act(() => api.confirmFace(face.id, candidate.personId), true)}
+            onClick={act(() => api.confirmFace(face.id, candidate.personId))}
           >
             <SuggestionFace
               people={people}

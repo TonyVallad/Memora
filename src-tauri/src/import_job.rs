@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use memora_core::import::{self, ImportPhase, ImportProgress, LibraryPaths};
+use memora_core::import::{self, ImportPhase, ImportProgress, LibraryPaths, SourceFile};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::error::{CommandError, CommandResult};
@@ -44,6 +44,12 @@ impl ImportJobs {
     }
 }
 
+enum Work {
+    Sources(Vec<PathBuf>),
+    /// Files the library already has, chosen to be imported anyway.
+    Known(Vec<SourceFile>),
+}
+
 #[tauri::command]
 pub fn start_import(
     app: AppHandle,
@@ -52,15 +58,36 @@ pub fn start_import(
     rescans: State<'_, RescanJobs>,
     sources: Vec<String>,
 ) -> CommandResult<()> {
-    ensure_idle(&jobs, &rescans)?;
+    let sources = sources.into_iter().map(PathBuf::from).collect();
+    start(app, &state, &jobs, &rescans, Work::Sources(sources))
+}
+
+#[tauri::command]
+pub fn start_import_anyway(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    jobs: State<'_, ImportJobs>,
+    rescans: State<'_, RescanJobs>,
+    files: Vec<SourceFile>,
+) -> CommandResult<()> {
+    start(app, &state, &jobs, &rescans, Work::Known(files))
+}
+
+fn start(
+    app: AppHandle,
+    state: &AppState,
+    jobs: &ImportJobs,
+    rescans: &RescanJobs,
+    work: Work,
+) -> CommandResult<()> {
+    ensure_idle(jobs, rescans)?;
     let LibraryAccess {
         root,
         thumbnails_dir,
         mut conn,
     } = state.lock().library_access()?;
-    let sources: Vec<PathBuf> = sources.into_iter().map(PathBuf::from).collect();
     let cancel = Arc::new(AtomicBool::new(false));
-    let progress = Arc::new(Mutex::new(initial_progress()));
+    let progress = Arc::new(Mutex::new(ImportProgress::scanning()));
     *jobs.lock() = Some(Job {
         cancel: cancel.clone(),
         progress: progress.clone(),
@@ -89,8 +116,15 @@ pub fn start_import(
                 }
             };
 
-            let result = import::run_import(&paths, &mut conn, &sources, &cancel, &mut report)
-                .map_err(CommandError::from);
+            let result = match &work {
+                Work::Sources(sources) => {
+                    import::run_import(&paths, &mut conn, sources, &cancel, &mut report)
+                }
+                Work::Known(files) => {
+                    import::import_anyway(&paths, &mut conn, files, &cancel, &mut report)
+                }
+            }
+            .map_err(CommandError::from);
             if let Err(error) = &result {
                 if let Ok(mut shared) = progress.lock() {
                     shared.phase = ImportPhase::Done;
@@ -122,16 +156,4 @@ pub fn get_import_progress(jobs: State<'_, ImportJobs>) -> Option<ImportProgress
     let guard = jobs.lock();
     let job = guard.as_ref()?;
     job.progress.lock().ok().map(|p| p.clone())
-}
-
-fn initial_progress() -> ImportProgress {
-    ImportProgress {
-        phase: ImportPhase::Scanning,
-        total: 0,
-        processed: 0,
-        imported: 0,
-        duplicates: 0,
-        failed: 0,
-        skipped: 0,
-    }
 }

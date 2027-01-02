@@ -299,12 +299,15 @@ function PickerGroup({
   );
 }
 
-function PickerShell({
+/** Frame shared by the person and album pickers. Back closes it unless `onBack` is given. */
+export function PickerShell({
   title,
+  onBack,
   onClose,
   children,
 }: {
   title: string;
+  onBack?: () => void;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -317,7 +320,7 @@ function PickerShell({
       onClick={(event) => event.stopPropagation()}
     >
       <div className="picker-bar">
-        <BackButton onClick={onClose} />
+        <BackButton onClick={onBack ?? onClose} />
         <button
           type="button"
           className="picker-close"

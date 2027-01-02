@@ -3,6 +3,7 @@
 //! The face box from the file is kept only as a place to look. The face that is stored
 //! is the one Memora detects, when that face sits inside the imported box.
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -45,8 +46,15 @@ pub struct NameChoice {
 }
 
 /// Reads face names from the pictures of one import. Nothing is created yet.
-pub fn remember_file_people(root: &Path, conn: &Connection, batch_id: Uuid) -> Result<()> {
-    let versions = batch_versions(conn, batch_id)?;
+/// Only `pictures` are read, so a batch that grows does not store the same names twice.
+pub fn remember_file_people(
+    root: &Path,
+    conn: &Connection,
+    batch_id: Uuid,
+    pictures: &HashSet<Uuid>,
+) -> Result<()> {
+    let mut versions = batch_versions(conn, batch_id)?;
+    versions.retain(|version| pictures.contains(&version.picture_id));
     let mut stored = 0u32;
     for version in &versions {
         if crate::video::relative_path(&version.path).is_some() {

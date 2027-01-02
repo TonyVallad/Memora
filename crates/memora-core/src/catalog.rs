@@ -63,6 +63,12 @@ pub struct PictureThumb {
     pub file_name: Option<String>,
 }
 
+/// Joins the picture's event as `named` when somebody named it. Only a named event lends its
+/// date to a picture without one: unnamed events are folder buckets that keep the date first
+/// guessed at import, even after the picture date is removed.
+pub(crate) const NAMED_EVENT_JOIN: &str =
+    "LEFT JOIN event named ON named.id = p.event_id AND named.label <> ''";
+
 /// Loads a picture thumb with primary/original version ids for gallery display.
 pub fn picture_thumb(conn: &Connection, id: Uuid) -> Result<Option<PictureThumb>> {
     conn.query_row(
@@ -167,6 +173,60 @@ pub fn image_hash_exists(conn: &Connection, image_hash: &str) -> Result<bool> {
         )
         .optional()?;
     Ok(found.is_some())
+}
+
+/// Where the library already keeps an image.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryCopy {
+    pub picture: PictureThumb,
+    /// Path inside the picture or video library.
+    pub path: String,
+    /// Home album names from the root album down. Empty when the picture has no album.
+    pub albums: Vec<String>,
+}
+
+/// The oldest library file with this image hash.
+pub fn library_copy(conn: &Connection, image_hash: &str) -> Result<Option<LibraryCopy>> {
+    let found: Option<(String, String)> = conn
+        .query_row(
+            "SELECT picture_id, path FROM version
+              WHERE image_hash = ?1 ORDER BY created_at, id LIMIT 1",
+            params![image_hash],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((picture_id, path)) = found else {
+        return Ok(None);
+    };
+    let picture_id = parse_uuid(&picture_id)?;
+    let picture = picture_thumb(conn, picture_id)?.ok_or(CoreError::PictureNotFound(picture_id))?;
+    Ok(Some(LibraryCopy {
+        picture,
+        path: crate::video::relative_path(&path)
+            .unwrap_or(&path)
+            .to_owned(),
+        albums: home_album_names(conn, picture_id)?,
+    }))
+}
+
+fn home_album_names(conn: &Connection, picture_id: Uuid) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "WITH RECURSIVE chain(id, name, parent_id, depth) AS (
+             SELECT a.id, a.name, a.parent_id, 0
+               FROM picture p JOIN album a ON a.id = p.album_id
+              WHERE p.id = ?1
+             UNION ALL
+             SELECT a.id, a.name, a.parent_id, chain.depth + 1
+               FROM album a JOIN chain ON a.id = chain.parent_id
+              WHERE chain.depth < 64
+         )
+         SELECT name FROM chain ORDER BY depth DESC",
+    )?;
+    let names = statement
+        .query_map(params![picture_id.to_string()], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(names)
 }
 
 pub fn image_hashes(conn: &Connection) -> Result<HashSet<String>> {

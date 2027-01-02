@@ -16,6 +16,7 @@ import {
   type UserProfile,
 } from "../api";
 import { albumSectionTitle, buildAlbumSections } from "../albumGroups";
+import { albumTrail, albumTreeIds } from "../albumTree";
 import { formatAlbumDateRange, fromDateDraft, toDateDraft } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { useImport } from "../import/ImportProvider";
@@ -26,6 +27,8 @@ import { DeleteCollectionDialog } from "./ConfirmDialog";
 import { DateInput } from "./DateInput";
 import { ErrorText } from "./ErrorText";
 import { AlbumCover } from "./AlbumCover";
+import { AlbumPicker } from "./AlbumPicker";
+import { MoveToAlbumIcon } from "./MoveToAlbumDialog";
 
 const PRECISIONS: LocationPrecision[] = ["exact", "city", "region", "country"];
 
@@ -263,9 +266,9 @@ function AlbumCard({
           <AlbumCover albumId={album.id} picture={album.cover} thumbnailsDir={dir} />
           <span
             className="preview-photo-count"
-            aria-label={t("picture-count", { count: album.pictureCount })}
+            aria-label={t("picture-count", { count: album.treePictureCount })}
           >
-            {album.pictureCount}
+            {album.treePictureCount}
           </span>
         </span>
         <span>{album.name}</span>
@@ -496,7 +499,10 @@ function AlbumPage({
         onStripHeight={onStripHeight}
         registerVersionDrop={registerVersionDrop}
         onOpenPerson={onOpenPerson}
-        onBack={onBack}
+        onBack={() => {
+          if (album.parentId) onOpenAlbum(album.parentId);
+          else onBack();
+        }}
         events={events.map((event) => ({
           id: event.id,
           title: event.label ?? event.id,
@@ -520,6 +526,8 @@ function AlbumPage({
         settings={(close) => (
           <AlbumSettings
             album={album}
+            albums={albums}
+            thumbnailsDir={dir}
             events={events}
             onChanged={setAlbum}
             onDeleted={() => {
@@ -536,12 +544,16 @@ function AlbumPage({
 
 function AlbumSettings({
   album,
+  albums,
+  thumbnailsDir,
   events,
   onChanged,
   onDeleted,
   onClose,
 }: {
   album: AlbumDetails;
+  albums: AlbumSummary[];
+  thumbnailsDir: string;
   events: GalleryEvent[];
   onChanged: (album: AlbumDetails) => void;
   onDeleted: () => void;
@@ -558,7 +570,18 @@ function AlbumSettings({
   const [startDraft, setStartDraft] = useState(() => toDateDraft(album.start, null));
   const [endDraft, setEndDraft] = useState(() => toDateDraft(album.end, null));
   const [preview, setPreview] = useState<DeletePreview | null>(null);
+  const [choosingPlace, setChoosingPlace] = useState(false);
   const { run, error, busy } = useAction();
+
+  const moveTo = (parentId: string | null) => {
+    setChoosingPlace(false);
+    void run(async () => {
+      const moved = await api.setAlbumParent(album.id, parentId);
+      setOnTimeline(moved.onTimeline);
+      onChanged(moved);
+      refresh();
+    });
+  };
 
   const save = () => {
     const trimmed = name.trim();
@@ -663,6 +686,56 @@ function AlbumSettings({
           {t("settings-save")}
         </button>
       </form>
+      <div className="field">
+        <span>{t("album-place")}</span>
+        <div className="album-place">
+          <span className="grow">
+            {albumTrail(albums, album.parentId)
+              .map((parent) => parent.name)
+              .join(" › ") || t("album-place-root")}
+          </span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("album-place-move")}
+            title={t("album-place-move")}
+            disabled={busy}
+            onClick={() => setChoosingPlace(true)}
+          >
+            <MoveToAlbumIcon />
+          </button>
+        </div>
+      </div>
+      {choosingPlace && (
+        <AlbumPicker
+          title={t("album-place-move")}
+          albums={albums}
+          hiddenIds={albumTreeIds(albums, album.id)}
+          thumbnailsDir={thumbnailsDir}
+          onClose={() => setChoosingPlace(false)}
+          actions={(open) => {
+            const target = open?.id ?? null;
+            const current = target === album.parentId;
+            return (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={current}
+                  onClick={() => moveTo(target)}
+                >
+                  {t("album-place-here", { name: open?.name ?? t("album-place-root") })}
+                </button>
+                <span className="muted">
+                  {current
+                    ? t("album-place-current")
+                    : t(open ? "album-place-album-hint" : "album-place-root-hint")}
+                </span>
+              </>
+            );
+          }}
+        />
+      )}
       <label className="field">
         <span>{t("album-link")}</span>
         <select

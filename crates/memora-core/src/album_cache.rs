@@ -11,6 +11,22 @@ use uuid::Uuid;
 use crate::dates::PartialDate;
 use crate::error::Result;
 
+/// SQL condition on `album`: its chosen cover is a picture of the album or of one of its
+/// subalbums, at any depth. Reads the links themselves, not the cache.
+pub(crate) const COVER_BELONGS: &str = "EXISTS (
+    WITH RECURSIVE tree(id) AS (
+        SELECT album.id
+        UNION
+        SELECT child.id FROM album AS child JOIN tree ON child.parent_id = tree.id
+    )
+    SELECT 1 FROM tree, picture p
+     WHERE p.id = album.cover_picture_id
+       AND (EXISTS (SELECT 1 FROM album_picture ap
+                     WHERE ap.album_id = tree.id AND ap.picture_id = p.id)
+         OR EXISTS (SELECT 1 FROM album_event ae
+                     WHERE ae.album_id = tree.id AND ae.event_id = p.event_id))
+)";
+
 /// Rebuilds the album cache from pictures, album links, and confirmed faces.
 pub fn refresh(conn: &Connection) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
@@ -38,12 +54,10 @@ pub fn refresh(conn: &Connection) -> Result<()> {
         [],
     )?;
     tx.execute(
-        "UPDATE album SET shown_cover_id = cover_picture_id
-          WHERE cover_picture_id IS NOT NULL
-            AND EXISTS (
-              SELECT 1 FROM album_member
-               WHERE album_id = album.id AND picture_id = album.cover_picture_id
-            )",
+        &format!(
+            "UPDATE album SET shown_cover_id = cover_picture_id
+              WHERE cover_picture_id IS NOT NULL AND {COVER_BELONGS}"
+        ),
         [],
     )?;
     tx.execute(
@@ -57,6 +71,8 @@ pub fn refresh(conn: &Connection) -> Result<()> {
          WHERE shown_cover_id IS NULL",
         [],
     )?;
+    borrow_subalbum_covers(&tx)?;
+    count_tree_pictures(&tx)?;
     store_home_dates(&tx)?;
     tx.execute(
         "INSERT INTO album_person_picture (album_id, person_id, picture_id)
@@ -258,6 +274,54 @@ pub fn home_date_bounds(
     .map_err(Into::into)
 }
 
+/// Counts the pictures of each album and its subalbums. A picture that belongs to several
+/// of them counts once.
+fn count_tree_pictures(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE album SET tree_picture_count = (
+            WITH RECURSIVE tree(id) AS (
+                SELECT album.id
+                UNION
+                SELECT child.id FROM album AS child JOIN tree ON child.parent_id = tree.id
+            )
+            SELECT COUNT(DISTINCT member.picture_id)
+              FROM tree
+              JOIN album_member AS member ON member.album_id = tree.id
+         )",
+        [],
+    )?;
+    Ok(())
+}
+
+/// An album without pictures shows the cover of a subalbum: the closest level that has
+/// one, then the latest picture. Only albums with their own pictures or a chosen cover are
+/// borrowed from.
+fn borrow_subalbum_covers(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE album SET shown_cover_id = (
+            WITH RECURSIVE tree(id, depth) AS (
+                SELECT child.id, 1 FROM album AS child WHERE child.parent_id = album.id
+                UNION ALL
+                SELECT child.id, tree.depth + 1
+                  FROM album AS child
+                  JOIN tree ON child.parent_id = tree.id
+                 WHERE tree.depth < 64
+            )
+            SELECT p.id
+              FROM tree
+              JOIN album AS source ON source.id = tree.id
+               AND (source.picture_count > 0
+                 OR source.shown_cover_id = source.cover_picture_id)
+              JOIN picture p ON p.id = source.shown_cover_id
+             ORDER BY tree.depth, p.sort_key IS NULL, p.sort_key DESC, p.id
+             LIMIT 1
+         )
+         WHERE shown_cover_id IS NULL",
+        [],
+    )?;
+    Ok(())
+}
+
 fn store_home_dates(conn: &Connection) -> Result<()> {
     let mut statement = conn.prepare(
         "SELECT album_id, date_precision, date_year, date_month, date_day
@@ -365,6 +429,84 @@ mod tests {
             (PartialDate::day(2018, 6, 1), PartialDate::day(2018, 6, 1))
         );
         assert_eq!(shown_cover(&conn, child.id).unwrap(), Some(newer));
+    }
+
+    #[test]
+    fn listed_albums_count_the_pictures_of_every_subalbum_once() {
+        let root = std::path::Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let own = add_picture(&mut conn, 2018, "own");
+        let shared = add_picture(&mut conn, 2020, "shared");
+        let deep = add_picture(&mut conn, 2021, "deep");
+        let top = create_album(&conn, "Top").unwrap();
+        let middle = create_child_album(&conn, "Middle", Some(top.id)).unwrap();
+        let leaf = create_child_album(&conn, "Leaf", Some(middle.id)).unwrap();
+        set_album_pictures(root, &conn, top.id, &[own]).unwrap();
+        set_album_pictures(root, &conn, middle.id, &[shared]).unwrap();
+        set_album_pictures(root, &conn, leaf.id, &[deep]).unwrap();
+        let event = catalog::picture_details(&conn, shared).unwrap().event_id;
+        crate::organize::set_album_events(&conn, top.id, &[event]).unwrap();
+
+        let listed = crate::organize::list_albums(&conn).unwrap();
+        let counts = |id| {
+            let album = listed.iter().find(|album| album.id == id).unwrap();
+            (album.picture_count, album.tree_picture_count)
+        };
+        assert_eq!(counts(top.id), (2, 3));
+        assert_eq!(counts(middle.id), (1, 2));
+        assert_eq!(counts(leaf.id), (1, 1));
+    }
+
+    #[test]
+    fn an_album_without_pictures_borrows_a_subalbum_cover() {
+        let root = std::path::Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let older = add_picture(&mut conn, 2018, "old");
+        let newer = add_picture(&mut conn, 2021, "new");
+        let own = add_picture(&mut conn, 2010, "own");
+        let top = create_album(&conn, "Top").unwrap();
+        let middle = create_child_album(&conn, "Middle", Some(top.id)).unwrap();
+        let first = create_child_album(&conn, "First", Some(middle.id)).unwrap();
+        let second = create_child_album(&conn, "Second", Some(middle.id)).unwrap();
+        assert_eq!(shown_cover(&conn, top.id).unwrap(), None);
+
+        set_album_pictures(root, &conn, first.id, &[older]).unwrap();
+        set_album_pictures(root, &conn, second.id, &[newer]).unwrap();
+        assert_eq!(shown_cover(&conn, middle.id).unwrap(), Some(newer));
+        assert_eq!(shown_cover(&conn, top.id).unwrap(), Some(newer));
+        let opened = crate::organize::album(&conn, top.id).unwrap();
+        assert_eq!(opened.cover.map(|cover| cover.id), Some(newer));
+
+        set_album_pictures(root, &conn, top.id, &[own]).unwrap();
+        assert_eq!(shown_cover(&conn, top.id).unwrap(), Some(own));
+    }
+
+    #[test]
+    fn a_subalbum_picture_can_be_chosen_as_the_cover() {
+        let root = std::path::Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let older = add_picture(&mut conn, 2018, "old");
+        let newer = add_picture(&mut conn, 2021, "new");
+        let outside = add_picture(&mut conn, 2022, "outside");
+        let top = create_album(&conn, "Top").unwrap();
+        let middle = create_child_album(&conn, "Middle", Some(top.id)).unwrap();
+        let leaf = create_child_album(&conn, "Leaf", Some(middle.id)).unwrap();
+        set_album_pictures(root, &conn, leaf.id, &[older, newer]).unwrap();
+
+        let chosen = crate::organize::set_album_cover(&conn, middle.id, Some(older)).unwrap();
+        assert_eq!(chosen.cover_picture_id, Some(older));
+        assert_eq!(chosen.cover.map(|cover| cover.id), Some(older));
+        assert_eq!(shown_cover(&conn, top.id).unwrap(), Some(older));
+        assert!(crate::organize::set_album_cover(&conn, top.id, Some(outside)).is_err());
+
+        crate::organize::forget_absent_covers(&conn).unwrap();
+        refresh(&conn).unwrap();
+        assert_eq!(shown_cover(&conn, middle.id).unwrap(), Some(older));
+
+        set_album_pictures(root, &conn, leaf.id, &[newer]).unwrap();
+        let after = crate::organize::album(&conn, middle.id).unwrap();
+        assert_eq!(after.cover_picture_id, None);
+        assert_eq!(after.cover.map(|cover| cover.id), Some(newer));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::catalog::{self, PictureThumb};
+use crate::catalog::{self, NAMED_EVENT_JOIN, PictureThumb};
 use crate::dates::{self, PartialDate};
 use crate::error::Result;
 use crate::geo;
@@ -61,6 +61,7 @@ pub struct SearchHit {
     pub has_thumbnail: bool,
     pub event_id: Uuid,
     pub event_label: Option<String>,
+    /// Date of the event, when the event has a name.
     pub event_date: Option<PartialDate>,
     pub event_end: Option<PartialDate>,
     pub date: Option<PartialDate>,
@@ -234,8 +235,10 @@ pub fn suggest(conn: &Connection, text: &str) -> Result<Vec<Suggestion>> {
 
 pub fn home_board(conn: &Connection) -> Result<HomeBoard> {
     let missing_date: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM picture p JOIN event e ON e.id = p.event_id
-         WHERE p.date_year IS NULL AND e.date_year IS NULL",
+        &format!(
+            "SELECT COUNT(*) FROM picture p {NAMED_EVENT_JOIN}
+             WHERE p.date_year IS NULL AND named.date_year IS NULL"
+        ),
         [],
         |row| row.get(0),
     )?;
@@ -309,8 +312,8 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
     let mut sql = String::from(
         "SELECT p.id, p.has_thumbnail, p.event_id, e.label,
                 p.date_precision, p.date_year, p.date_month, p.date_day,
-                e.date_precision, e.date_year, e.date_month, e.date_day,
-                e.end_precision, e.end_year, e.end_month, e.end_day,
+                named.date_precision, named.date_year, named.date_month, named.date_day,
+                named.end_precision, named.end_year, named.end_month, named.end_day,
                 (SELECT group_concat(DISTINCT f.person_id) FROM face f
                   WHERE f.picture_id = p.id AND f.status = 'confirmed'),
                 (SELECT v.path FROM version v WHERE v.picture_id = p.id AND v.is_primary = 1 LIMIT 1),
@@ -339,8 +342,9 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
                   )
                 ),
                 p.kind
-         FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1",
+         FROM picture p JOIN event e ON e.id = p.event_id",
     );
+    sql.push_str(&format!(" {NAMED_EVENT_JOIN} WHERE 1 = 1"));
     let mut args = Vec::new();
     if query.match_all_people {
         for id in &query.people {
@@ -372,7 +376,7 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
     }
     if let (Some(from), Some(to)) = (query.year_from, query.year_to) {
         let (from, to) = if from > to { (to, from) } else { (from, to) };
-        sql.push_str(" AND COALESCE(p.date_year, e.date_year) BETWEEN ? AND ?");
+        sql.push_str(" AND COALESCE(p.date_year, named.date_year) BETWEEN ? AND ?");
         args.push(Value::Integer(i64::from(from)));
         args.push(Value::Integer(i64::from(to)));
     }
@@ -415,7 +419,7 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
         sql.push_str(" AND (p.latitude IS NULL OR p.longitude IS NULL) AND (e.latitude IS NULL OR e.longitude IS NULL)");
     }
     if query.no_date {
-        sql.push_str(" AND p.date_year IS NULL AND e.date_year IS NULL");
+        sql.push_str(" AND p.date_year IS NULL AND named.date_year IS NULL");
     }
     if query.no_album {
         sql.push_str(" AND p.album_id IS NULL");
@@ -428,7 +432,7 @@ fn statement(conn: &Connection, query: &PictureQuery) -> Result<(String, Vec<Val
         args.push(Value::Integer(i64::from(month)));
         args.push(Value::Integer(i64::from(day)));
     }
-    sql.push_str(" ORDER BY COALESCE(p.sort_key, e.sort_key) IS NULL, COALESCE(p.sort_key, e.sort_key) DESC, p.id");
+    sql.push_str(" ORDER BY COALESCE(p.sort_key, named.sort_key) IS NULL, COALESCE(p.sort_key, named.sort_key) DESC, p.id");
     Ok((sql, args))
 }
 
@@ -640,6 +644,49 @@ mod tests {
     use crate::metadata::PlaceName;
 
     use super::*;
+
+    #[test]
+    fn only_a_named_event_lends_its_date_to_an_undated_picture() {
+        let mut conn = open_in_memory().unwrap();
+        let date = Some(PartialDate::Year { year: 1230 });
+        let unnamed =
+            catalog::find_or_create_event(&conn, &EventKey { date, label: None }, "1230").unwrap();
+        let named = catalog::find_or_create_event(
+            &conn,
+            &EventKey {
+                date: Some(PartialDate::Year { year: 1962 }),
+                label: Some("Holiday".into()),
+            },
+            "1962/1962 Holiday",
+        )
+        .unwrap();
+        let cleared = insert(&mut conn, unnamed, "cleared");
+        let borrowed = insert(&mut conn, named, "borrowed");
+        conn.execute(
+            "UPDATE picture SET date_precision = NULL, date_year = NULL, date_month = NULL,
+                date_day = NULL, sort_key = NULL",
+            [],
+        )
+        .unwrap();
+
+        let hits = search(&conn, &PictureQuery::default()).unwrap();
+        let shown = |id| hits.iter().find(|hit| hit.id == id).unwrap().event_date;
+        assert_eq!(shown(cleared), None);
+        assert_eq!(shown(borrowed), Some(PartialDate::Year { year: 1962 }));
+        let undated = search(
+            &conn,
+            &PictureQuery {
+                no_date: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            undated.iter().map(|hit| hit.id).collect::<Vec<_>>(),
+            [cleared]
+        );
+        assert_eq!(home_board(&conn).unwrap().missing_date, 1);
+    }
 
     #[test]
     fn rose_and_paul_in_the_1960s_in_italy() {

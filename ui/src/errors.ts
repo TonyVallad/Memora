@@ -47,8 +47,6 @@ export function errorMessage(l10n: ReactLocalization, error: CommandError): stri
       return l10n.getString("error-cannot-remove-original");
     case "pictureHasSeveralVersions":
       return l10n.getString("error-picture-has-several-versions");
-    case "imageAlreadyInLibrary":
-      return l10n.getString("error-image-already-in-library");
     case "invalidVersionKind":
       return l10n.getString("error-invalid-version-kind");
     case "unsupportedPicture":

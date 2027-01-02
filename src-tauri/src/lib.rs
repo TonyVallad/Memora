@@ -15,6 +15,7 @@ mod organize;
 mod people;
 mod rescan_job;
 mod state;
+mod stats;
 mod update;
 
 use tauri::Manager;
@@ -95,6 +96,7 @@ pub fn run() {
             commands::plan_reorganize,
             commands::apply_reorganize,
             import_job::start_import,
+            import_job::start_import_anyway,
             import_job::cancel_import,
             import_job::get_import_progress,
             intake::import_review,
@@ -103,6 +105,7 @@ pub fn run() {
             intake::move_import_pictures,
             intake::create_import_album,
             intake::use_existing_import_album,
+            intake::set_import_destination,
             intake::update_import_album,
             intake::import_date_board,
             intake::set_import_album_dates,
@@ -111,6 +114,7 @@ pub fn run() {
             intake::set_import_phase,
             intake::dismiss_import_review,
             intake::list_import_batches,
+            intake::import_batch_pictures,
             intake::delete_import_batch,
             intake::import_faces,
             intake::imported_names,
@@ -151,6 +155,7 @@ pub fn run() {
             face_job::start_face_scan,
             face_job::start_collection_face_rescan,
             face_job::start_face_match,
+            face_job::start_picture_face_match,
             face_job::cancel_face_scan,
             face_job::get_face_scan_progress,
             file_job::get_file_write_progress,
@@ -204,6 +209,7 @@ pub fn run() {
             organize::set_event_end,
             organize::list_albums,
             organize::get_album,
+            organize::picture_albums,
             organize::create_album,
             organize::create_child_album,
             organize::set_album_parent,
@@ -232,6 +238,7 @@ pub fn run() {
             organize::timeline_board,
             organize::suggest_search,
             organize::home_board,
+            stats::library_statistics,
             genealogy::add_relative,
             genealogy::set_partnership,
             genealogy::remove_relationship,

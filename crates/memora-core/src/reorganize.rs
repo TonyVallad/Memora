@@ -50,7 +50,8 @@ pub fn plan_reorganize(root: &Path, conn: &Connection) -> Result<ReorganizePlan>
 
 /// The layout is derived from the album dates, so a folder left behind by an album
 /// range change is repaired by the scan itself when nothing blocks the move. What
-/// remains (conflicts, missing files) stays in the plan for the user to decide.
+/// remains (an album that cannot be placed, missing files) stays in the plan for the
+/// user to decide.
 pub fn repair_stale_folders(root: &Path, conn: &Connection) -> Result<Option<ReorganizePlan>> {
     let plan = plan_reorganize(root, conn)?;
     if plan.moves.is_empty() || !plan.conflicts.is_empty() {
@@ -129,7 +130,7 @@ fn plan_for_pictures(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let mut seen_targets: HashMap<String, Uuid> = HashMap::new();
+    let mut taken: HashSet<String> = rows.iter().map(|row| path_key(&row.3)).collect();
     for (picture_id, album_id, picture_date, path) in rows {
         if let Some(filter) = &filter
             && !filter.contains(&picture_id)
@@ -160,13 +161,12 @@ fn plan_for_pictures(
         if to_path == path {
             continue;
         }
-        if let Some(other) = seen_targets.get(&to_path) {
-            conflicts.push(format!(
-                "two versions would land on {to_path} ({picture_id} and {other})"
-            ));
-            continue;
-        }
-        seen_targets.insert(to_path.clone(), picture_id);
+        let own_key = path_key(&path);
+        let to_path = free_path(&to_path, |candidate| {
+            let key = path_key(candidate);
+            key != own_key && taken.contains(&key)
+        });
+        taken.insert(path_key(&to_path));
         let reason = match album_id {
             Some(_) => "home album folder".to_owned(),
             None => "year folder (no album)".to_owned(),
@@ -183,6 +183,26 @@ fn plan_for_pictures(
     }
 
     Ok(ReorganizePlan { moves, conflicts })
+}
+
+/// Windows treats names that differ only by case as the same file.
+fn path_key(path: &str) -> String {
+    path.to_lowercase()
+}
+
+/// The same stored path, with a counter in the file name when that path is taken.
+fn free_path(path: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let (folder, name) = path
+        .rfind(['/', ':'])
+        .map_or(("", path), |index| path.split_at(index + 1));
+    let name =
+        layout::unique_file_name(name, |candidate| is_taken(&format!("{folder}{candidate}")));
+    format!("{folder}{name}")
+}
+
+/// A leftover sidecar also reserves its name, so it is not replaced or given to another picture.
+fn name_in_use(file: &Path) -> bool {
+    file.exists() || sidecar_path(file).exists()
 }
 
 /// Applies an accepted plan: moves files under the library and updates version paths.
@@ -220,11 +240,11 @@ pub fn apply_reorganize(root: &Path, conn: &Connection, plan: &ReorganizePlan) -
                 source,
             })?;
         }
-        if to.exists() && to != from {
+        if to != from && name_in_use(&to) {
             let parent = to.parent().unwrap_or(media_root);
             let name = to.file_name().and_then(|n| n.to_str()).unwrap_or("picture");
             let unique =
-                layout::unique_file_name(name, |candidate| parent.join(candidate).exists());
+                layout::unique_file_name(name, |candidate| name_in_use(&parent.join(candidate)));
             to = parent.join(&unique);
             let stored = crate::video::relative_path(&item.to_path).unwrap_or(&item.to_path);
             let folder = stored
@@ -619,10 +639,8 @@ mod tests {
         assert!(plan_reorganize(root, &conn).unwrap().moves.is_empty());
     }
 
-    /// Two versions would land on the same path: the scan must not move anything and
-    /// leaves the conflict for the user.
     #[test]
-    fn scan_leaves_a_conflict_for_the_user() {
+    fn pictures_with_the_same_name_are_all_kept_when_moved_together() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let mut conn = open_in_memory().unwrap();
@@ -636,11 +654,55 @@ mod tests {
             params![album.id.to_string(), x.to_string(), y.to_string()],
         )
         .unwrap();
-        fs::create_dir_all(root.join("old")).unwrap();
-        fs::write(root.join("old").join("a.jpg"), b"x").unwrap();
+        for (folder, content) in [("old", b"x"), ("other", b"y")] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("a.jpg"), content).unwrap();
+        }
 
-        assert!(repair_stale_folders(root, &conn).unwrap().is_none());
-        assert!(!plan_reorganize(root, &conn).unwrap().conflicts.is_empty());
-        assert!(root.join("old").join("a.jpg").is_file());
+        assert!(repair_stale_folders(root, &conn).unwrap().is_some());
+
+        let folder = root.join("2020").join("2020-06-01 Trip");
+        let mut contents = vec![
+            fs::read(folder.join("a.jpg")).unwrap(),
+            fs::read(folder.join("a (2).jpg")).unwrap(),
+        ];
+        contents.sort();
+        assert_eq!(contents, vec![b"x".to_vec(), b"y".to_vec()]);
+        assert!(plan_reorganize(root, &conn).unwrap().moves.is_empty());
+    }
+
+    #[test]
+    fn a_picture_joining_an_album_never_replaces_a_file_already_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = open_in_memory().unwrap();
+        let album = crate::organize::create_album(&conn, "Trip").unwrap();
+        crate::organize::set_album_dates(root, &conn, album.id, "from_pictures", None, None)
+            .unwrap();
+        let first = insert_picture(&mut conn, "one/a.jpg", 2020);
+        let second = insert_picture(&mut conn, "two/a.jpg", 2020);
+        for (folder, content) in [("one", b"x"), ("two", b"y")] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join("a.jpg"), content).unwrap();
+        }
+        let folder = root.join("2020").join("2020-06-01 Trip");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("a (2).jpg.xmp"), b"leftover").unwrap();
+
+        crate::organize::add_album_pictures(root, &conn, album.id, &[first]).unwrap();
+        crate::organize::add_album_pictures(root, &conn, album.id, &[second]).unwrap();
+
+        assert_eq!(fs::read(folder.join("a.jpg")).unwrap(), b"x");
+        assert!(!folder.join("a (2).jpg").exists());
+        assert_eq!(fs::read(folder.join("a (2).jpg.xmp")).unwrap(), b"leftover");
+        let stored: String = conn
+            .query_row(
+                "SELECT path FROM version WHERE picture_id = ?1",
+                params![second.to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(stored, "2020/2020-06-01 Trip/a.jpg");
+        assert_eq!(fs::read(root.join(stored)).unwrap(), b"y");
     }
 }

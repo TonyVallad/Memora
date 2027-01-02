@@ -3,6 +3,7 @@
 //! Groups and albums live in the database. Deleting a picture removes its library files
 //! and sidecars, never the folder it was imported from.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -37,11 +38,14 @@ pub struct AlbumSummary {
     pub parent_id: Option<Uuid>,
     pub event_id: Option<Uuid>,
     pub picture_count: u32,
+    /// Pictures of the album and all its subalbums, each counted once.
+    pub tree_picture_count: u32,
     /// Display start (album dates when set, otherwise first home picture). Year grouping uses this.
     pub start: Option<crate::dates::PartialDate>,
     /// Display end (album dates when set, otherwise last home picture).
     pub end: Option<crate::dates::PartialDate>,
-    /// The chosen cover, or the latest picture when none was chosen.
+    /// The chosen cover, or the latest picture when none was chosen. An album without
+    /// pictures shows the cover of a subalbum.
     pub cover: Option<catalog::PictureThumb>,
     /// When false, the album is grouped apart on the Albums list and kept off timelines.
     pub on_timeline: bool,
@@ -71,7 +75,8 @@ pub struct AlbumDetails {
     /// Whole events whose pictures are part of the album.
     pub events: Vec<Uuid>,
     pub description: Option<String>,
-    /// The picture chosen as the cover. Empty means the latest picture is used.
+    /// The picture chosen as the cover, from the album or a subalbum. Empty means the
+    /// latest picture is used.
     pub cover_picture_id: Option<Uuid>,
     /// The cover actually shown: the chosen picture when it still belongs, otherwise the latest.
     pub cover: Option<catalog::PictureThumb>,
@@ -248,7 +253,8 @@ pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
                 end_precision, end_year, end_month, end_day, on_timeline,
                 picture_count, shown_cover_id,
                 first_precision, first_year, first_month, first_day,
-                last_precision, last_year, last_month, last_day
+                last_precision, last_year, last_month, last_day,
+                tree_picture_count
          FROM album
          ORDER BY name COLLATE NOCASE, id",
     )?;
@@ -268,6 +274,7 @@ pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
                 row.get::<_, Option<String>>(15)?,
                 catalog::date_from_row(row, 16)?,
                 catalog::date_from_row(row, 20)?,
+                row.get::<_, i64>(24)? as u32,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -286,6 +293,7 @@ pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
                 shown_cover,
                 first,
                 last,
+                tree_picture_count,
             )| {
                 let id = parse_id(&id)?;
                 let event_id = event_id.as_deref().map(parse_id).transpose()?;
@@ -298,6 +306,7 @@ pub fn list_albums(conn: &Connection) -> Result<Vec<AlbumSummary>> {
                 };
                 Ok(AlbumSummary {
                     picture_count,
+                    tree_picture_count,
                     cover,
                     parent_id,
                     event_id,
@@ -420,31 +429,55 @@ pub fn set_album_pictures(
     album(conn, id)
 }
 
+/// Moves an album, with its subalbums and their files, to the library root (`None`) or
+/// into another album. At the root it leaves the timeline; inside an album it takes that
+/// album's timeline setting. Nothing changes when it is already there.
 pub fn set_album_parent(
     root: &Path,
     conn: &Connection,
     id: Uuid,
     parent_id: Option<Uuid>,
 ) -> Result<AlbumDetails> {
-    album(conn, id)?;
+    let current = album(conn, id)?;
     if parent_id == Some(id) {
         return Err(CoreError::RelationshipInvalid);
     }
-    if let Some(parent_id) = parent_id {
-        album(conn, parent_id)?;
-        if album_is_descendant(conn, parent_id, id)? {
-            return Err(CoreError::RelationshipCycle);
-        }
+    if parent_id == current.parent_id {
+        return Ok(current);
     }
+    let on_timeline = match parent_id {
+        Some(parent_id) => album(conn, parent_id)?.on_timeline,
+        None => false,
+    };
+    move_album(root, conn, id, parent_id, on_timeline)
+}
+
+/// Moves an album under `parent_id` with an explicit timeline setting.
+pub(crate) fn move_album(
+    root: &Path,
+    conn: &Connection,
+    id: Uuid,
+    parent_id: Option<Uuid>,
+    on_timeline: bool,
+) -> Result<AlbumDetails> {
     let current = album(conn, id)?;
-    refuse_reserved_root_folder(parent_id, current.on_timeline, &current.name)?;
+    if let Some(parent_id) = parent_id
+        && album_is_descendant(conn, parent_id, id)?
+    {
+        return Err(CoreError::RelationshipCycle);
+    }
+    refuse_reserved_root_folder(parent_id, on_timeline, &current.name)?;
     conn.execute(
-        "UPDATE album SET parent_id = ?2 WHERE id = ?1",
-        params![id.to_string(), parent_id.map(|value| value.to_string())],
+        "UPDATE album SET parent_id = ?2, on_timeline = ?3 WHERE id = ?1",
+        params![
+            id.to_string(),
+            parent_id.map(|value| value.to_string()),
+            i64::from(on_timeline)
+        ],
     )?;
     let _ = crate::reorganize::reorganize_album_tree(root, conn, id)?;
     crate::album_people::refresh(conn)?;
-    tracing::info!(%id, parent = ?parent_id, "album parent saved");
+    tracing::info!(%id, parent = ?parent_id, on_timeline, "album moved");
     album(conn, id)
 }
 
@@ -534,7 +567,11 @@ fn refuse_reserved_root_folder(
     Ok(())
 }
 
-fn album_is_descendant(conn: &Connection, maybe_child: Uuid, ancestor: Uuid) -> Result<bool> {
+pub(crate) fn album_is_descendant(
+    conn: &Connection,
+    maybe_child: Uuid,
+    ancestor: Uuid,
+) -> Result<bool> {
     let mut current = Some(maybe_child);
     let mut guard = 0;
     while let Some(id) = current {
@@ -869,7 +906,7 @@ pub fn set_album_cover(
 ) -> Result<AlbumDetails> {
     album(conn, id)?;
     if let Some(picture_id) = picture_id
-        && !picture_in_album(conn, id, picture_id)?
+        && !picture_in_album_tree(conn, id, picture_id)?
     {
         return Err(CoreError::PictureNotFound(picture_id));
     }
@@ -928,22 +965,11 @@ pub fn forget_absent_covers(conn: &Connection) -> Result<()> {
         [],
     )?;
     conn.execute(
-        "UPDATE album SET cover_picture_id = NULL
-         WHERE cover_picture_id IS NOT NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM picture p
-             WHERE p.id = album.cover_picture_id
-               AND (
-                 EXISTS (
-                   SELECT 1 FROM album_picture ap
-                   WHERE ap.album_id = album.id AND ap.picture_id = p.id
-                 )
-                 OR EXISTS (
-                   SELECT 1 FROM album_event ae
-                   WHERE ae.album_id = album.id AND ae.event_id = p.event_id
-                 )
-               )
-           )",
+        &format!(
+            "UPDATE album SET cover_picture_id = NULL
+             WHERE cover_picture_id IS NOT NULL AND NOT {}",
+            crate::album_cache::COVER_BELONGS
+        ),
         [],
     )?;
     Ok(())
@@ -963,6 +989,74 @@ pub fn album_picture_ids(conn: &Connection, id: Uuid) -> Result<Vec<Uuid>> {
         .query_map(params![id.to_string()], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ids.into_iter().map(|value| parse_id(&value)).collect()
+}
+
+/// One album in a picture's album chain, with whether the picture belongs to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PictureAlbum {
+    pub id: Uuid,
+    pub name: String,
+    /// True when the picture is in the album directly or through an included event.
+    pub member: bool,
+}
+
+/// The albums a picture belongs to: its home album and that album's parents, home album
+/// first. The picture details show only this chain instead of every album in the library.
+pub fn picture_albums(conn: &Connection, picture_id: Uuid) -> Result<Vec<PictureAlbum>> {
+    let Some(start) = picture_home_album(conn, picture_id)? else {
+        return Ok(Vec::new());
+    };
+    let mut albums = Vec::new();
+    let mut current = Some(start);
+    for _ in 0..64 {
+        let Some(id) = current else { break };
+        let Some((name, parent)) = album_chain_link(conn, id)? else {
+            break;
+        };
+        albums.push(PictureAlbum {
+            id,
+            name,
+            member: picture_in_album(conn, id, picture_id)?,
+        });
+        current = parent;
+    }
+    Ok(albums)
+}
+
+/// The album a picture is filed under: its home album, else any album it was added to.
+fn picture_home_album(conn: &Connection, picture_id: Uuid) -> Result<Option<Uuid>> {
+    let home: Option<String> = conn
+        .query_row(
+            "SELECT album_id FROM picture WHERE id = ?1",
+            params![picture_id.to_string()],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    if let Some(home) = home {
+        return Ok(parse_id(&home).ok());
+    }
+    let member: Option<String> = conn
+        .query_row(
+            "SELECT album_id FROM album_picture WHERE picture_id = ?1 LIMIT 1",
+            params![picture_id.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(member.and_then(|value| parse_id(&value).ok()))
+}
+
+/// An album's name and parent, or `None` once the album is gone.
+fn album_chain_link(conn: &Connection, id: Uuid) -> Result<Option<(String, Option<Uuid>)>> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT name, parent_id FROM album WHERE id = ?1",
+            params![id.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(name, parent)| (name, parent.and_then(|value| parse_id(&value).ok()))))
 }
 
 pub fn keywords(conn: &Connection) -> Result<Vec<KeywordCount>> {
@@ -1071,6 +1165,50 @@ pub fn delete_album(
     crate::album_people::refresh(conn)?;
     tracing::info!(%id, pictures = removed, "album deleted");
     Ok(removed)
+}
+
+/// Deletes an album that has no picture, no included event and no subalbum.
+pub(crate) fn delete_unused_album(conn: &Connection, id: Uuid) -> Result<bool> {
+    let deleted = conn.execute(
+        "DELETE FROM album
+          WHERE id = ?1
+            AND NOT EXISTS (SELECT 1 FROM album_picture WHERE album_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM album_event WHERE album_id = ?1)
+            AND NOT EXISTS (SELECT 1 FROM album AS child WHERE child.parent_id = ?1)",
+        params![id.to_string()],
+    )?;
+    if deleted == 0 {
+        return Ok(false);
+    }
+    crate::album_people::refresh(conn)?;
+    tracing::info!(%id, "unused album deleted");
+    Ok(true)
+}
+
+/// Deletes the given albums that are unused, then each parent this leaves unused. Returns
+/// how many were deleted.
+pub(crate) fn delete_emptied_albums(conn: &Connection, albums: &[Uuid]) -> Result<u32> {
+    let mut pending = albums.to_vec();
+    let mut deleted = 0;
+    // An album can only go after its subalbums. Each deletion puts its parent back in line.
+    while let Some(id) = pending.pop() {
+        let parent: Option<String> = conn
+            .query_row(
+                "SELECT parent_id FROM album WHERE id = ?1",
+                params![id.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?
+            .flatten();
+        if !delete_unused_album(conn, id)? {
+            continue;
+        }
+        deleted += 1;
+        if let Some(parent) = parent {
+            pending.push(parse_id(&parent)?);
+        }
+    }
+    Ok(deleted)
 }
 
 pub fn delete_event(
@@ -1281,11 +1419,33 @@ fn album_cover(conn: &Connection, id: Uuid) -> Result<Option<catalog::PictureThu
         .flatten();
     if let Some(chosen) = chosen {
         let picture_id = parse_id(&chosen)?;
-        if picture_in_album(conn, id, picture_id)? {
+        if picture_in_album_tree(conn, id, picture_id)? {
             return picture_thumb(conn, picture_id);
         }
     }
-    newest_album_picture(conn, id)
+    if let Some(newest) = newest_album_picture(conn, id)? {
+        return Ok(Some(newest));
+    }
+    match crate::album_cache::shown_cover(conn, id)? {
+        Some(borrowed) => picture_thumb(conn, borrowed),
+        None => Ok(None),
+    }
+}
+
+/// True when the picture belongs to the album or to one of its subalbums, at any depth.
+fn picture_in_album_tree(conn: &Connection, album_id: Uuid, picture_id: Uuid) -> Result<bool> {
+    let mut pending = vec![album_id];
+    let mut seen = HashSet::new();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        if picture_in_album(conn, id, picture_id)? {
+            return Ok(true);
+        }
+        pending.extend(crate::album_cache::subalbum_ids(conn, id)?);
+    }
+    Ok(false)
 }
 
 fn picture_in_album(conn: &Connection, album_id: Uuid, picture_id: Uuid) -> Result<bool> {
@@ -1452,6 +1612,30 @@ mod tests {
     }
 
     #[test]
+    fn picture_albums_lists_the_home_album_and_its_parents() {
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "pic");
+        let root = create_album(&conn, "Family").unwrap();
+        let middle = create_child_album(&conn, "2020s", Some(root.id)).unwrap();
+        let leaf = create_child_album(&conn, "Trip", Some(middle.id)).unwrap();
+        set_album_pictures(Path::new("."), &conn, leaf.id, &[picture]).unwrap();
+
+        let albums = picture_albums(&conn, picture).unwrap();
+        let ids: Vec<Uuid> = albums.iter().map(|album| album.id).collect();
+        assert_eq!(ids, vec![leaf.id, middle.id, root.id]);
+        assert!(albums[0].member);
+        assert!(!albums[1].member);
+        assert!(!albums[2].member);
+    }
+
+    #[test]
+    fn picture_albums_is_empty_for_a_loose_picture() {
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "pic");
+        assert!(picture_albums(&conn, picture).unwrap().is_empty());
+    }
+
+    #[test]
     fn album_can_be_left_off_the_timeline() {
         let conn = open_in_memory().unwrap();
         let album = create_album(&conn, "Scans").unwrap();
@@ -1537,6 +1721,40 @@ mod tests {
                 .join("box.jpg")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn moving_an_album_moves_its_files_and_sets_the_timeline() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("2020").join("2020-06-01 Trip");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("pic.jpg"), b"pic").unwrap();
+        let mut conn = open_in_memory().unwrap();
+        let picture = add_picture(&mut conn, "2020/2020-06-01 Trip", 2020, "pic");
+        let parent = create_album(&conn, "Family").unwrap();
+        let child = create_child_album(&conn, "Box", Some(parent.id)).unwrap();
+        let inner = create_child_album(&conn, "Inner", Some(child.id)).unwrap();
+        set_album_pictures(root, &conn, inner.id, &[picture]).unwrap();
+
+        let moved = set_album_parent(root, &conn, child.id, None).unwrap();
+        assert_eq!(moved.parent_id, None);
+        assert!(!moved.on_timeline);
+        assert_eq!(version_path(&conn, picture), "Box/Inner/pic.jpg");
+        assert!(root.join("Box").join("Inner").join("pic.jpg").is_file());
+
+        set_album_on_timeline(root, &conn, child.id, true).unwrap();
+        let same = set_album_parent(root, &conn, child.id, None).unwrap();
+        assert!(same.on_timeline, "already at the root, nothing changes");
+
+        set_album_on_timeline(root, &conn, child.id, false).unwrap();
+        let back = set_album_parent(root, &conn, child.id, Some(parent.id)).unwrap();
+        assert_eq!(back.parent_id, Some(parent.id));
+        assert!(back.on_timeline, "takes the setting of the new parent");
+        assert!(root.join(version_path(&conn, picture)).is_file());
+
+        let error = set_album_parent(root, &conn, parent.id, Some(inner.id)).unwrap_err();
+        assert!(matches!(error, CoreError::RelationshipCycle));
     }
 
     #[test]

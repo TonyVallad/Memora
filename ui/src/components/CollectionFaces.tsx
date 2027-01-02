@@ -150,7 +150,6 @@ export function CollectionFaces({
                           onToggleSelected={() => toggle(face.id)}
                           onOpen={onOpen}
                           onChanged={onChanged}
-                          rematch={false}
                           albumId={albumId}
                           eventId={eventId}
                           onPickerOpen={onPickerOpen}
@@ -321,7 +320,6 @@ function UntaggedGroup({
             onToggleSelected={() => onToggle(face.id)}
             onOpen={onOpen}
             onChanged={onChanged}
-            rematch={false}
             albumId={albumId}
             eventId={eventId}
             onPickerOpen={onPickerOpen}

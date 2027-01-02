@@ -145,7 +145,6 @@ export type CommandError =
   | { kind: "versionNotFound" }
   | { kind: "cannotRemoveOriginal" }
   | { kind: "pictureHasSeveralVersions" }
-  | { kind: "imageAlreadyInLibrary" }
   | { kind: "invalidVersionKind" }
   | { kind: "unsupportedPicture" }
   | { kind: "invalidName" }
@@ -268,6 +267,8 @@ export interface AlbumSummary {
   parentId: string | null;
   eventId: string | null;
   pictureCount: number;
+  /** Pictures of the album and all its subalbums, each counted once. */
+  treePictureCount: number;
   /** Display start (album dates when set, else first home picture). Year grouping uses this. */
   start: PartialDate | null;
   /** Display end (album dates when set, else last home picture). */
@@ -280,6 +281,14 @@ export interface AlbumSummary {
 }
 
 export type AlbumDateMode = "manual" | "from_pictures" | "unknown";
+
+/** One album in a picture's album chain: its home album and that album's parents. */
+export interface PictureAlbum {
+  id: string;
+  name: string;
+  /** True when the picture is in the album directly or through an included event. */
+  member: boolean;
+}
 
 export interface AlbumDetails {
   id: string;
@@ -416,6 +425,90 @@ export interface HomeBoard {
   featured: PersonSummary[];
 }
 
+export interface YearCount {
+  year: number;
+  count: number;
+  /** January to December. */
+  months: number[];
+  /** Dated to the year only. */
+  noMonth: number;
+}
+
+export interface PlaceCount {
+  name: string;
+  count: number;
+}
+
+export interface AlbumCount {
+  id: string;
+  name: string;
+  count: number;
+}
+
+export interface LibraryStatistics {
+  pictures: number;
+  videos: number;
+  albums: number;
+  events: number;
+  people: number;
+  faces: number;
+  taggedFaces: number;
+  suggestedFaces: number;
+  located: number;
+  undated: number;
+  storageBytes: number;
+  years: YearCount[];
+  decades: { decade: number; count: number }[];
+  topPeople: PersonSummary[];
+  countries: PlaceCount[];
+  cities: PlaceCount[];
+  largestAlbums: AlbumCount[];
+  overview: StatisticsOverview;
+}
+
+export interface DatedPicture {
+  picture: PictureThumb;
+  date: PartialDate;
+}
+
+export interface DateCount {
+  date: PartialDate;
+  count: number;
+}
+
+export interface StatisticsOverview {
+  peoplePerPicture: { nobody: number; one: number; two: number; more: number };
+  cameras: { top: PlaceCount[]; other: number; models: number };
+  datePrecision: { day: number; month: number; year: number; decade: number; undated: number };
+  byDecade: { decade: number; count: number }[];
+  /** Monday to Sunday. */
+  weekdays: number[];
+  hours: number[];
+  inAlbum: number;
+  described: number;
+  withFaces: number;
+  highlights: {
+    oldest: DatedPicture | null;
+    newest: DatedPicture | null;
+    busiestDay: DateCount | null;
+    busiestYear: DateCount | null;
+    closestPair: { first: PersonSummary; second: PersonSummary; count: number } | null;
+    averageAlbum: number | null;
+    colorized: number;
+    versos: number;
+  };
+}
+
+export interface StatisticsView {
+  thumbnailsDir: string;
+  statistics: LibraryStatistics;
+}
+
+export interface ImportBatchPictures {
+  thumbnailsDir: string;
+  pictures: PictureThumb[];
+}
+
 export interface GalleryView {
   thumbnailsDir: string;
   total: number;
@@ -451,10 +544,30 @@ export interface SkippedFile {
   size: number;
 }
 
+/** A file to import, with the folder the user chose. */
+export interface SourceFile {
+  path: string;
+  sourceRoot: string;
+}
+
+/** A file left out of an import because the library already has the same image. */
+export interface ImportDuplicate extends SourceFile {
+  existing: {
+    picture: PictureThumb;
+    /** Path inside the picture or video library. */
+    path: string;
+    /** Home album names from the root album down. Empty without an album. */
+    albums: string[];
+  };
+}
+
 export interface ImportSummary {
   progress: ImportProgress;
   failures: { path: string; reason: FailureReason }[];
   skippedFiles: SkippedFile[];
+  duplicates: ImportDuplicate[];
+  /** Source files copied although the library already had them. */
+  importedAnyway: string[];
 }
 
 export interface ImportSuggestion {
@@ -520,6 +633,11 @@ export interface PlanAlbumView {
   parentPlanId: string | null;
   parentAlbumId: string | null;
   existingAlbumId: string | null;
+  createdAlbumId: string | null;
+  /** The content of this folder goes directly into the existing album. */
+  merged: boolean;
+  /** Subalbum with the same name, already in the album this one is merged into. */
+  joinedAlbumId: string | null;
   onTimeline: boolean;
   pictureIds: string[];
   cover: PictureThumb | null;
@@ -1161,6 +1279,7 @@ export const api = {
   inspectFolder: (path: string) => invoke<FolderInspection>("inspect_folder", { path }),
   openLibrary: (path: string) => invoke<AppStatus>("open_library", { path }),
   startImport: (sources: string[]) => invoke<void>("start_import", { sources }),
+  startImportAnyway: (files: SourceFile[]) => invoke<void>("start_import_anyway", { files }),
   cancelImport: () => invoke<void>("cancel_import"),
   getImportProgress: () => invoke<ImportProgress | null>("get_import_progress"),
   importReview: () =>
@@ -1194,6 +1313,12 @@ export const api = {
     }),
   useExistingImportAlbum: (batchId: string, albumId: string, pictureIds: string[]) =>
     invoke<string>("use_existing_import_album", { batchId, albumId, pictureIds }),
+  setImportDestination: (
+    batchId: string,
+    planAlbumId: string,
+    albumId: string | null,
+    merge: boolean,
+  ) => invoke<void>("set_import_destination", { batchId, planAlbumId, albumId, merge }),
   updateImportAlbum: (batchId: string, edit: PlanAlbumEdit) =>
     invoke<void>("update_import_album", { batchId, edit }),
   importDateBoard: (batchId: string) => invoke<ImportDateBoard>("import_date_board", { batchId }),
@@ -1202,6 +1327,8 @@ export const api = {
   applyImportPlan: (batchId: string) => invoke<void>("apply_import_plan", { batchId }),
   dismissImportReview: (batchId: string) => invoke<void>("dismiss_import_review", { batchId }),
   listImportBatches: () => invoke<ImportBatchSummary[]>("list_import_batches"),
+  importBatchPictures: (batchId: string) =>
+    invoke<ImportBatchPictures>("import_batch_pictures", { batchId }),
   deleteImportBatch: (batchId: string) => invoke<number>("delete_import_batch", { batchId }),
   importFaces: (batchId: string) =>
     invoke<{
@@ -1335,6 +1462,9 @@ export const api = {
   /** When `pictureId` is set, only unnamed faces in that picture's album (or import batch). */
   startFaceMatch: (pictureId?: string | null) =>
     invoke<void>("start_face_match", { pictureId: pictureId ?? null }),
+  /** Matches only the unnamed faces of one picture. */
+  startPictureFaceMatch: (pictureId: string) =>
+    invoke<void>("start_picture_face_match", { pictureId }),
   setPrimaryVersion: (versionId: string) => invoke<void>("set_primary_version", { versionId }),
   removeVersion: (versionId: string) => invoke<void>("remove_version", { versionId }),
   unlinkVersion: (versionId: string) => invoke<string>("unlink_version", { versionId }),
@@ -1438,6 +1568,7 @@ export const api = {
       today,
     }),
   getAlbum: (id: string) => invoke<AlbumDetails>("get_album", { id }),
+  pictureAlbums: (pictureId: string) => invoke<PictureAlbum[]>("picture_albums", { pictureId }),
   createAlbum: (name: string) => invoke<AlbumDetails>("create_album", { name }),
   createChildAlbum: (name: string, parentId: string | null) =>
     invoke<AlbumDetails>("create_child_album", { name, parentId }),
@@ -1488,6 +1619,7 @@ export const api = {
     invoke<FaceView[]>("untagged_faces", { eventId, albumId }),
   collectionFaces: (eventId: string | null, albumId: string | null) =>
     invoke<CollectionFaces>("collection_faces", { eventId, albumId }),
+  libraryStatistics: () => invoke<StatisticsView>("library_statistics"),
   homeBoard: () => invoke<HomeBoard>("home_board"),
   addRelative: (request: RelativeRequest) => invoke<string>("add_relative", { request }),
   setPartnership: (request: PartnershipUpdate) => invoke<void>("set_partnership", { request }),

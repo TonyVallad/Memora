@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 
-import { api, type AlbumSummary, type DeletePreview, type PictureDetails } from "../api";
+import { api, type DeletePreview, type PictureAlbum, type PictureDetails } from "../api";
 import { formatPartialDate, formatTime } from "../dates";
 import {
   isEmptyPatch,
@@ -206,28 +206,24 @@ function PictureEditor({ details, onDone }: { details: PictureDetails; onDone: (
 function PictureLibrary({ pictureId, onClose }: { pictureId: string; onClose: () => void }) {
   const t = useT();
   const { refresh } = useImport();
-  const [albums, setAlbums] = useState<AlbumSummary[]>([]);
-  const [membership, setMembership] = useState<Record<string, string[]>>({});
+  const [albums, setAlbums] = useState<PictureAlbum[]>([]);
   const [preview, setPreview] = useState<DeletePreview | null>(null);
   const { run, error, busy } = useAction();
 
   useEffect(() => {
     void run(async () => {
-      const listed = await api.listAlbums();
-      const details = await Promise.all(listed.map((album) => api.getAlbum(album.id)));
-      setAlbums(listed);
-      setMembership(Object.fromEntries(details.map((album) => [album.id, album.pictures])));
+      setAlbums(await api.pictureAlbums(pictureId));
     });
   }, [run, pictureId]);
 
-  const toggle = (albumId: string) => {
-    const current = membership[albumId] ?? [];
-    const next = current.includes(pictureId)
-      ? current.filter((id) => id !== pictureId)
-      : [...current, pictureId];
+  const toggle = (album: PictureAlbum) => {
     void run(async () => {
-      await api.setAlbumPictures(albumId, next);
-      setMembership((value) => ({ ...value, [albumId]: next }));
+      if (album.member) {
+        await api.removeAlbumPictures(album.id, [pictureId]);
+      } else {
+        await api.addAlbumPictures(album.id, [pictureId]);
+      }
+      setAlbums(await api.pictureAlbums(pictureId));
       refresh();
     });
   };
@@ -241,9 +237,9 @@ function PictureLibrary({ pictureId, onClose }: { pictureId: string; onClose: ()
           <label key={album.id} className="check">
             <input
               type="checkbox"
-              checked={(membership[album.id] ?? []).includes(pictureId)}
+              checked={album.member}
               disabled={busy}
-              onChange={() => toggle(album.id)}
+              onChange={() => toggle(album)}
             />
             {album.name}
           </label>

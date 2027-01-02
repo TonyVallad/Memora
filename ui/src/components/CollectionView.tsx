@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api,
   type AlbumSummary,
+  type CommandError,
   type DeletePreview,
   type FaceBox,
   type CollectionFaces as CollectionFaceGroups,
@@ -424,9 +425,9 @@ export function CollectionView({
                     />
                     <span
                       className="preview-photo-count"
-                      aria-label={t("picture-count", { count: album.pictureCount })}
+                      aria-label={t("picture-count", { count: album.treePictureCount })}
                     >
-                      {album.pictureCount}
+                      {album.treePictureCount}
                     </span>
                   </span>
                   <span>{album.name}</span>
@@ -529,7 +530,8 @@ export function CollectionView({
         />
       )}
       {coverPickOpen && (
-        <CoverPicker
+        <CollectionCoverPicker
+          albumId={kind === "album" ? (albumId ?? null) : null}
           hits={hits}
           currentId={cover?.id ?? null}
           thumbnailsDir={thumbnailsDir}
@@ -604,11 +606,51 @@ function Cover({
   );
 }
 
+/** An album offers the pictures of all its subalbums too, whatever the gallery is showing. */
+function CollectionCoverPicker({
+  albumId,
+  hits,
+  ...picker
+}: {
+  albumId: string | null;
+  hits: SearchHit[];
+  currentId: string | null;
+  thumbnailsDir: string;
+  busy: boolean;
+  onClose: () => void;
+  onPick: (pictureId: string | null) => void;
+}) {
+  const { run, error } = useAction();
+  const [treeHits, setTreeHits] = useState<SearchHit[] | null>(null);
+
+  useEffect(() => {
+    if (!albumId) return;
+    let cancelled = false;
+    void run(async () => {
+      const found = await api.searchPictures({
+        people: [],
+        matchAllPeople: false,
+        albumId,
+        albumScope: "all",
+      });
+      if (!cancelled) setTreeHits(found.hits);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [albumId, run]);
+
+  const loading = albumId !== null && treeHits === null && error === null;
+  return <CoverPicker {...picker} hits={treeHits ?? hits} loading={loading} error={error} />;
+}
+
 export function CoverPicker({
   hits,
   currentId,
   thumbnailsDir,
   busy,
+  loading = false,
+  error = null,
   onClose,
   onPick,
 }: {
@@ -616,6 +658,8 @@ export function CoverPicker({
   currentId: string | null;
   thumbnailsDir: string;
   busy: boolean;
+  loading?: boolean;
+  error?: CommandError | null;
   onClose: () => void;
   onPick: (pictureId: string | null) => void;
 }) {
@@ -644,8 +688,9 @@ export function CoverPicker({
             <CloseIcon />
           </button>
         </div>
-        {ordered.length === 0 ? (
-          <p className="muted">{t("collection-cover-empty")}</p>
+        <ErrorText error={error} />
+        {loading || ordered.length === 0 ? (
+          <p className="muted">{t(loading ? "loading" : "collection-cover-empty")}</p>
         ) : (
           <div className="cover-picker-grid">
             {ordered.map((hit) => {
@@ -961,7 +1006,7 @@ function CollectionPeople({
     previousSuggestions.current = count;
     if (previous === null || previous === 0 || count > 0) return;
     const pictureId = hits[0]?.id ?? faces.untagged[0]?.[0]?.pictureId ?? null;
-    if (pictureId) void faceJobs.matchAfterTag(pictureId);
+    if (pictureId) void faceJobs.matchNearby(pictureId);
   }, [faces, hits, faceJobs]);
 
   useEffect(() => {
@@ -1008,7 +1053,7 @@ function CollectionPeople({
           title={t("import-tag-match")}
           disabled={jobRunning || matchPictureId === null}
           onClick={() => {
-            if (matchPictureId) void faceJobs.matchAfterTag(matchPictureId);
+            if (matchPictureId) void faceJobs.matchNearby(matchPictureId);
           }}
         >
           <MatchFacesIcon />

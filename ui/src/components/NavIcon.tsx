@@ -3,7 +3,16 @@ import type { ReactNode } from "react";
 /** Stroke icons for the left sidebar navigation. */
 
 type NavId =
-  "import" | "home" | "gallery" | "events" | "albums" | "map" | "people" | "tree" | "settings";
+  | "import"
+  | "home"
+  | "gallery"
+  | "events"
+  | "albums"
+  | "map"
+  | "people"
+  | "tree"
+  | "statistics"
+  | "settings";
 
 export function NavIcon({ id }: { id: NavId }) {
   return (
@@ -74,6 +83,12 @@ const paths: Record<NavId, ReactNode> = {
       <path d="M15.7 3.5c.6.8.9 1.4.9 1.95 0 .5-.4.85-.9.85s-.9-.35-.9-.85c0-.55.3-1.15.9-1.95z" />
       <path d="M4.8 5.8c-.55.7-.8 1.25-.8 1.7 0 .45.3.75.8.75s.8-.3.8-.75c0-.45-.25-1-.8-1.7z" />
       <path d="M19.2 5.8c.55.7.8 1.25.8 1.7 0 .45-.3.75-.8.75s-.8-.3-.8-.75c0-.45.25-1 .8-1.7z" />
+    </>
+  ),
+  statistics: (
+    <>
+      <path d="M4 20h16" />
+      <path d="M7 20v-6M12 20V5M17 20v-9" />
     </>
   ),
   settings: (

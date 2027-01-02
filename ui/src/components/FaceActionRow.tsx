@@ -25,7 +25,6 @@ export function FaceActionRow({
   selectable = false,
   selected = true,
   batchDecide = false,
-  rematch = true,
   albumId = null,
   eventId = null,
   onToggleSelected,
@@ -49,8 +48,6 @@ export function FaceActionRow({
   selected?: boolean;
   /** Import Faces tiles keep only Tag manually and Remove face; confirm/reject sit on the group. */
   batchDecide?: boolean;
-  /** When false, tagging does not start a known-face match; the parent decides when to match. */
-  rematch?: boolean;
   albumId?: string | null;
   eventId?: string | null;
   onToggleSelected?: () => void;
@@ -62,7 +59,7 @@ export function FaceActionRow({
   onPickerOpen?: (open: boolean) => void;
 }) {
   const t = useT();
-  const { refresh, faces: faceJobs } = useImport();
+  const { refresh } = useImport();
   const { run, busy } = useAction();
   const [tagging, setTagging] = useState(false);
   const [hiddenId, setHiddenId] = useState<string | null>(null);
@@ -71,12 +68,11 @@ export function FaceActionRow({
   const offered = stored && stored.id !== hiddenId ? stored : null;
   const person = offered ? people.find((item) => item.id === offered.id) : undefined;
 
-  const settle = (matched: boolean) => {
+  const settle = (named: boolean) => {
     setTagging(false);
     onChanged();
     refresh();
-    if (matched) onNamed?.();
-    if (matched && rematch) void faceJobs.matchAfterTag(face.pictureId);
+    if (named) onNamed?.();
   };
 
   return (

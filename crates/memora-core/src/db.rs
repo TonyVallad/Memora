@@ -563,6 +563,11 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE picture ADD COLUMN kind TEXT NOT NULL DEFAULT 'picture';",
     // 48: day-first or month-first dates, remembered on the profile.
     "ALTER TABLE user_profile ADD COLUMN date_order TEXT NOT NULL DEFAULT 'dayFirst';",
+    // 49: rebuild the album cache, so an album without pictures shows a subalbum cover.
+    "UPDATE album_cache_state SET built = 0;",
+    // 50: pictures of an album and all its subalbums, each counted once.
+    "ALTER TABLE album ADD COLUMN tree_picture_count INTEGER NOT NULL DEFAULT 0;
+     UPDATE album_cache_state SET built = 0;",
 ];
 
 pub fn schema_version() -> u32 {

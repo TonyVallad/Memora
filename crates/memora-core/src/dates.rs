@@ -234,16 +234,23 @@ fn days_from_civil(year: i32, month: u8, day: u8) -> i32 {
     era * 146_097 + day_of_era as i32 - 719_468
 }
 
+/// Years accepted from a file name. Camera counters such as `IMG_0276` are not years.
+const NAME_YEARS: std::ops::RangeInclusive<i32> = 1800..=2100;
+
 /// Finds a date token inside a file or folder name (`1950s`, `1950-02`, `2023-11-15`, …).
+/// A date starts where a number starts, so `IMG_20261230_0001` is not the year 1230.
 pub fn parse_date_in_name(text: &str) -> Option<PartialDate> {
     let stem = text.rsplit_once('.').map(|(s, _)| s).unwrap_or(text);
-    let chars: Vec<char> = stem.chars().collect();
-    for start in 0..chars.len() {
-        if !chars[start].is_ascii_digit() {
+    let mut after_digit = false;
+    for (start, character) in stem.char_indices() {
+        let starts_number = character.is_ascii_digit() && !after_digit;
+        after_digit = character.is_ascii_digit();
+        if !starts_number {
             continue;
         }
-        let slice: String = chars[start..].iter().collect();
-        if let Some((date, _)) = parse_date_prefix(&slice) {
+        if let Some((date, _)) = parse_date_prefix(&stem[start..])
+            && NAME_YEARS.contains(&date.year())
+        {
             return Some(date);
         }
     }
@@ -354,6 +361,15 @@ fn periods_overlap(picture: PartialDate, start: PartialDate, end: PartialDate) -
     let (folder_start, _) = period_bounds(start);
     let (_, folder_end) = period_bounds(end);
     picture_start <= folder_end && picture_end >= folder_start
+}
+
+/// True when two start–end ranges share at least one day.
+pub fn ranges_overlap(
+    first: (PartialDate, PartialDate),
+    second: (PartialDate, PartialDate),
+) -> bool {
+    period_bounds(first.0).0 <= period_bounds(second.1).1
+        && period_bounds(first.1).1 >= period_bounds(second.0).0
 }
 
 fn period_bounds(date: PartialDate) -> (i32, i32) {
@@ -475,6 +491,23 @@ fn is_leap_year(year: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranges_overlap_at_any_precision() {
+        let year = |year| PartialDate::Year { year };
+        let day = |month, day| PartialDate::day(2021, month, day).unwrap();
+        let month = PartialDate::month(2021, 11).unwrap();
+        assert!(ranges_overlap((year(2021), year(2021)), (month, month)));
+        assert!(ranges_overlap(
+            (day(11, 15), day(11, 16)),
+            (day(11, 16), day(11, 20))
+        ));
+        assert!(!ranges_overlap(
+            (day(11, 15), day(11, 16)),
+            (day(11, 17), day(11, 20))
+        ));
+        assert!(!ranges_overlap((year(2020), year(2020)), (month, month)));
+    }
 
     fn day(y: i32, m: u8, d: u8) -> PartialDate {
         PartialDate::day(y, m, d).unwrap()
@@ -603,6 +636,23 @@ mod tests {
         assert!(PartialDate::day(2023, 2, 29).is_none());
         assert!(PartialDate::day(1900, 2, 29).is_none());
         assert!(PartialDate::day(2000, 2, 29).is_some());
+    }
+
+    #[test]
+    fn a_file_number_is_not_a_year() {
+        for name in [
+            "IMG_20261230_0001.jpg",
+            "20261230.jpg",
+            "IMG_0276.jpg",
+            "DSC_4501.jpg",
+            "4501-12-30.jpg",
+        ] {
+            assert_eq!(parse_date_in_name(name), None, "{name}");
+        }
+        assert_eq!(
+            parse_date_in_name("0001 été 1987.jpg"),
+            Some(PartialDate::Year { year: 1987 })
+        );
     }
 
     #[test]

@@ -15,6 +15,8 @@ import { useImport } from "../import/ImportProvider";
 import { useAction } from "../useAction";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ErrorText } from "./ErrorText";
+import { ImportDuplicates } from "./ImportDuplicates";
+import { ImportHistoryPictures } from "./ImportHistoryPictures";
 import { ImportReview } from "./ImportReview";
 
 interface Props {
@@ -38,8 +40,19 @@ export function ImportSection({
   onOpenPerson,
 }: Props) {
   const t = useT();
-  const { progress, summary, error, start, lastSources, cancel, dismiss, libraryVersion, refresh } =
-    useImport();
+  const {
+    progress,
+    summary,
+    duplicates,
+    importAnyway,
+    error,
+    start,
+    lastSources,
+    cancel,
+    dismiss,
+    libraryVersion,
+    refresh,
+  } = useImport();
   const { run, error: reviewError } = useAction();
   const [tab, setTab] = useState<ImportTab>("import");
   const [review, setReview] = useState<Review | null>(null);
@@ -105,8 +118,26 @@ export function ImportSection({
         </div>
       </div>
 
+      {tab === "import" && !running && (
+        <>
+          <ImportDuplicates
+            duplicates={duplicates}
+            thumbnailsDir={thumbs}
+            onImport={(files) => void importAnyway(files)}
+          />
+          {review && summary && <Failures summary={summary} />}
+          {review && <ErrorText error={error} />}
+        </>
+      )}
+
       {tab === "history" ? (
-        <ImportHistory libraryVersion={libraryVersion} onChanged={refresh} />
+        <ImportHistory
+          libraryVersion={libraryVersion}
+          onChanged={refresh}
+          libraryPath={libraryPath}
+          registerVersionDrop={registerVersionDrop}
+          onOpenPerson={onOpenPerson}
+        />
       ) : !running && review ? (
         <ImportReview
           review={review}
@@ -160,14 +191,18 @@ export function ImportSection({
 function ImportHistory({
   libraryVersion,
   onChanged,
+  libraryPath,
+  registerVersionDrop,
+  onOpenPerson,
 }: {
   libraryVersion: number;
   onChanged: () => void;
-}) {
+} & Pick<Props, "libraryPath" | "registerVersionDrop" | "onOpenPerson">) {
   const t = useT();
   const language = useLanguage();
   const { run, error, busy } = useAction();
   const [batches, setBatches] = useState<ImportBatchSummary[]>([]);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState<ImportBatchSummary | null>(null);
 
   useEffect(() => {
@@ -180,6 +215,14 @@ function ImportHistory({
       cancelled = true;
     };
   }, [libraryVersion, run]);
+
+  const toggle = (id: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
 
   const formatWhen = (unix: number): string => {
     try {
@@ -202,38 +245,59 @@ function ImportHistory({
         <ul className="import-history-list">
           {batches.map((batch) => (
             <li key={batch.id} className="import-history-row">
-              <div className="grow">
-                <div className="import-history-when">{formatWhen(batch.createdAt)}</div>
-                <div className="muted">
-                  {t("import-history-pictures", { count: batch.pictureCount })}
-                  {" · "}
-                  {t("import-history-in-albums", { count: batch.inAlbumCount })}
-                  {batch.looseCount > 0 && (
-                    <>
-                      {" · "}
-                      {t("import-history-loose", { count: batch.looseCount })}
-                    </>
+              <div className="import-history-head">
+                <div className="grow">
+                  <div className="import-history-when">{formatWhen(batch.createdAt)}</div>
+                  <div className="muted">
+                    {t("import-history-pictures", { count: batch.pictureCount })}
+                    {" · "}
+                    {t("import-history-in-albums", { count: batch.inAlbumCount })}
+                    {batch.looseCount > 0 && (
+                      <>
+                        {" · "}
+                        {t("import-history-loose", { count: batch.looseCount })}
+                      </>
+                    )}
+                  </div>
+                  {batch.albums.length > 0 && (
+                    <div className="muted">
+                      {t("import-history-albums", { names: batch.albums.join(", ") })}
+                    </div>
+                  )}
+                  {batch.status === "active" && (
+                    <div className="muted">{t("import-history-active")}</div>
+                  )}
+                  {batch.pictureCount > 0 && (
+                    <button
+                      type="button"
+                      className="import-history-toggle"
+                      aria-expanded={expanded.has(batch.id)}
+                      onClick={() => toggle(batch.id)}
+                    >
+                      <ChevronIcon open={expanded.has(batch.id)} />
+                      {t(expanded.has(batch.id) ? "import-history-hide" : "import-history-show")}
+                    </button>
                   )}
                 </div>
-                {batch.albums.length > 0 && (
-                  <div className="muted">
-                    {t("import-history-albums", { names: batch.albums.join(", ") })}
-                  </div>
-                )}
-                {batch.status === "active" && (
-                  <div className="muted">{t("import-history-active")}</div>
-                )}
+                <button
+                  type="button"
+                  className="icon-bin"
+                  aria-label={t("import-history-delete")}
+                  title={t("import-history-delete")}
+                  disabled={busy}
+                  onClick={() => setPending(batch)}
+                >
+                  <BinIcon />
+                </button>
               </div>
-              <button
-                type="button"
-                className="icon-bin"
-                aria-label={t("import-history-delete")}
-                title={t("import-history-delete")}
-                disabled={busy}
-                onClick={() => setPending(batch)}
-              >
-                <BinIcon />
-              </button>
+              {expanded.has(batch.id) && batch.pictureCount > 0 && (
+                <ImportHistoryPictures
+                  batchId={batch.id}
+                  libraryPath={libraryPath}
+                  registerVersionDrop={registerVersionDrop}
+                  onOpenPerson={onOpenPerson}
+                />
+              )}
             </li>
           ))}
         </ul>
@@ -252,17 +316,27 @@ function ImportHistory({
               onChanged();
             })
           }
-          body={
-            <p>
-              {t("import-history-delete-body", {
-                pictures: pending.pictureCount,
-                albums: pending.albums.length,
-              })}
-            </p>
-          }
+          body={<p>{t("import-history-delete-body", { pictures: pending.pictureCount })}</p>}
         />
       )}
     </div>
+  );
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={open ? "open" : undefined}
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M7 10l5 5 5-5" />
+    </svg>
   );
 }
 
@@ -329,18 +403,24 @@ function SummaryPanel({ summary, onDismiss }: { summary: ImportSummary; onDismis
           </ul>
         </div>
       )}
-      {summary.failures.length > 0 && (
-        <ul className="failures">
-          {summary.failures.map((f, i) => (
-            <li key={`${i}:${f.path}`}>
-              <code>{f.path}</code>
-              <span className="muted">{t(`import-failure-${f.reason}`)}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <Failures summary={summary} />
       <button onClick={onDismiss}>{t("import-dismiss")}</button>
     </div>
+  );
+}
+
+function Failures({ summary }: { summary: ImportSummary }) {
+  const t = useT();
+  if (summary.failures.length === 0) return null;
+  return (
+    <ul className="failures">
+      {summary.failures.map((f, i) => (
+        <li key={`${i}:${f.path}`}>
+          <code>{f.path}</code>
+          <span className="muted">{t(`import-failure-${f.reason}`)}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

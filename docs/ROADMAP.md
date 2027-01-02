@@ -57,6 +57,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Basic home screen (recent imports)
 - [x] Choose another library folder from Settings; warn when the chosen folder isn't empty
 - [x] Video library folder, import videos into the same albums as pictures, thumbnails when ffmpeg is installed, and a list of skipped files
+- [x] Pictures already in the library are listed after an import with where they are, and can be imported anyway
 
 **Done when**: an existing photo folder can be imported and appears correctly organized both on disk and in the gallery.
 
@@ -98,7 +99,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Suggestions (confirm / reject / remove face), remembered rejections. Opening Suggestions matches unnamed faces to people already tagged, with progress in the activity bar. A red bin beside Tag manually deletes a wrong detection after confirmation. A person confirmed on a picture is not suggested for other faces on that picture
 - [x] Clustering of unknown faces (configurable seed), naming a whole cluster
 - [x] Manual face boxes
-- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the tagging person search: people already tagged nearby, then up to five best matches, with the rest loaded when searching. Tagging someone matches other unnamed faces in the background
+- [x] Tagging UI in the viewer; change/remove tags at any time. A suggestion is shown in orange with a question mark, and untagged faces can be named from the People panel. Tag manually and clicking a face open the tagging person search: people already tagged nearby, then up to five best matches, with the rest loaded when searching. Opening a picture matches its unnamed faces in the background; tagging someone does not start a match
 - [x] Batch review screen
 - [x] Write people tags to files: MWG face regions, `PersonInImage`, Memora person ids
 - [x] Read existing face regions from imported files. A single name string can be read either way around, and import asks whether to add that person or merge them, field by field. A detected face inside an imported box is the one that is kept
@@ -126,7 +127,7 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Global search with suggestions (people, places, dates, tags, text, version type, status). A person or album suggestion includes a photo or cover
 - [x] Combinable filter chips
 - [x] Grid / Map / Timeline view switcher on the gallery, search results, albums and person profiles, remembered per place. An event's pictures are part of the gallery
-- [x] Timeline view: a graph above the pictures, fitted to the page width, with scale markers chosen from the span. Larger units use thicker, taller lines. Album bands with cover and name stay on one row. Thin picture bars sit on the start of an incomplete date. Undated pictures stay off the timeline. The last hovered picture stays highlighted, with its date and time above the red line. An album or event shows its date range under the name, and the timeline shows the day at midnight when the graph uses hours. A dragged time range stays
+- [x] Timeline view: a graph above the pictures, fitted to the page width, with scale markers chosen from the span. Larger units use thicker, taller lines. Album bands with cover and name stay on one row. Thin picture bars sit on the start of an incomplete date. A picture without a date of its own sits at its event's date. The last hovered picture stays highlighted, with its date and time above the red line. An album or event shows its date range under the name, and the timeline shows the day at midnight when the graph uses hours. A dragged time range stays
 - [x] Timeline lanes per person when several people are selected
 - [x] An event has a single date or a start and end; the folder stays named after the start, and picture dates are left as they are
 - [x] Album and event headers show a compact start–end range, with times only on a single day, and Settings chooses day-first or month-first dates
@@ -158,12 +159,14 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Albums list: search (albums and subalbums), group root albums by year or flat (profile-remembered); children stay under parent only while searching
 - [x] A person profile shows the person, photo, and tabs as soon as that record is ready, then loads the open tab and fills in the rest
 - [x] Albums can be marked Not on timeline: listed first, then Undated, then year and month; those albums stay off timelines while their pictures still appear. Their home pictures are stored at the library root under the album name, with subalbums as subfolders. Settings chooses which tab those albums open on, Gallery by default
+- [x] An imported folder can become a subalbum of an existing album, or be added directly to it, with the album picker
+- [x] Album settings can move an album to the library root or into another album with a browsable picker, and an album without pictures shows a subalbum cover
 - [x] Album/event galleries open oldest-first by date/time; other galleries stay newest-first
 - [x] Album/event cover edit icon + square-cropped picture picker (all pictures)
 - [x] Import Versions board: tabs with done checks; verso/version linking from batch; picker grid/list + suffix; filename under main tile; hover enlarge; unlink bins; editable suffix badge; size slider (gallery picture size); “Show all pictures” (off by default). Versos and versions are linked only by hand
 - [x] Import Albums board: folder and subfolder boxes, move selected pictures, check picture dates against the folder, and move files once when Albums is confirmed. Album folders use the start and end dates
 - [x] Import Albums pictures keep their shape at a shared height. Settings stores the gap between pictures in grids (3 px by default, down to 0). Import Review can set an album cover, and choosing a cover rewrites the square cover file
-- [x] After tagging a face, rematch unnamed faces in that album/import batch only (not the whole library)
+- [x] Opening a picture in the viewer matches its unnamed faces, that picture only (not the whole album or library). A whole-album or import-batch match runs at import and from the album or event People tab
 - [x] Album and event People tabs group sure suggestions by person and leftover untagged faces by the person with the highest match score; tagging during a match does not queue another match; a match button runs when faces remain
 - [x] On an album or event People tab, matching waits until every suggestion is confirmed or rejected, and tagging leftover untagged faces does not start a match. The match button scans the remaining unnamed faces. A person with no picture shows the default portrait.
 - [x] An album or event People tab can rescan faces on those pictures, and can start a match while unnamed faces remain.
@@ -171,6 +174,11 @@ Tick tasks (`- [x]`) as they are completed. Add a future idea here when it comes
 - [x] Import Review viewer: People panel open by default; all face boxes visible while open; crop hover highlights the box on the photo; wider resizable People panel (profile-remembered width)
 - [x] Several albums can be linked to one event, so each person's pictures of that event stay separate (for example "My pictures", "Seb's pictures" and "Professional photographer's pictures" of one wedding)
 - [x] Delete one picture, or an album or an event. Deleting an album or an event can leave its pictures in the library, or delete those pictures too, only after a confirmation that names what will be removed. Library files only; import sources stay untouched
+- [x] An album cover can be any picture of the album or its subalbums
+- [x] A picture whose date was removed leaves the timeline: only a named event lends its date, and numbers inside a file name such as `IMG_20261230_0001` are not read as years
+- [x] Import History shows the pictures of each import in a collapsible section, and deleting an import removes only the albums it leaves empty
+- [x] Statistics screen: overview, dates, people, places and albums
+- [x] Statistics overview over the full page: ring charts, decades, weekdays and hours, completeness, and highlights
 - [ ] Smart albums (saved searches) (leave for later development, do not do during milestone 6)
 - [x] Tags/keywords management
 - [x] Full home screen: recent activity, needs attention, quick access, featured people

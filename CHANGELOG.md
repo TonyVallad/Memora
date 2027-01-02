@@ -6,6 +6,26 @@ Write new entries under Unreleased while the change is only on your machine. The
 
 ## Unreleased
 
+## 2027-01-02
+
+- The picture details panel lists only the albums of the picture: its album and the albums above it, each with a box to add or remove the picture, instead of every album in the library.
+- Opening a picture in the viewer matches its unnamed faces against tagged people, for that picture only. Tagging someone no longer starts a match. A whole-album or import-batch match still runs at import and from the album or event People tab.
+- Adding a version no longer refuses a file whose image is already in the library: a duplicate can be added as another version of the picture.
+- The Albums step of an import has a destination for each imported folder: a new album in the library root as before, a new album inside an existing album, or everything added directly to an existing album. Subalbums join the ones that already have the same name. The album picker is also used to add selected pictures to an existing album.
+- The back arrow inside a subalbum opens its parent album instead of the Albums page.
+- The picture count on an album cover includes the pictures of all its subalbums.
+- Moving pictures into an album never replaces a file with the same name: the incoming one is numbered, such as `photo (2).jpg`. Two pictures with the same name can also be moved together, which used to block the move.
+- After an import, the pictures already in the library can be listed with the album and file where each one is, and any of them can be imported anyway as a separate copy. They join the open import review. Files that could not be imported are also shown above the review.
+- An album that only has subalbums shows the cover of one of them.
+- The cover of an album can be any picture from its subalbums, at any depth.
+- Pictures whose date was removed no longer appear on the timeline under an old year such as 1230. Only a named event gives its date to an undated picture, also in search, on the map and on Home.
+- A number inside a file name is no longer read as a year: `IMG_20261230_0001.jpg` and `IMG_0276.jpg` give no date. A year in a file name must be between 1800 and 2100.
+- The profile picture at the bottom left is square with slightly rounded corners.
+- Deleting an import deletes all its pictures, and only the albums left with no pictures and no subalbums. Albums that still hold something are kept.
+- Import History can show the pictures of each import. They load when the section is opened.
+- A Statistics page with the size of the library, pictures by year and month, face tagging, most tagged people, places and largest albums. Its Overview fills the page with ring charts (faces, people per picture, cameras, date precision), pictures per decade, weekday and hour, how complete the library is, and highlights such as the oldest picture and the busiest day.
+- Album settings can move an album to the library root or into another album or subalbum, with a picker to browse and search albums. Moving to the root turns Not on timeline on, and moving into an album takes that album's setting.
+
 ## 2026-12-29
 
 - The sidebar import progress line sits directly above the profile block at the bottom of the sidebar, instead of floating in the middle of the list.

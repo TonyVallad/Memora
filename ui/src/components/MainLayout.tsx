@@ -36,6 +36,7 @@ import {
   type SearchChip,
 } from "./SearchSection";
 import { SettingsSection } from "./SettingsSection";
+import { StatisticsSection } from "./StatisticsSection";
 import { TreeSection } from "./TreeSection";
 
 const SECTIONS = [
@@ -47,6 +48,7 @@ const SECTIONS = [
   "map",
   "people",
   "tree",
+  "statistics",
   "settings",
 ] as const;
 type Section = (typeof SECTIONS)[number] | "search";
@@ -411,6 +413,23 @@ function Shell({ profile, profiles, meByProfile, thumbnailsDir, libraryPath, onC
                 return;
               }
               setPersonId(null);
+            }}
+          />
+        );
+      case "statistics":
+        return (
+          <StatisticsSection
+            libraryPath={libraryPath}
+            hour24={profile.clock24h ?? true}
+            registerVersionDrop={registerVersionDrop}
+            onOpenPerson={(id) => {
+              setPersonFromPicture(null);
+              setPersonId(id);
+              setSection("people");
+            }}
+            onOpenAlbum={(albumId) => {
+              setAlbumFocus(albumId);
+              setSection("albums");
             }}
           />
         );

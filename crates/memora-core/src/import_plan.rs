@@ -30,8 +30,11 @@ pub struct PlanAlbumView {
     pub parent_plan_id: Option<Uuid>,
     pub parent_album_id: Option<Uuid>,
     pub existing_album_id: Option<Uuid>,
-    #[serde(skip)]
     pub created_album_id: Option<Uuid>,
+    /// The content of this folder goes directly into the existing album.
+    pub merged: bool,
+    /// Subalbum with the same name, already in the album this one is merged into.
+    pub joined_album_id: Option<Uuid>,
     pub on_timeline: bool,
     pub picture_ids: Vec<Uuid>,
     pub cover: Option<PictureThumb>,
@@ -111,7 +114,8 @@ pub struct PlanDateEdit {
     pub day_date: Option<PartialDate>,
 }
 
-/// Builds the default album plan from import folders when none exists yet.
+/// Builds the default album plan from import folders when none exists yet. Pictures that
+/// joined the import afterwards are added to an existing plan.
 pub fn ensure_plan(conn: &Connection, batch_id: Uuid) -> Result<()> {
     let planned: i64 = conn.query_row(
         "SELECT COUNT(*) FROM import_plan_picture WHERE batch_id = ?1",
@@ -119,7 +123,7 @@ pub fn ensure_plan(conn: &Connection, batch_id: Uuid) -> Result<()> {
         |row| row.get(0),
     )?;
     if planned > 0 {
-        return Ok(());
+        return plan_late_pictures(conn, batch_id);
     }
     let items = batch_items(conn, batch_id)?;
     if items.is_empty() {
@@ -161,13 +165,45 @@ pub fn ensure_plan(conn: &Connection, batch_id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// A late picture goes where most pictures of its source folder are planned, or stays
+/// without an album.
+fn plan_late_pictures(conn: &Connection, batch_id: Uuid) -> Result<()> {
+    let added = conn.execute(
+        "INSERT INTO import_plan_picture (batch_id, picture_id, plan_album_id)
+         SELECT late.batch_id, late.picture_id, (
+             SELECT planned.plan_album_id
+               FROM import_item AS sibling
+               JOIN import_plan_picture AS planned
+                 ON planned.batch_id = sibling.batch_id
+                AND planned.picture_id = sibling.picture_id
+              WHERE sibling.batch_id = late.batch_id
+                AND sibling.source_id = late.source_id
+                AND sibling.folder = late.folder
+              GROUP BY planned.plan_album_id
+              ORDER BY COUNT(*) DESC, planned.plan_album_id
+              LIMIT 1
+         )
+           FROM import_item AS late
+          WHERE late.batch_id = ?1
+            AND NOT EXISTS (
+              SELECT 1 FROM import_plan_picture AS known
+               WHERE known.batch_id = late.batch_id AND known.picture_id = late.picture_id
+            )",
+        params![batch_id.to_string()],
+    )?;
+    if added > 0 {
+        tracing::debug!(%batch_id, pictures = added, "late pictures added to the album plan");
+    }
+    Ok(())
+}
+
 pub fn album_board(conn: &Connection, batch_id: Uuid) -> Result<ImportAlbumBoard> {
     ensure_plan(conn, batch_id)?;
-    let mut albums = load_plan_albums(conn, batch_id)?;
+    let mut albums = load_placed_albums(conn, batch_id)?;
     for album in &mut albums {
         album.picture_ids = plan_pictures(conn, batch_id, album.id)?;
         album.cover = cover_for(conn, album)?;
-        album.adding = album.existing_album_id.is_some() && !album.picture_ids.is_empty();
+        album.adding = receiving_album(album).is_some() && !album.picture_ids.is_empty();
     }
     let loose = loose_plan_pictures(conn, batch_id)?;
     tracing::debug!(
@@ -296,6 +332,177 @@ pub fn use_existing_album(
     Ok(plan_id)
 }
 
+/// Chooses where a main album of the import goes: the library root (`None`), inside an
+/// existing album, or, with `merge`, its content directly into that album.
+pub fn set_destination(
+    conn: &Connection,
+    batch_id: Uuid,
+    plan_album_id: Uuid,
+    album_id: Option<Uuid>,
+    merge: bool,
+) -> Result<()> {
+    ensure_plan(conn, batch_id)?;
+    let albums = load_plan_albums(conn, batch_id)?;
+    let current = albums
+        .iter()
+        .find(|album| album.id == plan_album_id)
+        .ok_or(CoreError::ImportChoice)?;
+    let movable =
+        current.parent_plan_id.is_none() && (current.existing_album_id.is_none() || current.merged);
+    if !movable || (merge && album_id.is_none()) {
+        return Err(CoreError::ImportChoice);
+    }
+    if let Some(album_id) = album_id {
+        organize::album(conn, album_id)?;
+        for created in created_under(&albums, plan_album_id) {
+            if organize::album_is_descendant(conn, album_id, created)? {
+                return Err(CoreError::RelationshipCycle);
+            }
+        }
+    }
+    let target = album_id.map(|id| id.to_string());
+    // The same album in both columns marks a merge; see `is_merged`.
+    conn.execute(
+        "UPDATE import_plan_album SET parent_album_id = ?2, existing_album_id = ?3 WHERE id = ?1",
+        params![
+            plan_album_id.to_string(),
+            target,
+            if merge { target.as_deref() } else { None }
+        ],
+    )?;
+    tracing::info!(%batch_id, %plan_album_id, ?album_id, merge, "import destination saved");
+    Ok(())
+}
+
+/// A merged plan album names its target as both parent and existing album. A row made for
+/// hand-picked pictures keeps the parent of the existing album, which is never itself.
+fn is_merged(parent_album_id: Option<Uuid>, existing_album_id: Option<Uuid>) -> bool {
+    existing_album_id.is_some() && existing_album_id == parent_album_id
+}
+
+/// Library albums already created for a plan album and the ones nested in it.
+fn created_under(albums: &[PlanAlbumView], id: Uuid) -> Vec<Uuid> {
+    let mut found = Vec::new();
+    let mut queue = vec![id];
+    while let Some(current) = queue.pop() {
+        for album in albums {
+            if album.id == current {
+                found.extend(album.created_album_id);
+            }
+            if album.parent_plan_id == Some(current) {
+                queue.push(album.id);
+            }
+        }
+    }
+    found
+}
+
+/// Existing album that receives the pictures of a plan album.
+fn receiving_album(album: &PlanAlbumView) -> Option<Uuid> {
+    album.existing_album_id.or(album.joined_album_id)
+}
+
+/// Where a plan album stands in the library.
+struct Place {
+    /// `None` while the album still has to be created.
+    album_id: Option<Uuid>,
+    /// Subalbums join the ones with the same name in this album.
+    joins: bool,
+    /// Timeline setting taken from the existing album above, if there is one.
+    on_timeline: Option<bool>,
+}
+
+fn host_album(album: &PlanAlbumView, parent: Option<&Place>) -> Option<Uuid> {
+    parent
+        .and_then(|place| place.album_id)
+        .or(album.parent_album_id)
+}
+
+fn place_of(conn: &Connection, album: &PlanAlbumView, parent: Option<&Place>) -> Result<Place> {
+    if let Some(existing) = album.existing_album_id {
+        return Ok(Place {
+            album_id: Some(existing),
+            joins: album.merged,
+            on_timeline: Some(organize::album(conn, existing)?.on_timeline),
+        });
+    }
+    let on_timeline = match (parent, album.parent_album_id) {
+        (Some(place), _) => place.on_timeline,
+        (None, Some(host)) => Some(organize::album(conn, host)?.on_timeline),
+        (None, None) => None,
+    };
+    if let Some(Place {
+        album_id: Some(host),
+        joins: true,
+        ..
+    }) = parent
+        && let Some(found) = same_subalbum(conn, album, *host)?
+    {
+        return Ok(Place {
+            album_id: Some(found),
+            joins: true,
+            on_timeline,
+        });
+    }
+    Ok(Place {
+        album_id: album.created_album_id,
+        joins: false,
+        on_timeline,
+    })
+}
+
+/// A subalbum of `host` with the same name, unless its dates contradict the folder dates.
+fn same_subalbum(conn: &Connection, album: &PlanAlbumView, host: Uuid) -> Result<Option<Uuid>> {
+    let mut stmt =
+        conn.prepare("SELECT id, name FROM album WHERE parent_id = ?1 ORDER BY created_at, id")?;
+    let subalbums = stmt
+        .query_map(params![host.to_string()], |row| {
+            Ok((
+                parse_uuid(&row.get::<_, String>(0)?)?,
+                row.get::<_, String>(1)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let wanted = album.name.trim().to_lowercase();
+    let folder = folder_dates(conn, album.id)?;
+    for (id, name) in subalbums {
+        if Some(id) == album.created_album_id || name.trim().to_lowercase() != wanted {
+            continue;
+        }
+        let known = organize::album(conn, id)?;
+        let overlap = match (folder.start, known.display_start) {
+            (Some(from), Some(start)) => dates::ranges_overlap(
+                (from, folder.end.unwrap_or(from)),
+                (start, known.display_end.unwrap_or(start)),
+            ),
+            _ => true,
+        };
+        if overlap {
+            return Ok(Some(id));
+        }
+    }
+    Ok(None)
+}
+
+/// Plan albums with the subalbums they join and the timeline setting they will take.
+fn load_placed_albums(conn: &Connection, batch_id: Uuid) -> Result<Vec<PlanAlbumView>> {
+    let mut albums = load_plan_albums(conn, batch_id)?;
+    let mut order: Vec<usize> = (0..albums.len()).collect();
+    order.sort_by_key(|index| parent_depth(conn, &albums[*index]).unwrap_or(0));
+    let mut places: HashMap<Uuid, Place> = HashMap::new();
+    for index in order {
+        let album = &mut albums[index];
+        let parent = album.parent_plan_id.and_then(|id| places.get(&id));
+        let place = place_of(conn, album, parent)?;
+        if album.existing_album_id.is_none() && place.album_id != album.created_album_id {
+            album.joined_album_id = place.album_id;
+        }
+        album.on_timeline = place.on_timeline.unwrap_or(album.on_timeline);
+        places.insert(album.id, place);
+    }
+    Ok(albums)
+}
+
 pub fn update_album(conn: &Connection, batch_id: Uuid, edit: &PlanAlbumEdit) -> Result<()> {
     let current = plan_album(conn, batch_id, edit.id)?;
     if current.existing_album_id.is_some() {
@@ -312,7 +519,10 @@ pub fn update_album(conn: &Connection, batch_id: Uuid, edit: &PlanAlbumEdit) -> 
     }
     conn.execute(
         "UPDATE import_plan_album
-         SET name = ?2, on_timeline = ?3, latitude = ?4, longitude = ?5, location_precision = ?6
+         SET name = ?2,
+             on_timeline = CASE WHEN parent_plan_id IS NULL AND parent_album_id IS NULL
+                                THEN ?3 ELSE on_timeline END,
+             latitude = ?4, longitude = ?5, location_precision = ?6
          WHERE id = ?1",
         params![
             edit.id.to_string(),
@@ -328,7 +538,7 @@ pub fn update_album(conn: &Connection, batch_id: Uuid, edit: &PlanAlbumEdit) -> 
 
 pub fn date_board(conn: &Connection, batch_id: Uuid) -> Result<ImportDateBoard> {
     ensure_plan(conn, batch_id)?;
-    let albums = load_plan_albums(conn, batch_id)?;
+    let albums = load_placed_albums(conn, batch_id)?;
     let pictured = pictured_albums(conn, batch_id, &albums)?;
     let mut views = Vec::new();
     for album in &albums {
@@ -406,35 +616,34 @@ pub fn apply(root: &Path, conn: &mut Connection, batch_id: Uuid) -> Result<()> {
     let mut albums = load_plan_albums(conn, batch_id)?;
     albums.sort_by_key(|album| parent_depth(conn, album).unwrap_or(0));
     let pictured = pictured_albums(conn, batch_id, &albums)?;
-    let batch_pictures = batch_picture_ids(conn, batch_id)?;
     let mut decided = HashMap::new();
     for album in &albums {
         let pictures = plan_pictures(conn, batch_id, album.id)?;
         decided.insert(album.id, date_view(conn, batch_id, album, &pictures)?);
     }
     rewrite_import_files(root, conn, batch_id, &albums, &decided)?;
-    let mut created: HashMap<Uuid, Uuid> = HashMap::new();
+    let mut places: HashMap<Uuid, Place> = HashMap::new();
     for album in &albums {
         let pictures = plan_pictures(conn, batch_id, album.id)?;
         let date = decided
             .get(&album.id)
             .cloned()
             .ok_or(CoreError::ImportChoice)?;
-        let keep = !pictures.is_empty()
-            || has_pictured_descendant(&albums, album.id, &pictured)
-            || album.created_album_id.is_some();
-        let album_id = if let Some(existing) = album.existing_album_id {
-            existing
-        } else if let Some(existing) = album.created_album_id {
-            existing
-        } else if !keep {
+        let wanted = !pictures.is_empty() || has_pictured_descendant(&albums, album.id, &pictured);
+        let parent = album.parent_plan_id.and_then(|id| places.get(&id));
+        let host = host_album(album, parent);
+        let place = place_of(conn, album, parent)?;
+        let on_timeline = place.on_timeline.unwrap_or(album.on_timeline);
+        let receives = place.album_id.is_some() && place.album_id != album.created_album_id;
+        let album_id = if let Some(known) = place.album_id {
+            if !receives && wanted && organize::album(conn, known)?.parent_id != host {
+                organize::move_album(root, conn, known, host, on_timeline)?;
+            }
+            known
+        } else if !wanted {
             continue;
         } else {
-            let parent = album
-                .parent_plan_id
-                .and_then(|id| created.get(&id).copied())
-                .or(album.parent_album_id);
-            let made = organize::create_child_album(conn, &album.name, parent)?;
+            let made = organize::create_child_album(conn, &album.name, host)?;
             conn.execute(
                 "UPDATE import_plan_album SET created_album_id = ?2 WHERE id = ?1",
                 params![album.id.to_string(), made.id.to_string()],
@@ -442,27 +651,20 @@ pub fn apply(root: &Path, conn: &mut Connection, batch_id: Uuid) -> Result<()> {
             remember_batch_album(conn, batch_id, made.id)?;
             made.id
         };
-        created.insert(album.id, album_id);
-        if album.existing_album_id.is_some() {
-            let planned: std::collections::HashSet<Uuid> = pictures.iter().copied().collect();
-            let mut drop = Vec::new();
-            for picture_id in &batch_pictures {
-                if planned.contains(picture_id) {
-                    continue;
-                }
-                if picture_album(conn, *picture_id)? == Some(album_id) {
-                    drop.push(*picture_id);
-                }
-            }
-            if !drop.is_empty() {
-                organize::remove_album_pictures(root, conn, album_id, &drop)?;
-            }
-            if !pictures.is_empty() {
-                organize::add_album_pictures(root, conn, album_id, &pictures)?;
-            }
-        } else {
-            organize::set_album_pictures(root, conn, album_id, &pictures)?;
-            organize::set_album_on_timeline(root, conn, album_id, album.on_timeline)?;
+        places.insert(
+            album.id,
+            Place {
+                album_id: Some(album_id),
+                ..place
+            },
+        );
+        // Adding takes each picture out of its previous album. Several plan albums can end in
+        // the same album, so the pictures already there are left alone.
+        if !pictures.is_empty() {
+            organize::add_album_pictures(root, conn, album_id, &pictures)?;
+        }
+        if !receives {
+            organize::set_album_on_timeline(root, conn, album_id, on_timeline)?;
             organize::set_album_dates(root, conn, album_id, &date.date_mode, date.start, date.end)?;
             let (start_time, end_time) = album_times_after_rewrite(conn, &pictures, &date)?;
             organize::set_album_times(conn, album_id, start_time, end_time)?;
@@ -500,7 +702,33 @@ pub fn apply(root: &Path, conn: &mut Connection, batch_id: Uuid) -> Result<()> {
             organize::remove_album_pictures(root, conn, album_id, &[*picture_id])?;
         }
     }
-    tracing::info!(%batch_id, albums = created.len(), "import album plan applied");
+    forget_unused_albums(conn, &albums, &places)?;
+    organize::forget_absent_covers(conn)?;
+    crate::album_people::refresh(conn)?;
+    tracing::info!(%batch_id, albums = places.len(), "import album plan applied");
+    Ok(())
+}
+
+/// Albums created by an earlier confirmation that the plan no longer uses. The ones left
+/// empty are deleted.
+fn forget_unused_albums(
+    conn: &Connection,
+    albums: &[PlanAlbumView],
+    places: &HashMap<Uuid, Place>,
+) -> Result<()> {
+    for album in albums.iter().rev() {
+        let Some(created) = album.created_album_id else {
+            continue;
+        };
+        if places.get(&album.id).and_then(|place| place.album_id) == Some(created) {
+            continue;
+        }
+        conn.execute(
+            "UPDATE import_plan_album SET created_album_id = NULL WHERE id = ?1",
+            params![album.id.to_string()],
+        )?;
+        organize::delete_unused_album(conn, created)?;
+    }
     Ok(())
 }
 
@@ -556,7 +784,7 @@ fn date_view(
         picture_start,
         picture_end,
         correspond,
-        existing: album.existing_album_id.is_some(),
+        existing: receiving_album(album).is_some(),
         date_mode,
         start,
         end,
@@ -659,6 +887,8 @@ fn load_plan_albums(conn: &Connection, batch_id: Uuid) -> Result<Vec<PlanAlbumVi
             parent_album_id: row.parent_album_id,
             existing_album_id: row.existing_album_id,
             created_album_id: row.created_album_id,
+            merged: is_merged(row.parent_album_id, row.existing_album_id),
+            joined_album_id: None,
             on_timeline: row.on_timeline,
             picture_ids: Vec::new(),
             cover: None,
@@ -672,7 +902,7 @@ fn load_plan_albums(conn: &Connection, batch_id: Uuid) -> Result<Vec<PlanAlbumVi
 }
 
 fn cover_for(conn: &Connection, album: &PlanAlbumView) -> Result<Option<PictureThumb>> {
-    if let Some(existing) = album.existing_album_id {
+    if let Some(existing) = receiving_album(album) {
         return Ok(organize::list_albums(conn)?
             .into_iter()
             .find(|item| item.id == existing)
@@ -703,30 +933,6 @@ fn has_pictured_descendant(albums: &[PlanAlbumView], id: Uuid, pictured: &[Uuid]
         album.parent_plan_id == Some(id)
             && (pictured.contains(&album.id) || has_pictured_descendant(albums, album.id, pictured))
     })
-}
-
-fn batch_picture_ids(conn: &Connection, batch_id: Uuid) -> Result<Vec<Uuid>> {
-    let mut stmt =
-        conn.prepare("SELECT picture_id FROM import_plan_picture WHERE batch_id = ?1")?;
-    let rows = stmt.query_map(params![batch_id.to_string()], |row| {
-        parse_uuid(&row.get::<_, String>(0)?)
-    })?;
-    rows.collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(CoreError::from)
-}
-
-fn picture_album(conn: &Connection, picture_id: Uuid) -> Result<Option<Uuid>> {
-    let album_id: Option<String> = conn
-        .query_row(
-            "SELECT album_id FROM picture WHERE id = ?1",
-            params![picture_id.to_string()],
-            |row| row.get(0),
-        )
-        .optional()?
-        .flatten();
-    album_id
-        .map(|value| Uuid::parse_str(&value).map_err(|_| CoreError::ImportChoice))
-        .transpose()
 }
 
 fn plan_pictures(conn: &Connection, batch_id: Uuid, plan_id: Uuid) -> Result<Vec<Uuid>> {
@@ -764,7 +970,9 @@ fn plan_album(conn: &Connection, batch_id: Uuid, id: Uuid) -> Result<PlanAlbumVi
 
 fn existing_plan(conn: &Connection, batch_id: Uuid, album_id: Uuid) -> Result<Option<Uuid>> {
     conn.query_row(
-        "SELECT id FROM import_plan_album WHERE batch_id = ?1 AND existing_album_id = ?2",
+        "SELECT id FROM import_plan_album
+          WHERE batch_id = ?1 AND existing_album_id = ?2
+            AND parent_album_id IS NOT existing_album_id",
         params![batch_id.to_string(), album_id.to_string()],
         |row| parse_uuid(&row.get::<_, String>(0)?),
     )
@@ -1215,6 +1423,258 @@ mod tests {
             params![id.to_string(), event.to_string(), year, month, day],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn deleting_an_import_removes_only_the_albums_it_leaves_empty() {
+        let root = tempfile::tempdir().unwrap();
+        let mut conn = open_in_memory().unwrap();
+        for id in 1..=4 {
+            add_picture(&conn, Uuid::from_u128(id), 2021, 11, 15);
+        }
+        let imported: Vec<ImportedPicture> = (1..=3)
+            .map(|id| ImportedPicture {
+                picture_id: Uuid::from_u128(id),
+                source_id: "src".into(),
+                folder: String::new(),
+            })
+            .collect();
+        let batch = intake::record(&mut conn, &imported).unwrap().unwrap();
+        let album = |name: &str, parent: Option<Uuid>, pictures: &[u128]| {
+            let id = organize::create_child_album(&conn, name, parent)
+                .unwrap()
+                .id;
+            let pictures: Vec<Uuid> = pictures.iter().map(|id| Uuid::from_u128(*id)).collect();
+            organize::set_album_pictures(root.path(), &conn, id, &pictures).unwrap();
+            id
+        };
+        // Emptied, along with the parent that only held it.
+        let parent = album("Parent", None, &[]);
+        let emptied = album("Emptied", Some(parent), &[1]);
+        // Created by the import, but it also holds a picture from elsewhere.
+        let shared = album("Shared", None, &[2, 4]);
+        // Left with no pictures of its own, but still with a subalbum.
+        let holder = album("Holder", None, &[3]);
+        let kept_child = album("Kept child", Some(holder), &[]);
+        remember_batch_album(&conn, batch, shared).unwrap();
+
+        assert_eq!(intake::batch_pictures(&conn, batch).unwrap().len(), 3);
+        let removed = intake::delete_batch(root.path(), root.path(), &mut conn, batch).unwrap();
+        assert_eq!(removed, 3);
+        let mut left: Vec<Uuid> = organize::list_albums(&conn)
+            .unwrap()
+            .iter()
+            .map(|album| album.id)
+            .collect();
+        left.sort();
+        let mut expected = vec![shared, holder, kept_child];
+        expected.sort();
+        assert_eq!(left, expected);
+        assert!(!left.contains(&emptied));
+        assert!(catalog::picture_exists(&conn, Uuid::from_u128(4)).unwrap());
+        assert!(intake::batch_pictures(&conn, batch).is_err());
+    }
+
+    #[test]
+    fn pictures_that_join_later_follow_their_source_folder() {
+        let mut conn = open_in_memory().unwrap();
+        let from = |id: u128, folder: &str| ImportedPicture {
+            picture_id: Uuid::from_u128(id),
+            source_id: "src".into(),
+            folder: folder.into(),
+        };
+        for id in 1..=3 {
+            add_picture(&conn, Uuid::from_u128(id), 2021, 11, 15);
+        }
+        let batch = intake::record(&mut conn, &[from(1, "Day 1")])
+            .unwrap()
+            .unwrap();
+        album_board(&conn, batch).unwrap();
+        intake::set_phase(&conn, batch, "tag").unwrap();
+
+        let joined =
+            intake::record_in_open_review(&mut conn, &[from(2, "Day 1"), from(3, "Day 2")])
+                .unwrap()
+                .unwrap();
+
+        assert_eq!(joined, batch);
+        let review = intake::review(&conn).unwrap().unwrap();
+        assert_eq!(review.phase, "versions");
+        let board = album_board(&conn, batch).unwrap();
+        let day_one = board
+            .albums
+            .iter()
+            .find(|album| album.name == "Day 1")
+            .unwrap();
+        assert_eq!(day_one.picture_ids.len(), 2);
+        assert_eq!(board.loose, vec![Uuid::from_u128(3)]);
+    }
+
+    /// Imports "New Album" (picture 1) with a subfolder "Sub 1" (picture 2).
+    fn new_album_import(conn: &mut Connection) -> (Uuid, Uuid) {
+        for id in 1..=2 {
+            add_picture(conn, Uuid::from_u128(id), 2021, 11, 15);
+        }
+        let from = |id: u128, folder: &str| ImportedPicture {
+            picture_id: Uuid::from_u128(id),
+            source_id: "src".into(),
+            folder: folder.into(),
+        };
+        let batch = intake::record(conn, &[from(1, ""), from(2, "Sub 1")])
+            .unwrap()
+            .unwrap();
+        conn.execute("UPDATE import_source SET name = 'New Album'", [])
+            .unwrap();
+        let board = album_board(conn, batch).unwrap();
+        let main = board
+            .albums
+            .iter()
+            .find(|album| album.name == "New Album")
+            .unwrap();
+        (batch, main.id)
+    }
+
+    /// Library albums as "Parent/Album: own pictures", sorted.
+    fn tree(conn: &Connection) -> Vec<String> {
+        let albums = organize::list_albums(conn).unwrap();
+        let name = |id: Uuid| &albums.iter().find(|album| album.id == id).unwrap().name;
+        let mut rows: Vec<String> = albums
+            .iter()
+            .map(|album| match album.parent_id {
+                Some(parent) => {
+                    format!("{}/{}: {}", name(parent), album.name, album.picture_count)
+                }
+                None => format!("{}: {}", album.name, album.picture_count),
+            })
+            .collect();
+        rows.sort();
+        rows
+    }
+
+    #[test]
+    fn an_imported_folder_becomes_a_root_album_by_default() {
+        let mut conn = open_in_memory().unwrap();
+        let (batch, _) = new_album_import(&mut conn);
+        apply(Path::new("."), &mut conn, batch).unwrap();
+        assert_eq!(tree(&conn), ["New Album/Sub 1: 1", "New Album: 1"]);
+    }
+
+    #[test]
+    fn an_imported_folder_can_become_a_subalbum() {
+        let root = Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let family = organize::create_album(&conn, "Family").unwrap().id;
+        organize::set_album_on_timeline(root, &conn, family, false).unwrap();
+        let (batch, main) = new_album_import(&mut conn);
+        set_destination(&conn, batch, main, Some(family), false).unwrap();
+        let board = album_board(&conn, batch).unwrap();
+        assert!(board.albums.iter().all(|album| !album.on_timeline));
+
+        apply(root, &mut conn, batch).unwrap();
+        assert_eq!(
+            tree(&conn),
+            ["Family/New Album: 1", "Family: 0", "New Album/Sub 1: 1"]
+        );
+        for album in organize::list_albums(&conn).unwrap() {
+            assert!(!organize::album(&conn, album.id).unwrap().on_timeline);
+        }
+    }
+
+    #[test]
+    fn imported_content_can_go_straight_into_an_existing_album() {
+        let root = Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let family = organize::create_album(&conn, "Family").unwrap().id;
+        let known = Uuid::from_u128(9);
+        add_picture(&conn, known, 2020, 1, 1);
+        organize::set_album_pictures(root, &conn, family, &[known]).unwrap();
+        let (batch, main) = new_album_import(&mut conn);
+        set_destination(&conn, batch, main, Some(family), true).unwrap();
+        for _ in 0..2 {
+            apply(root, &mut conn, batch).unwrap();
+            assert_eq!(tree(&conn), ["Family/Sub 1: 1", "Family: 2"]);
+        }
+    }
+
+    #[test]
+    fn merged_subalbums_join_the_one_with_the_same_name() {
+        let root = Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let family = organize::create_album(&conn, "Family").unwrap().id;
+        let sub = organize::create_child_album(&conn, "sub 1", Some(family))
+            .unwrap()
+            .id;
+        let known = Uuid::from_u128(9);
+        add_picture(&conn, known, 2020, 1, 1);
+        organize::set_album_pictures(root, &conn, sub, &[known]).unwrap();
+        let (batch, main) = new_album_import(&mut conn);
+        set_destination(&conn, batch, main, Some(family), true).unwrap();
+        let joined = |conn: &Connection| {
+            let board = album_board(conn, batch).unwrap();
+            let album = board.albums.iter().find(|album| album.name == "Sub 1");
+            album.unwrap().joined_album_id
+        };
+        assert_eq!(joined(&conn), Some(sub));
+
+        // A folder dated in another year is another album.
+        conn.execute(
+            "UPDATE import_plan_album
+                SET folder_start_precision = 'year', folder_start_year = 2021
+              WHERE name = 'Sub 1'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(joined(&conn), None);
+        conn.execute(
+            "UPDATE import_plan_album SET folder_start_year = 2020 WHERE name = 'Sub 1'",
+            [],
+        )
+        .unwrap();
+
+        apply(root, &mut conn, batch).unwrap();
+        assert_eq!(tree(&conn), ["Family/sub 1: 2", "Family: 1"]);
+    }
+
+    #[test]
+    fn a_new_destination_moves_the_albums_already_created() {
+        let root = Path::new(".");
+        let mut conn = open_in_memory().unwrap();
+        let family = organize::create_album(&conn, "Family").unwrap().id;
+        let (batch, main) = new_album_import(&mut conn);
+        apply(root, &mut conn, batch).unwrap();
+
+        set_destination(&conn, batch, main, Some(family), false).unwrap();
+        apply(root, &mut conn, batch).unwrap();
+        assert_eq!(
+            tree(&conn),
+            ["Family/New Album: 1", "Family: 0", "New Album/Sub 1: 1"]
+        );
+
+        set_destination(&conn, batch, main, Some(family), true).unwrap();
+        apply(root, &mut conn, batch).unwrap();
+        assert_eq!(tree(&conn), ["Family/Sub 1: 1", "Family: 1"]);
+
+        set_destination(&conn, batch, main, None, false).unwrap();
+        apply(root, &mut conn, batch).unwrap();
+        assert_eq!(
+            tree(&conn),
+            ["Family: 0", "New Album/Sub 1: 1", "New Album: 1"]
+        );
+    }
+
+    #[test]
+    fn an_import_cannot_go_inside_an_album_it_created() {
+        let mut conn = open_in_memory().unwrap();
+        let (batch, main) = new_album_import(&mut conn);
+        apply(Path::new("."), &mut conn, batch).unwrap();
+        for album in organize::list_albums(&conn).unwrap() {
+            for merge in [false, true] {
+                assert!(matches!(
+                    set_destination(&conn, batch, main, Some(album.id), merge),
+                    Err(CoreError::RelationshipCycle)
+                ));
+            }
+        }
     }
 
     #[test]

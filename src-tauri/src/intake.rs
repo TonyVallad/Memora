@@ -1,5 +1,6 @@
 //! Import review: confirm albums and events, then tag people. No business logic here.
 
+use memora_core::catalog::PictureThumb;
 use memora_core::import_plan::{
     self, ImportAlbumBoard, ImportDateBoard, PlanAlbumEdit, PlanDateEdit,
 };
@@ -124,6 +125,25 @@ pub fn use_existing_import_album(
 }
 
 #[tauri::command]
+pub fn set_import_destination(
+    state: State<'_, AppState>,
+    batch_id: Uuid,
+    plan_album_id: Uuid,
+    album_id: Option<Uuid>,
+    merge: bool,
+) -> CommandResult<()> {
+    let inner = state.lock();
+    let library = inner.library()?;
+    Ok(import_plan::set_destination(
+        library.conn(),
+        batch_id,
+        plan_album_id,
+        album_id,
+        merge,
+    )?)
+}
+
+#[tauri::command]
 pub fn update_import_album(
     state: State<'_, AppState>,
     batch_id: Uuid,
@@ -202,6 +222,30 @@ pub fn list_import_batches(state: State<'_, AppState>) -> CommandResult<Vec<Impo
     let inner = state.lock();
     let library = inner.library()?;
     Ok(intake::list_batches(library.conn())?)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportBatchPictures {
+    thumbnails_dir: String,
+    pictures: Vec<PictureThumb>,
+}
+
+#[tauri::command]
+pub async fn import_batch_pictures(
+    state: State<'_, AppState>,
+    batch_id: Uuid,
+) -> CommandResult<ImportBatchPictures> {
+    let access = state.lock().library_access()?;
+    let thumbnails_dir = access.thumbnails_dir.display().to_string();
+    let pictures = run_blocking(access, move |access| {
+        memora_core::db::retry_busy(|| intake::batch_pictures(&access.conn, batch_id))
+    })
+    .await?;
+    Ok(ImportBatchPictures {
+        thumbnails_dir,
+        pictures,
+    })
 }
 
 #[tauri::command]

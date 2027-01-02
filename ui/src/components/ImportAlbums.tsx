@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
+import { albumTrail, albumTreeIds } from "../albumTree";
 import {
   api,
   type AlbumSummary,
@@ -15,10 +16,12 @@ import { formatPartialDate } from "../dates";
 import { useLanguage, useT } from "../i18n";
 import { SizeSlider, thumbStyle, usePreviewSizes } from "../previewSize";
 import { useAction } from "../useAction";
+import { AlbumPicker } from "./AlbumPicker";
 import { ErrorText } from "./ErrorText";
 import { PictureHover } from "./FaceCrop";
 import { ImportAlbumDates } from "./ImportDates";
 import { ImportStepBar, type ImportPhase } from "./ImportStepBar";
+import { MoveToAlbumIcon } from "./MoveToAlbumDialog";
 import { PartialDatePicker } from "./PartialDatePicker";
 import { Thumbnail } from "./Thumbnail";
 
@@ -70,6 +73,16 @@ export function ImportAlbums({
     });
   };
 
+  const addToExisting = (albumId: string) => {
+    void run(async () => {
+      await api.useExistingImportAlbum(batchId, albumId, [...selected]);
+      setSelected(new Set());
+      setDialog(null);
+      setBoard(await api.importAlbumBoard(batchId));
+      setDates((await api.importDateBoard(batchId)).albums);
+    });
+  };
+
   const roots = board?.albums.filter((album) => album.parentPlanId === null) ?? [];
 
   return (
@@ -113,6 +126,7 @@ export function ImportAlbums({
                 key={album.id}
                 album={album}
                 albums={board.albums}
+                existing={board.existing}
                 pictures={byId}
                 thumbnailsDir={thumbnailsDir}
                 selected={selected}
@@ -137,9 +151,28 @@ export function ImportAlbums({
           </div>
         )}
       </div>
-      {dialog && board && (
-        <MoveDialog
-          mode={dialog}
+      {dialog === "existing" && board && (
+        <AlbumPicker
+          title={t("import-album-existing")}
+          albums={board.existing}
+          thumbnailsDir={thumbnailsDir}
+          onClose={() => setDialog(null)}
+          actions={(open) => (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy || open === null}
+              onClick={() => {
+                if (open) addToExisting(open.id);
+              }}
+            >
+              {open ? t("import-album-add-here", { name: open.name }) : t("import-album-choose")}
+            </button>
+          )}
+        />
+      )}
+      {dialog === "new" && board && (
+        <NewAlbumDialog
           board={board}
           busy={busy}
           onClose={() => setDialog(null)}
@@ -148,15 +181,6 @@ export function ImportAlbums({
               await api.createImportAlbum(batchId, name, parentPlanId, parentAlbumId, onTimeline, [
                 ...selected,
               ]);
-              setSelected(new Set());
-              setDialog(null);
-              setBoard(await api.importAlbumBoard(batchId));
-              setDates((await api.importDateBoard(batchId)).albums);
-            })
-          }
-          onExisting={(albumId) =>
-            void run(async () => {
-              await api.useExistingImportAlbum(batchId, albumId, [...selected]);
               setSelected(new Set());
               setDialog(null);
               setBoard(await api.importAlbumBoard(batchId));
@@ -185,6 +209,7 @@ export function ImportAlbums({
 function AlbumBox({
   album,
   albums,
+  existing,
   pictures,
   thumbnailsDir,
   selected,
@@ -195,6 +220,7 @@ function AlbumBox({
 }: {
   album: PlanAlbumView;
   albums: PlanAlbumView[];
+  existing: AlbumSummary[];
   pictures: Map<string, ImportPicture>;
   thumbnailsDir: string;
   selected: ReadonlySet<string>;
@@ -221,6 +247,16 @@ function AlbumBox({
         )}
         {!album.onTimeline && <span className="muted">{t("album-not-on-timeline")}</span>}
       </div>
+      {album.parentPlanId === null && (album.existingAlbumId === null || album.merged) && (
+        <Destination
+          album={album}
+          albums={albums}
+          existing={existing}
+          batchId={batchId}
+          thumbnailsDir={thumbnailsDir}
+          onSaved={onSaved}
+        />
+      )}
       {!album.existingAlbumId && (
         <AlbumMeta
           key={`${album.id}:${album.name}:${album.onTimeline}:${album.latitude}:${album.longitude}`}
@@ -270,6 +306,7 @@ function AlbumBox({
           key={child.id}
           album={child}
           albums={albums}
+          existing={existing}
           pictures={pictures}
           thumbnailsDir={thumbnailsDir}
           selected={selected}
@@ -281,6 +318,127 @@ function AlbumBox({
       ))}
     </section>
   );
+}
+
+/** Where a main album of the import goes, with a picker to change it. */
+function Destination({
+  album,
+  albums,
+  existing,
+  batchId,
+  thumbnailsDir,
+  onSaved,
+}: {
+  album: PlanAlbumView;
+  albums: PlanAlbumView[];
+  existing: AlbumSummary[];
+  batchId: string;
+  thumbnailsDir: string;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const { run, busy, error } = useAction();
+  const [choosing, setChoosing] = useState(false);
+  const path = albumTrail(existing, album.parentAlbumId)
+    .map((parent) => parent.name)
+    .join(" › ");
+
+  const choose = (albumId: string | null, merge: boolean) => {
+    void run(async () => {
+      await api.setImportDestination(batchId, album.id, albumId, merge);
+      setChoosing(false);
+      onSaved();
+    });
+  };
+
+  return (
+    <>
+      <div className="field">
+        <span>{t("import-destination")}</span>
+        <div className="album-place">
+          <span>
+            {album.parentAlbumId === null
+              ? t("import-destination-root")
+              : t(album.merged ? "import-destination-merged" : "import-destination-inside", {
+                  name: path,
+                })}
+          </span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={t("import-destination-change")}
+            title={t("import-destination-change")}
+            disabled={busy}
+            onClick={() => setChoosing(true)}
+          >
+            <MoveToAlbumIcon />
+          </button>
+        </div>
+      </div>
+      {choosing && (
+        <AlbumPicker
+          title={t("import-destination-change")}
+          albums={existing}
+          hiddenIds={createdTreeIds(albums, existing, album.id)}
+          thumbnailsDir={thumbnailsDir}
+          onClose={() => setChoosing(false)}
+          actions={(open) =>
+            open === null ? (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || album.parentAlbumId === null}
+                  onClick={() => choose(null, false)}
+                >
+                  {t("import-destination-create-root", { album: album.name })}
+                </button>
+                <span className="muted">{t("import-destination-hint")}</span>
+                <ErrorText error={error} />
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy || (album.parentAlbumId === open.id && !album.merged)}
+                  onClick={() => choose(open.id, false)}
+                >
+                  {t("import-destination-create", { album: album.name, name: open.name })}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || (album.parentAlbumId === open.id && album.merged)}
+                  onClick={() => choose(open.id, true)}
+                >
+                  {t("import-destination-add", { name: open.name })}
+                </button>
+                <ErrorText error={error} />
+              </>
+            )
+          }
+        />
+      )}
+    </>
+  );
+}
+
+/** Library albums already created for a planned album and its subalbums. */
+function createdTreeIds(
+  albums: PlanAlbumView[],
+  existing: AlbumSummary[],
+  id: string,
+): Set<string> {
+  const ids = new Set<string>();
+  for (const album of albums) {
+    if (album.id === id && album.createdAlbumId !== null) {
+      for (const found of albumTreeIds(existing, album.createdAlbumId)) ids.add(found);
+    }
+    if (album.parentPlanId === id) {
+      for (const found of createdTreeIds(albums, existing, album.id)) ids.add(found);
+    }
+  }
+  return ids;
 }
 
 function AlbumMeta({
@@ -353,14 +511,18 @@ function AlbumMeta({
           <span>{t("album-not-on-timeline")}</span>
         </label>
       )}
-      <label className="field">
-        <span>{t("album-location")}</span>
-        <input
-          value={query}
-          placeholder={t("map-search")}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
+      {album.joinedAlbumId !== null ? (
+        <p className="muted">{t("import-destination-joined")}</p>
+      ) : (
+        <label className="field">
+          <span>{t("album-location")}</span>
+          <input
+            value={query}
+            placeholder={t("map-search")}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+      )}
       {album.latitude !== null && album.longitude !== null && query.trim().length < 2 && (
         <p className="muted">{t("import-album-location-set")}</p>
       )}
@@ -591,15 +753,12 @@ function PencilIcon() {
   );
 }
 
-function MoveDialog({
-  mode,
+function NewAlbumDialog({
   board,
   busy,
   onClose,
   onNew,
-  onExisting,
 }: {
-  mode: "new" | "existing";
   board: ImportAlbumBoard;
   busy: boolean;
   onClose: () => void;
@@ -609,66 +768,47 @@ function MoveDialog({
     parentAlbumId: string | null,
     onTimeline: boolean,
   ) => void;
-  onExisting: (albumId: string) => void;
 }) {
   const t = useT();
   const [name, setName] = useState("");
   const [parent, setParent] = useState("");
   const [onTimeline, setOnTimeline] = useState(true);
-  const [albumId, setAlbumId] = useState(board.existing[0]?.id ?? "");
   const parentPlanId = parent.startsWith("plan:") ? parent.slice(5) : null;
   const parentAlbumId = parent.startsWith("album:") ? parent.slice(6) : null;
   return (
     <div className="modal-backdrop">
       <div className="modal" role="dialog" aria-modal="true">
-        <h3>{t(mode === "new" ? "import-album-new" : "import-album-existing")}</h3>
-        {mode === "new" ? (
-          <>
-            <label className="field">
-              <span>{t("import-name")}</span>
-              <input value={name} onChange={(event) => setName(event.target.value)} />
-            </label>
-            <label className="field">
-              <span>{t("import-album-parent")}</span>
-              <select value={parent} onChange={(event) => setParent(event.target.value)}>
-                <option value="">{t("import-album-no-parent")}</option>
-                {board.albums.map((album) => (
-                  <option key={album.id} value={`plan:${album.id}`}>
-                    {album.name}
-                  </option>
-                ))}
-                {board.existing
-                  .filter(
-                    (album) => !board.albums.some((plan) => plan.existingAlbumId === album.id),
-                  )
-                  .map((album) => (
-                    <option key={album.id} value={`album:${album.id}`}>
-                      {album.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            {parent === "" && (
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={!onTimeline}
-                  onChange={(event) => setOnTimeline(!event.target.checked)}
-                />
-                <span>{t("album-not-on-timeline")}</span>
-              </label>
-            )}
-          </>
-        ) : (
-          <label className="field">
-            <span>{t("import-album-existing")}</span>
-            <select value={albumId} onChange={(event) => setAlbumId(event.target.value)}>
-              {board.existing.map((album: AlbumSummary) => (
-                <option key={album.id} value={album.id}>
+        <h3>{t("import-album-new")}</h3>
+        <label className="field">
+          <span>{t("import-name")}</span>
+          <input value={name} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="field">
+          <span>{t("import-album-parent")}</span>
+          <select value={parent} onChange={(event) => setParent(event.target.value)}>
+            <option value="">{t("import-album-no-parent")}</option>
+            {board.albums.map((album) => (
+              <option key={album.id} value={`plan:${album.id}`}>
+                {album.name}
+              </option>
+            ))}
+            {board.existing
+              .filter((album) => !board.albums.some((plan) => plan.existingAlbumId === album.id))
+              .map((album) => (
+                <option key={album.id} value={`album:${album.id}`}>
                   {album.name}
                 </option>
               ))}
-            </select>
+          </select>
+        </label>
+        {parent === "" && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={!onTimeline}
+              onChange={(event) => setOnTimeline(!event.target.checked)}
+            />
+            <span>{t("album-not-on-timeline")}</span>
           </label>
         )}
         <div className="row">
@@ -678,14 +818,8 @@ function MoveDialog({
           <button
             type="button"
             className="primary"
-            disabled={
-              busy ||
-              (mode === "new" ? name.trim() === "" : albumId === "" || board.existing.length === 0)
-            }
-            onClick={() => {
-              if (mode === "new") onNew(name.trim(), parentPlanId, parentAlbumId, onTimeline);
-              else onExisting(albumId);
-            }}
+            disabled={busy || name.trim() === ""}
+            onClick={() => onNew(name.trim(), parentPlanId, parentAlbumId, onTimeline)}
           >
             {t("import-album-move")}
           </button>

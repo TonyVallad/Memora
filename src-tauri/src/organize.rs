@@ -4,7 +4,7 @@ use memora_core::dates::PartialDate;
 use memora_core::editing::{self, BulkEditSummary};
 use memora_core::geo::{self, PlaceRequest};
 use memora_core::organize::{
-    self, AlbumDetails, AlbumSummary, DeletePreview, KeywordCount, PeopleGroup,
+    self, AlbumDetails, AlbumSummary, DeletePreview, KeywordCount, PeopleGroup, PictureAlbum,
 };
 use memora_core::search::{self, HomeBoard, PictureQuery, SearchHit, Suggestion};
 use memora_core::timeline::{self, TimelineBoard, TimelinePlace};
@@ -165,6 +165,18 @@ pub fn get_album(state: State<'_, AppState>, id: Uuid) -> CommandResult<AlbumDet
     let library = inner.library()?;
     memora_core::display_crops::ensure(library.root(), library.conn())?;
     Ok(organize::album(library.conn(), id)?)
+}
+
+#[tauri::command]
+pub fn picture_albums(
+    state: State<'_, AppState>,
+    picture_id: Uuid,
+) -> CommandResult<Vec<PictureAlbum>> {
+    let inner = state.lock();
+    Ok(organize::picture_albums(
+        inner.library()?.conn(),
+        picture_id,
+    )?)
 }
 
 #[tauri::command]

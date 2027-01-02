@@ -65,9 +65,6 @@ pub enum CoreError {
     #[error("this picture already has several versions")]
     PictureHasSeveralVersions,
 
-    #[error("this image is already in the library")]
-    ImageAlreadyInLibrary,
-
     #[error("a version needs a type other than original")]
     InvalidVersionKind,
 

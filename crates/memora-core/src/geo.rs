@@ -11,7 +11,7 @@ use rusqlite::{Connection, params_from_iter};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::catalog::{self, PictureDetails};
+use crate::catalog::{self, NAMED_EVENT_JOIN, PictureDetails};
 use crate::editing::{self, FieldChange, MetadataPatch};
 use crate::error::{CoreError, Result};
 use crate::metadata::{GpsPosition, LocationPrecision, PlaceName};
@@ -125,9 +125,9 @@ pub fn map_pictures(conn: &Connection, filter: &MapFilter) -> Result<MapPictures
     let scope = scope_clause(&filter, true);
     let sql = format!(
         "SELECT p.id, p.has_thumbnail, {lat}, {lon}, {precision}, {location}, {city}, {region}, {country},
-                COALESCE(p.date_year, e.date_year)
+                COALESCE(p.date_year, named.date_year)
          {from}
-         ORDER BY COALESCE(p.date_year, e.date_year) DESC, p.id",
+         ORDER BY COALESCE(p.date_year, named.date_year) DESC, p.id",
         lat = borrowed("latitude"),
         lon = borrowed("longitude"),
         precision = borrowed("location_precision"),
@@ -362,7 +362,7 @@ fn cleaned(value: Option<&str>) -> Option<String> {
 fn year_bounds(conn: &Connection, filter: &MapFilter) -> Result<(Option<i32>, Option<i32>)> {
     let scope = scope_clause(filter, false);
     let sql = format!(
-        "SELECT MIN(y), MAX(y) FROM (SELECT COALESCE(p.date_year, e.date_year) AS y{from}) WHERE y IS NOT NULL",
+        "SELECT MIN(y), MAX(y) FROM (SELECT COALESCE(p.date_year, named.date_year) AS y{from}) WHERE y IS NOT NULL",
         from = scope.sql
     );
     let (min, max) = conn.query_row(&sql, params_from_iter(scope.args.iter()), |row| {
@@ -385,7 +385,8 @@ fn borrowed(column: &str) -> String {
 }
 
 fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
-    let mut sql = String::from(" FROM picture p JOIN event e ON e.id = p.event_id WHERE 1 = 1");
+    let mut sql =
+        format!(" FROM picture p JOIN event e ON e.id = p.event_id {NAMED_EVENT_JOIN} WHERE 1 = 1");
     let mut args = Vec::new();
     if let Some(person) = filter.person_id {
         sql.push_str(
@@ -456,11 +457,11 @@ fn scope_clause(filter: &MapFilter, year: bool) -> Scope {
         );
     }
     if filter.no_date {
-        sql.push_str(" AND p.date_year IS NULL AND e.date_year IS NULL");
+        sql.push_str(" AND p.date_year IS NULL AND named.date_year IS NULL");
     }
     if year && let (Some(from), Some(to)) = (filter.year_from, filter.year_to) {
         sql.push_str(
-            " AND ((COALESCE(p.date_year, e.date_year) >= ? AND COALESCE(p.date_year, e.date_year) <= ?) OR (? = 1 AND COALESCE(p.date_year, e.date_year) IS NULL))",
+            " AND ((COALESCE(p.date_year, named.date_year) >= ? AND COALESCE(p.date_year, named.date_year) <= ?) OR (? = 1 AND COALESCE(p.date_year, named.date_year) IS NULL))",
         );
         args.push(Value::Integer(i64::from(from)));
         args.push(Value::Integer(i64::from(to)));

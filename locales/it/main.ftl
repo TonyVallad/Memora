@@ -22,6 +22,7 @@ nav-albums = Album
 nav-map = Mappa
 nav-people = Persone
 nav-tree = Albero genealogico
+nav-statistics = Statistiche
 nav-import = Importa
 nav-import-continue = Continua l'importazione
 nav-settings = Impostazioni
@@ -213,15 +214,16 @@ import-history-loose = { $count ->
 }
 import-history-albums = Album: { $names }
 import-history-active = Ancora aperta per la revisione
+import-history-show = Mostra le foto
+import-history-hide = Nascondi le foto
+import-history-no-pictures = Nella libreria non resta nessuna foto di questa importazione.
+import-history-open-picture = Apri la foto
 import-history-delete = Elimina questa importazione
 import-history-delete-title = Eliminare questa importazione?
-import-history-delete-body = Questo rimuove { $pictures ->
+import-history-delete-body = Questo elimina { $pictures ->
     [one] 1 foto
    *[other] { $pictures } foto
-} e { $albums ->
-    [one] 1 album
-   *[other] { $albums } album
-} creati da questa importazione. Le persone restano nella libreria.
+} dalla libreria. Vengono eliminati anche gli album rimasti senza foto e senza sottoalbum, anche se esistevano prima di questa importazione. Le persone restano nella libreria.
 import-history-delete-confirm = Elimina importazione
 import-intro = Memora copia le foto nella cartella della libreria e le organizza per data e album. I file originali non vengono modificati.
 import-folder = Importa cartelle…
@@ -244,6 +246,13 @@ import-stat-duplicates = { $count ->
     [one] 1 foto era già nella libreria
    *[other] { $count } foto erano già nella libreria
 }
+import-duplicates-show = Mostrale
+import-duplicates-title = Già nella libreria
+import-duplicates-hint = Questi file sono stati esclusi perché la libreria contiene già la stessa immagine. Scegli quelli da importare come copia separata.
+import-duplicates-all = Seleziona tutto
+import-duplicates-album = Album: { $album }
+import-duplicates-file = File nella libreria: { $path }
+import-duplicates-import = Importa comunque ({ $count })
 import-stat-skipped = { $count ->
     [one] 1 file ignorato (non è una foto né un video)
    *[other] { $count } file ignorati (non sono foto né video)
@@ -331,6 +340,18 @@ import-album-parent = Album superiore
 import-album-no-parent = Nessun album superiore
 import-album-move = Sposta
 import-album-location-set = Questo album ha un luogo.
+import-album-add-here = Aggiungi a { $name }
+import-album-choose = Apri un album per sceglierlo
+import-destination = Destinazione
+import-destination-change = Scegli dove mettere questo album
+import-destination-root = Nuovo album nella radice della libreria
+import-destination-inside = Nuovo album dentro { $name }
+import-destination-merged = Tutto viene aggiunto a { $name }
+import-destination-create-root = Crea «{ $album }» nella radice della libreria
+import-destination-create = Crea «{ $album }» dentro { $name }
+import-destination-add = Aggiungi tutto a { $name }
+import-destination-hint = Apri un album per metterci l'importazione.
+import-destination-joined = Queste foto vengono aggiunte al sottoalbum che ha già questo nome. Cambia il nome per tenere un album separato.
 import-dates = Date
 import-dates-match = Le date delle foto corrispondono all'intervallo della cartella.
 import-dates-differ = Le date delle foto non corrispondono all'intervallo della cartella.
@@ -594,7 +615,6 @@ near-show-all = Mostra tutte ({ $count })
 near-show-fewer = Mostra meno
 error-cannot-remove-original = La versione originale resta nella libreria.
 error-picture-has-several-versions = Questa foto ha già più versioni, quindi non può essere collegata come unica versione di un'altra foto.
-error-image-already-in-library = Questa foto è già nella libreria.
 error-invalid-version-kind = Scegli un tipo di versione diverso da originale.
 error-unsupported-picture = Questo file non è una foto supportata.
 error-face-scan-running = Memora sta ancora cercando i volti.
@@ -875,6 +895,14 @@ album-date-mode = Date dell'album
 album-dates-from-album = Queste date sono state impostate sull'album.
 album-not-on-timeline = Non sulla cronologia
 album-not-on-timeline-tip = Questo album non compare sulle cronologie. Le sue foto restano visibili.
+album-place = Si trova in
+album-place-root = Radice della libreria
+album-place-move = Sposta questo album
+album-place-here = Sposta in { $name }
+album-place-current = L'album è già qui.
+album-place-empty = Nessun album all'interno di questo.
+album-place-root-hint = «Non sulla cronologia» verrà attivato.
+album-place-album-hint = L'album prenderà l'impostazione della cronologia di questo album.
 album-date-start = Inizio
 album-date-end = Fine
 album-empty = Nessun album per ora.
@@ -1276,3 +1304,96 @@ error-relationship-invalid = Queste persone non possono essere collegate così.
 error-reorganize-blocked = Le cartelle della libreria non possono essere aggiornate adesso ({ $message }).
 error-video-library-missing = Scegli una cartella per la videoteca prima di importare i video.
 error-video-library-overlap = La cartella della videoteca non può stare dentro la libreria delle foto, né il contrario.
+
+## Statistics
+
+statistics-tab-overview = Panoramica
+statistics-tab-dates = Date
+statistics-tab-people = Persone
+statistics-tab-places = Luoghi e album
+statistics-pictures = Foto
+statistics-videos = Video
+statistics-albums = Album
+statistics-events = Eventi
+statistics-people = Persone
+statistics-faces = Volti trovati
+statistics-faces-tagged = Volti taggati
+statistics-faces-suggested = Volti suggeriti
+statistics-faces-untagged = Volti non taggati
+statistics-located = Con una posizione
+statistics-not-located = Senza posizione
+statistics-undated = Senza data
+statistics-storage = Spazio usato
+statistics-column = { $label }: { $count }
+statistics-by-year = Foto e video per anno
+statistics-by-year-hint = Scegli un anno per vedere i suoi mesi.
+statistics-by-month = Mesi del { $year }
+statistics-no-month = { $count ->
+    [one] 1 altro elemento ha l'anno ma non il mese.
+   *[other] Altri { $count } elementi hanno l'anno ma non il mese.
+}
+statistics-by-decade = Datate solo per decennio
+statistics-decade = Anni { $decade }
+statistics-undated-count = { $count ->
+    [one] 1 foto o video non ha una data.
+   *[other] { $count } foto e video non hanno una data.
+}
+statistics-no-dates = Nella libreria non c'è ancora nulla con una data.
+statistics-face-status = Tag dei volti
+statistics-top-people = Persone più taggate
+statistics-no-faces = Nessun volto trovato per ora.
+statistics-no-people = Nessuno è stato ancora taggato.
+statistics-location-coverage = Posizione
+statistics-countries = Paesi
+statistics-cities = Città
+statistics-largest-albums = Album più grandi
+statistics-no-places = Nessun luogo per ora.
+statistics-no-albums = Nessun album con foto per ora.
+statistics-tagged = Taggati
+statistics-suggested = Suggeriti
+statistics-untagged = Non taggati
+statistics-ring-faces = volti
+statistics-ring-items = foto
+statistics-no-pictures = Nessuna foto per ora.
+statistics-people-per-picture = Persone per foto
+statistics-people-nobody = Nessuno taggato
+statistics-people-one = 1 persona
+statistics-people-two = 2 persone
+statistics-people-more = 3 o più
+statistics-cameras = { $count ->
+    [one] 1 fotocamera
+   *[other] { $count } fotocamere
+}
+statistics-no-cameras = Nessuna fotocamera registrata per ora.
+statistics-other = Altre
+statistics-date-precision = Precisione delle date
+statistics-precision-day = Giorno esatto
+statistics-precision-month = Solo il mese
+statistics-precision-year = Solo l'anno
+statistics-precision-decade = Solo il decennio
+statistics-per-decade = Foto per decennio
+statistics-weekdays = Giorno della settimana
+statistics-hours = Ora del giorno
+statistics-completeness = Completezza della libreria
+statistics-complete-date = Hanno una data
+statistics-complete-album = Sono in un album
+statistics-complete-location = Hanno una posizione
+statistics-complete-description = Hanno una descrizione
+statistics-complete-person = Hanno una persona taggata, se sono stati trovati volti
+statistics-of = { $part } di { $whole }
+statistics-highlights = In evidenza
+statistics-items = { $count ->
+    [one] 1 foto
+   *[other] { $count } foto
+}
+statistics-pair = { $first } e { $second }
+statistics-highlight-oldest = Foto più vecchia
+statistics-highlight-newest = Foto più recente
+statistics-highlight-person = Più foto
+statistics-highlight-pair = Più spesso insieme
+statistics-highlight-day = Giorno con più foto
+statistics-highlight-year = Anno con più foto
+statistics-highlight-album = Album più grande
+statistics-highlight-average = Media di foto per album
+statistics-highlight-colorized = Versioni colorate
+statistics-highlight-versos = Verso

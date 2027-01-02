@@ -33,6 +33,7 @@ pub mod reorganize;
 pub mod rescan;
 pub mod search;
 pub mod settings;
+pub mod stats;
 pub mod thumbnails;
 pub mod timeline;
 pub mod versions;

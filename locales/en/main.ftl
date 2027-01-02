@@ -22,6 +22,7 @@ nav-albums = Albums
 nav-map = Map
 nav-people = People
 nav-tree = Family Tree
+nav-statistics = Statistics
 nav-import = Import
 nav-import-continue = Continue import
 nav-settings = Settings
@@ -213,15 +214,16 @@ import-history-loose = { $count ->
 }
 import-history-albums = Albums: { $names }
 import-history-active = Still open for review
+import-history-show = Show pictures
+import-history-hide = Hide pictures
+import-history-no-pictures = No picture of this import is left in the library.
+import-history-open-picture = Open picture
 import-history-delete = Delete this import
 import-history-delete-title = Delete this import?
-import-history-delete-body = This removes { $pictures ->
+import-history-delete-body = This deletes { $pictures ->
     [one] 1 picture
    *[other] { $pictures } pictures
-} and { $albums ->
-    [one] 1 album
-   *[other] { $albums } albums
-} created by this import. People stay in the library.
+} from the library. Albums left with no pictures and no subalbums are deleted too, even if they existed before this import. People stay in the library.
 import-history-delete-confirm = Delete import
 import-intro = Memora copies the pictures into your library folder and organizes them by date and album. Your original files are not changed.
 import-folder = Import folders…
@@ -244,6 +246,13 @@ import-stat-duplicates = { $count ->
     [one] 1 picture already in the library
    *[other] { $count } pictures already in the library
 }
+import-duplicates-show = Show them
+import-duplicates-title = Already in the library
+import-duplicates-hint = These files were left out because the library already has the same image. Choose any you want to import as a separate copy.
+import-duplicates-all = Select all
+import-duplicates-album = Album: { $album }
+import-duplicates-file = File in the library: { $path }
+import-duplicates-import = Import anyway ({ $count })
 import-stat-skipped = { $count ->
     [one] 1 file ignored (not a picture or a video)
    *[other] { $count } files ignored (not pictures or videos)
@@ -331,6 +340,18 @@ import-album-parent = Parent album
 import-album-no-parent = No parent
 import-album-move = Move
 import-album-location-set = A location is set for this album.
+import-album-add-here = Add to { $name }
+import-album-choose = Open an album to choose it
+import-destination = Destination
+import-destination-change = Choose where this album goes
+import-destination-root = New album in the library root
+import-destination-inside = New album inside { $name }
+import-destination-merged = Everything is added to { $name }
+import-destination-create-root = Create “{ $album }” in the library root
+import-destination-create = Create “{ $album }” inside { $name }
+import-destination-add = Add everything to { $name }
+import-destination-hint = Open an album to put the import inside it.
+import-destination-joined = These pictures are added to the subalbum that already has this name. Change the name to keep a separate album.
 import-dates = Dates
 import-dates-match = Picture dates match the folder range.
 import-dates-differ = Picture dates differ from the folder range.
@@ -594,7 +615,6 @@ near-show-all = Show all ({ $count })
 near-show-fewer = Show fewer
 error-cannot-remove-original = The original version stays in the library.
 error-picture-has-several-versions = This picture already has several versions, so it can't be linked as one version of another picture.
-error-image-already-in-library = This picture is already in the library.
 error-invalid-version-kind = Choose a version kind other than original.
 error-unsupported-picture = This file isn't a supported picture.
 error-face-scan-running = Memora is still looking for faces.
@@ -875,6 +895,14 @@ album-date-mode = Album dates
 album-dates-from-album = These dates were set on the album.
 album-not-on-timeline = Not on timeline
 album-not-on-timeline-tip = This album is left off timelines. Its pictures still appear there.
+album-place = Located in
+album-place-root = Library root
+album-place-move = Move this album
+album-place-here = Move to { $name }
+album-place-current = The album is already here.
+album-place-empty = No albums inside this one.
+album-place-root-hint = Not on timeline will be turned on.
+album-place-album-hint = The album will take the timeline setting of this album.
 album-date-start = Start
 album-date-end = End
 album-empty = No albums yet.
@@ -1268,3 +1296,96 @@ error-relationship-invalid = Those people cannot be linked that way.
 error-reorganize-blocked = Library folders cannot be updated right now ({ $message }).
 error-video-library-missing = Choose a video library folder before importing videos.
 error-video-library-overlap = The video library folder cannot be inside the picture library, or the other way around.
+
+## Statistics
+
+statistics-tab-overview = Overview
+statistics-tab-dates = Dates
+statistics-tab-people = People
+statistics-tab-places = Places and albums
+statistics-pictures = Pictures
+statistics-videos = Videos
+statistics-albums = Albums
+statistics-events = Events
+statistics-people = People
+statistics-faces = Faces found
+statistics-faces-tagged = Tagged faces
+statistics-faces-suggested = Suggested faces
+statistics-faces-untagged = Untagged faces
+statistics-located = With a location
+statistics-not-located = Without a location
+statistics-undated = Undated
+statistics-storage = Storage used
+statistics-column = { $label }: { $count }
+statistics-by-year = Pictures and videos by year
+statistics-by-year-hint = Choose a year to see its months.
+statistics-by-month = Months of { $year }
+statistics-no-month = { $count ->
+    [one] 1 more has a year but no month.
+   *[other] { $count } more have a year but no month.
+}
+statistics-by-decade = Dated to a decade only
+statistics-decade = { $decade }s
+statistics-undated-count = { $count ->
+    [one] 1 picture or video has no date.
+   *[other] { $count } pictures and videos have no date.
+}
+statistics-no-dates = Nothing in the library has a date yet.
+statistics-face-status = Face tagging
+statistics-top-people = Most tagged people
+statistics-no-faces = No faces have been found yet.
+statistics-no-people = Nobody has been tagged yet.
+statistics-location-coverage = Location
+statistics-countries = Countries
+statistics-cities = Cities
+statistics-largest-albums = Largest albums
+statistics-no-places = No places yet.
+statistics-no-albums = No albums with pictures yet.
+statistics-tagged = Tagged
+statistics-suggested = Suggested
+statistics-untagged = Untagged
+statistics-ring-faces = faces
+statistics-ring-items = pictures
+statistics-no-pictures = No pictures yet.
+statistics-people-per-picture = People in each picture
+statistics-people-nobody = Nobody tagged
+statistics-people-one = 1 person
+statistics-people-two = 2 people
+statistics-people-more = 3 or more
+statistics-cameras = { $count ->
+    [one] 1 camera
+   *[other] { $count } cameras
+}
+statistics-no-cameras = No camera is recorded yet.
+statistics-other = Other
+statistics-date-precision = Date precision
+statistics-precision-day = Exact day
+statistics-precision-month = Month only
+statistics-precision-year = Year only
+statistics-precision-decade = Decade only
+statistics-per-decade = Pictures per decade
+statistics-weekdays = Day of the week
+statistics-hours = Hour of the day
+statistics-completeness = How complete the library is
+statistics-complete-date = Have a date
+statistics-complete-album = Are in an album
+statistics-complete-location = Have a location
+statistics-complete-description = Have a description
+statistics-complete-person = Have a tagged person, where faces were found
+statistics-of = { $part } of { $whole }
+statistics-highlights = Highlights
+statistics-items = { $count ->
+    [one] 1 picture
+   *[other] { $count } pictures
+}
+statistics-pair = { $first } and { $second }
+statistics-highlight-oldest = Oldest picture
+statistics-highlight-newest = Newest picture
+statistics-highlight-person = Most photographed
+statistics-highlight-pair = Most often together
+statistics-highlight-day = Busiest day
+statistics-highlight-year = Busiest year
+statistics-highlight-album = Largest album
+statistics-highlight-average = Average pictures per album
+statistics-highlight-colorized = Colorized versions
+statistics-highlight-versos = Versos

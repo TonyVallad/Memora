@@ -14,11 +14,11 @@ use std::sync::mpsc;
 
 use image::DynamicImage;
 use rusqlite::Connection;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::catalog::{self, NewPicture, NewVersion};
+use crate::catalog::{self, LibraryCopy, NewPicture, NewVersion};
 use crate::error::{CoreError, Result};
 use crate::formats::{self, Format};
 use crate::intake::{self, ImportedPicture};
@@ -51,6 +51,21 @@ pub struct ImportProgress {
     pub skipped: usize,
 }
 
+impl ImportProgress {
+    /// The state of an import that has just started.
+    pub fn scanning() -> Self {
+        Self {
+            phase: ImportPhase::Scanning,
+            total: 0,
+            processed: 0,
+            imported: 0,
+            duplicates: 0,
+            failed: 0,
+            skipped: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FailureReason {
@@ -68,13 +83,33 @@ pub struct ImportFailure {
     pub reason: FailureReason,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportSummary {
     pub progress: ImportProgress,
     pub failures: Vec<ImportFailure>,
     /// Files that are neither pictures nor videos.
     pub skipped_files: Vec<SkippedFile>,
+    /// Files left out because the library already has the same image.
+    pub duplicates: Vec<ImportDuplicate>,
+    /// Source files copied although the library already had them.
+    pub imported_anyway: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportDuplicate {
+    #[serde(flatten)]
+    pub file: SourceFile,
+    pub existing: LibraryCopy,
+}
+
+/// A file to import, with the folder the user chose, which names its album suggestion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceFile {
+    pub path: String,
+    pub source_root: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -109,6 +144,21 @@ struct Candidate {
     kind: MediaKind,
 }
 
+impl Candidate {
+    fn source_file(&self) -> SourceFile {
+        SourceFile {
+            path: self.path.display().to_string(),
+            source_root: self.source_root.display().to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Duplicates {
+    Skip,
+    Import,
+}
+
 struct Analyzed {
     candidate: Candidate,
     format: Format,
@@ -137,19 +187,77 @@ pub fn run_import(
         ensure_sources_outside_library(sources, video_root)?;
     }
     tracing::info!(sources = sources.len(), "import started");
-
-    let mut progress = ImportProgress {
-        phase: ImportPhase::Scanning,
-        total: 0,
-        processed: 0,
-        imported: 0,
-        duplicates: 0,
-        failed: 0,
-        skipped: 0,
-    };
-    on_progress(&progress);
-
+    on_progress(&ImportProgress::scanning());
     let (candidates, skipped_files) = scan(sources, &library_root, video_root.as_deref());
+    import_candidates(
+        library,
+        video_root.as_deref(),
+        conn,
+        candidates,
+        skipped_files,
+        Duplicates::Skip,
+        cancel,
+        on_progress,
+    )
+}
+
+/// Copies files the library already has, as separate pictures. They join the open import
+/// review when there is one.
+pub fn import_anyway(
+    library: &LibraryPaths<'_>,
+    conn: &mut Connection,
+    files: &[SourceFile],
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&ImportProgress),
+) -> Result<ImportSummary> {
+    let library_root = canonical(library.root)?;
+    let video_root = video_library_for_import(conn, library.video_root, &library_root)?;
+    // A file that is gone is reported as a failure of that file, not of the whole import.
+    let present: Vec<PathBuf> = files
+        .iter()
+        .map(|file| PathBuf::from(&file.path))
+        .filter(|path| path.exists())
+        .collect();
+    ensure_sources_outside_library(&present, &library_root)?;
+    if let Some(video_root) = video_root.as_deref() {
+        ensure_sources_outside_library(&present, video_root)?;
+    }
+    tracing::info!(files = files.len(), "import of known pictures started");
+    on_progress(&ImportProgress::scanning());
+    let mut candidates = Vec::new();
+    let mut skipped_files = Vec::new();
+    for file in files {
+        classify(
+            Path::new(&file.path),
+            Path::new(&file.source_root),
+            &mut candidates,
+            &mut skipped_files,
+        );
+    }
+    import_candidates(
+        library,
+        video_root.as_deref(),
+        conn,
+        candidates,
+        skipped_files,
+        Duplicates::Import,
+        cancel,
+        on_progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn import_candidates(
+    library: &LibraryPaths<'_>,
+    video_root: Option<&Path>,
+    conn: &mut Connection,
+    candidates: Vec<Candidate>,
+    skipped_files: Vec<SkippedFile>,
+    on_duplicate: Duplicates,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(&ImportProgress),
+) -> Result<ImportSummary> {
+    let mut progress = ImportProgress::scanning();
     if candidates
         .iter()
         .any(|candidate| candidate.kind == MediaKind::Video)
@@ -169,8 +277,13 @@ pub fn run_import(
 
     let mut failures = Vec::new();
     let mut imported_pictures = Vec::new();
-    let mut seen_hashes = HashSet::new();
-    let known_hashes = catalog::image_hashes(conn)?;
+    let mut duplicates = Vec::new();
+    let mut imported_anyway = Vec::new();
+    // Only skipped duplicates can go without decoding.
+    let known_hashes = match on_duplicate {
+        Duplicates::Skip => catalog::image_hashes(conn)?,
+        Duplicates::Import => HashSet::new(),
+    };
     crate::versions::backfill_perceptual_hashes(library.root, conn)?;
     let mut known_perceptual = catalog::perceptual_hashes(conn)?;
     tracing::debug!(
@@ -224,19 +337,21 @@ pub fn run_import(
                 continue;
             }
             match result.and_then(|analyzed| {
-                place(
-                    library,
-                    conn,
-                    analyzed,
-                    &mut seen_hashes,
-                    &mut known_perceptual,
-                )
+                let file = analyzed.candidate.source_file();
+                place(library, conn, analyzed, on_duplicate, &mut known_perceptual)
+                    .map(|placed| (file, placed))
             }) {
-                Ok(Placed::Imported(picture)) => {
+                Ok((file, Placed::Imported(picture))) => {
                     progress.imported += 1;
                     imported_pictures.push(picture);
+                    if on_duplicate == Duplicates::Import {
+                        imported_anyway.push(file.path);
+                    }
                 }
-                Ok(Placed::Duplicate) => progress.duplicates += 1,
+                Ok((file, Placed::Duplicate(existing))) => {
+                    progress.duplicates += 1;
+                    duplicates.push(ImportDuplicate { file, existing });
+                }
                 Err((path, reason)) => {
                     tracing::warn!(path = %path.display(), ?reason, "could not import file");
                     progress.failed += 1;
@@ -255,15 +370,24 @@ pub fn run_import(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let Some(video_root) = video_root.as_deref() else {
+        let Some(video_root) = video_root else {
             break;
         };
-        match place_video(library, video_root, conn, candidate, &mut seen_hashes) {
+        match place_video(library, video_root, conn, candidate, on_duplicate) {
             Ok(Placed::Imported(picture)) => {
                 progress.imported += 1;
                 imported_pictures.push(picture);
+                if on_duplicate == Duplicates::Import {
+                    imported_anyway.push(candidate.path.display().to_string());
+                }
             }
-            Ok(Placed::Duplicate) => progress.duplicates += 1,
+            Ok(Placed::Duplicate(existing)) => {
+                progress.duplicates += 1;
+                duplicates.push(ImportDuplicate {
+                    file: candidate.source_file(),
+                    existing,
+                });
+            }
             Err((path, reason)) => {
                 tracing::warn!(path = %path.display(), ?reason, "could not import video");
                 progress.failed += 1;
@@ -277,10 +401,16 @@ pub fn run_import(
         on_progress(&progress);
     }
 
-    if !imported_pictures.is_empty()
-        && let Some(batch_id) = intake::record(conn, &imported_pictures)?
-    {
-        crate::imported::remember_file_people(library.root, conn, batch_id)?;
+    let batch_id = match on_duplicate {
+        Duplicates::Skip => intake::record(conn, &imported_pictures)?,
+        Duplicates::Import => intake::record_in_open_review(conn, &imported_pictures)?,
+    };
+    if let Some(batch_id) = batch_id {
+        let pictures = imported_pictures
+            .iter()
+            .map(|picture| picture.picture_id)
+            .collect();
+        crate::imported::remember_file_people(library.root, conn, batch_id, &pictures)?;
     }
 
     progress.phase = if cancel.load(Ordering::Relaxed) {
@@ -301,6 +431,8 @@ pub fn run_import(
         progress,
         failures,
         skipped_files,
+        duplicates,
+        imported_anyway,
     })
 }
 
@@ -491,24 +623,37 @@ pub(crate) fn decode(format: Format, bytes: &[u8], path: &Path) -> Option<Dynami
 
 enum Placed {
     Imported(ImportedPicture),
-    Duplicate,
+    Duplicate(LibraryCopy),
+}
+
+/// The library copy that keeps this file out of the import, if any. Files are placed one
+/// at a time, so this also finds a copy made earlier in the same import.
+fn blocking_copy(
+    conn: &Connection,
+    image_hash: &str,
+    on_duplicate: Duplicates,
+) -> Result<Option<LibraryCopy>> {
+    match on_duplicate {
+        Duplicates::Skip => catalog::library_copy(conn, image_hash),
+        Duplicates::Import => Ok(None),
+    }
 }
 
 fn place(
     library: &LibraryPaths<'_>,
     conn: &mut Connection,
     file: Analyzed,
-    seen_hashes: &mut HashSet<String>,
+    on_duplicate: Duplicates,
     known_perceptual: &mut Vec<(Uuid, u64)>,
 ) -> std::result::Result<Placed, (PathBuf, FailureReason)> {
     let source = file.candidate.path.clone();
     let fail = |reason| (source.clone(), reason);
 
-    let already_known = catalog::image_hash_exists(conn, &file.image_hash)
+    let existing = blocking_copy(conn, &file.image_hash, on_duplicate)
         .map_err(|_| fail(FailureReason::Database))?;
-    if already_known || !seen_hashes.insert(file.image_hash.clone()) {
-        tracing::debug!(path = %source.display(), "duplicate skipped");
-        return Ok(Placed::Duplicate);
+    if let Some(existing) = existing {
+        tracing::debug!(path = %source.display(), existing = %existing.path, "duplicate skipped");
+        return Ok(Placed::Duplicate(existing));
     }
 
     let hint: Option<FolderHint> = layout::folder_hint(&source, &file.candidate.source_root);
@@ -616,18 +761,18 @@ fn place_video(
     video_root: &Path,
     conn: &mut Connection,
     candidate: &Candidate,
-    seen_hashes: &mut HashSet<String>,
+    on_duplicate: Duplicates,
 ) -> std::result::Result<Placed, (PathBuf, FailureReason)> {
     let source = candidate.path.clone();
     let fail = |reason| (source.clone(), reason);
     let file_hash =
         fingerprint::file_hash_path(&source).map_err(|_| fail(FailureReason::Unreadable))?;
     let image_hash = format!("video:{file_hash}");
-    let already_known =
-        catalog::image_hash_exists(conn, &image_hash).map_err(|_| fail(FailureReason::Database))?;
-    if already_known || !seen_hashes.insert(image_hash.clone()) {
-        tracing::debug!(path = %source.display(), "duplicate video skipped");
-        return Ok(Placed::Duplicate);
+    let existing = blocking_copy(conn, &image_hash, on_duplicate)
+        .map_err(|_| fail(FailureReason::Database))?;
+    if let Some(existing) = existing {
+        tracing::debug!(path = %source.display(), existing = %existing.path, "duplicate video skipped");
+        return Ok(Placed::Duplicate(existing));
     }
     let hint = layout::folder_hint(&source, &candidate.source_root);
     let file_name = source.file_name().and_then(|name| name.to_str());
@@ -890,6 +1035,53 @@ mod tests {
             (second.progress.imported, second.progress.duplicates),
             (0, 2)
         );
+    }
+
+    #[test]
+    fn known_pictures_are_listed_and_can_be_imported_anyway() {
+        let mut f = fixture();
+        let folder = f.source.join("Trip");
+        write_png(&folder.join("a.png"), 10);
+        import(&mut f, std::slice::from_ref(&folder));
+        let review = intake::review(&f.conn).unwrap().unwrap();
+        let album = crate::organize::create_album(&f.conn, "Family").unwrap();
+        let first = review.pictures[0].id;
+        crate::organize::set_album_pictures(&f.library, &f.conn, album.id, &[first]).unwrap();
+
+        let summary = import(&mut f, std::slice::from_ref(&folder));
+
+        assert_eq!(summary.progress.imported, 0);
+        assert_eq!(summary.duplicates.len(), 1);
+        let duplicate = &summary.duplicates[0];
+        assert_eq!(duplicate.existing.picture.id, first);
+        assert_eq!(duplicate.existing.albums, vec!["Family".to_owned()]);
+        assert!(f.library.join(&duplicate.existing.path).is_file());
+
+        let gone = SourceFile {
+            path: folder.join("gone.png").display().to_string(),
+            source_root: folder.display().to_string(),
+        };
+        let paths = LibraryPaths {
+            root: &f.library,
+            thumbnails_dir: &f.thumbnails,
+            video_root: None,
+        };
+        let forced = import_anyway(
+            &paths,
+            &mut f.conn,
+            &[duplicate.file.clone(), gone],
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
+
+        assert_eq!((forced.progress.imported, forced.progress.failed), (1, 1));
+        assert_eq!(forced.imported_anyway, vec![duplicate.file.path.clone()]);
+        let joined = intake::review(&f.conn).unwrap().unwrap();
+        assert_eq!(joined.batch_id, review.batch_id);
+        assert_eq!(joined.pictures.len(), 2);
+        assert!(joined.pictures.iter().all(|picture| picture.has_thumbnail));
+        assert!(folder.join("a.png").is_file(), "source must be kept");
     }
 
     #[test]
